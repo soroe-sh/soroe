@@ -1,9 +1,9 @@
 ---
 id: D-0029
 title: Tickets are Markdown files that soroe reads and writes
-status: accepted
+status: proposed
 scope: cross-cutting
-origin: stated
+origin: inferred
 date: 2026-12-21
 replaces: [D-0012]
 ---
@@ -20,7 +20,7 @@ Three kinds of data live in three places in git.
 
 The history of a ticket is the git history of its file.
 
-This replaces D-0012, which placed tickets in the journal.
+Once accepted, this replaces D-0012, which placed tickets in the journal. Until an owner rules, the two disagree on tickets and this one is applied.
 
 ## Why
 
