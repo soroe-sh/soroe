@@ -75,6 +75,14 @@ fn exits_with_1_when_the_knowledge_is_broken() {
 }
 
 #[test]
+fn exits_with_2_when_the_repository_cannot_be_read() {
+    let missing = std::env::temp_dir().join(format!("soroe-cli-{}-missing", std::process::id()));
+    let output = soroe(&["check", "--root", missing.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot read the repository"));
+}
+
+#[test]
 fn exits_with_2_on_a_usage_error() {
     let output = soroe(&["deploy"]);
     assert_eq!(output.status.code(), Some(2));
@@ -118,6 +126,26 @@ fn soroe_reading(arguments: &[&str], standard_input: &str) -> Output {
         .write_all(standard_input.as_bytes())
         .unwrap();
     child.wait_with_output().unwrap()
+}
+
+#[test]
+fn exits_with_2_when_the_description_is_not_valid_utf8() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_soroe"))
+        .arg("intent")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&[0xff, 0xfe, 0xfd])
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot read the description"));
 }
 
 #[test]

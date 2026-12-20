@@ -1,7 +1,7 @@
 ---
 id: intent-record
 title: A pull request carries its intent record
-enforces: [D-0021, D-0028]
+enforces: [D-0021, D-0028, D-0031]
 command: printf '%s' "$PULL_REQUEST_DESCRIPTION" | cargo run --quiet --locked --package soroe-cli -- intent
 proven: 2026-12-21
 ---
@@ -11,6 +11,8 @@ proven: 2026-12-21
 ## What it checks
 
 The description of the pull request has the five sections of the intent record, as level-2 Markdown headings with these exact titles: `Intent`, `Decisions applied`, `Options discarded`, `Choices made alone` and `Gates`. Each section must have content. The content of a section is what lies between its heading and the next level-2 heading, once the HTML comments of the template are removed. A section that is absent and a section that is empty are reported as two different problems. A line inside a fenced code block is never taken for a heading.
+
+A section heading is exactly `## Title` at the start of a line: a closing `##`, an indentation, or a tab after the hashes is not recognised, and the section is reported as missing. An HTML comment that starts a line, after at most three spaces, runs until the next `-->`, over as many lines as needed. A `<!--` in the middle of a line is removed only together with a `-->` on the same line, and is plain text otherwise. A fence that is never closed, or a comment that starts a line and is never closed, hides every section after it, and they are reported as missing.
 
 The step runs on pull requests only, and it runs again when the description is edited. The description reaches the command through the environment variable `PULL_REQUEST_DESCRIPTION`, never through the text of the script, so that a description cannot inject a command.
 

@@ -27,12 +27,6 @@ impl IntentSection {
             Self::Gates => "Gates",
         }
     }
-
-    pub fn titled(title: &str) -> Option<Self> {
-        Self::IN_ORDER
-            .into_iter()
-            .find(|section| section.title() == title)
-    }
 }
 
 impl fmt::Display for IntentSection {
@@ -135,15 +129,6 @@ mod tests {
                 "Gates"
             ]
         );
-    }
-
-    #[test]
-    fn a_title_leads_back_to_its_section() {
-        for section in IntentSection::IN_ORDER {
-            assert_eq!(IntentSection::titled(section.title()), Some(section));
-        }
-        assert_eq!(IntentSection::titled("intent"), None);
-        assert_eq!(IntentSection::titled("Notes"), None);
     }
 
     #[test]

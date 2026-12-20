@@ -110,7 +110,8 @@ impl KnowledgeFiles {
 impl KnowledgeSource for KnowledgeFiles {
     fn read(&self) -> Result<Reading, SourceUnavailable> {
         let mut reading = Reading::default();
-        self.load::<Scope>(&mut reading)
+        fs::read_dir(&self.root)
+            .and_then(|_| self.load::<Scope>(&mut reading))
             .and_then(|()| self.load::<Decision>(&mut reading))
             .and_then(|()| self.load::<Gate>(&mut reading))
             .and_then(|()| self.load::<Ticket>(&mut reading))

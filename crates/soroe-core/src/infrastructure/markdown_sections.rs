@@ -5,7 +5,7 @@ const COMMENT_OPENING: &str = "<!--";
 const COMMENT_CLOSING: &str = "-->";
 const FENCE_MARKERS: [char; 2] = ['`', '~'];
 const SHORTEST_FENCE: usize = 3;
-const MOST_INDENTATION_BEFORE_A_FENCE: usize = 3;
+const MOST_INDENTATION_BEFORE_A_BLOCK: usize = 3;
 
 pub fn sections_of(markdown: &str) -> Vec<WrittenSection> {
     let mut reading = Reading::default();
@@ -39,7 +39,7 @@ impl Fence {
 
     fn of(line: &str) -> Option<Self> {
         let indentation = line.len() - line.trim_start_matches(' ').len();
-        if indentation > MOST_INDENTATION_BEFORE_A_FENCE {
+        if indentation > MOST_INDENTATION_BEFORE_A_BLOCK {
             return None;
         }
         let rest = &line[indentation..];
@@ -55,6 +55,30 @@ impl Fence {
                 && line.trim().chars().all(|c| c == self.marker)
         })
     }
+}
+
+fn comment_opened_by(line: &str) -> Option<&str> {
+    let indentation = line.len() - line.trim_start_matches(' ').len();
+    if indentation > MOST_INDENTATION_BEFORE_A_BLOCK {
+        return None;
+    }
+    line[indentation..].strip_prefix(COMMENT_OPENING)
+}
+
+fn without_closed_comments(line: &str) -> String {
+    let mut visible = String::new();
+    let mut rest = line;
+    while let Some((before, after_opening)) = rest.split_once(COMMENT_OPENING) {
+        match after_opening.split_once(COMMENT_CLOSING) {
+            Some((_, after)) => {
+                visible.push_str(before);
+                rest = after;
+            }
+            None => break,
+        }
+    }
+    visible.push_str(rest);
+    visible
 }
 
 impl Reading {
@@ -81,31 +105,25 @@ impl Reading {
     }
 
     fn without_comments(&mut self, line: &str) -> String {
-        let mut visible = String::new();
         let mut rest = line;
-        loop {
-            if self.inside_comment {
-                match rest.split_once(COMMENT_CLOSING) {
-                    Some((_, after)) => {
-                        self.inside_comment = false;
-                        rest = after;
-                    }
-                    None => return visible,
+        if self.inside_comment {
+            match rest.split_once(COMMENT_CLOSING) {
+                Some((_, after)) => {
+                    self.inside_comment = false;
+                    rest = after;
                 }
-            } else {
-                match rest.split_once(COMMENT_OPENING) {
-                    Some((before, after)) => {
-                        visible.push_str(before);
-                        self.inside_comment = true;
-                        rest = after;
-                    }
-                    None => {
-                        visible.push_str(rest);
-                        return visible;
-                    }
+                None => return String::new(),
+            }
+        } else if let Some(opened) = comment_opened_by(line) {
+            match opened.split_once(COMMENT_CLOSING) {
+                Some((_, after)) => rest = after,
+                None => {
+                    self.inside_comment = true;
+                    return String::new();
                 }
             }
         }
+        without_closed_comments(rest)
     }
 
     fn start(&mut self, title: &str) {
@@ -200,6 +218,41 @@ mod tests {
                 "## Intent\n<!-- one -->\n<!--\nmany\n## Gates\n-->\nkept <!-- gone --> text\n"
             ),
             [section("Intent", "kept  text")]
+        );
+    }
+
+    #[test]
+    fn a_comment_marker_in_the_middle_of_a_line_without_a_closing_is_text() {
+        assert_eq!(
+            summary("## Intent\nUse `<!--` carefully\n## Gates\nOk.\n"),
+            [
+                section("Intent", "Use `<!--` carefully"),
+                section("Gates", "Ok.")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_comment_closed_in_the_middle_of_a_line_is_removed() {
+        assert_eq!(
+            summary("## Intent\nkept <!-- gone --> text <!-- also --> end\n"),
+            [section("Intent", "kept  text  end")]
+        );
+    }
+
+    #[test]
+    fn a_comment_that_starts_a_line_and_spans_lines_is_removed() {
+        assert_eq!(
+            summary("## Intent\n   <!-- first\n## Gates\nHidden.\n--> after\n## Gates\nOk.\n"),
+            [section("Intent", "after"), section("Gates", "Ok.")]
+        );
+    }
+
+    #[test]
+    fn a_comment_indented_by_four_spaces_does_not_span_lines() {
+        assert_eq!(
+            summary("## Intent\n    <!-- open\n## Gates\nOk.\n"),
+            [section("Intent", "<!-- open"), section("Gates", "Ok.")]
         );
     }
 

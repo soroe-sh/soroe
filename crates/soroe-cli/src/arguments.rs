@@ -14,7 +14,8 @@ Usage:
 
 `--root` is the repository to read. It defaults to the current directory.
 
-Exit codes: 0 when everything holds, 1 when a problem was found, 2 on a usage error.";
+Exit codes: 0 when everything holds, 1 when a problem was found, 2 when the command could
+not run: a usage error, an unreadable repository or unreadable standard input.";
 
 const CURRENT_DIRECTORY: &str = ".";
 

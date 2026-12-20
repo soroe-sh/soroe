@@ -12,7 +12,7 @@ use arguments::Command;
 use presentation::Outcome;
 
 const EXIT_PROBLEM_FOUND: u8 = 1;
-const EXIT_USAGE_ERROR: u8 = 2;
+const EXIT_COULD_NOT_RUN: u8 = 2;
 
 fn main() -> ExitCode {
     let words: Vec<String> = env::args().skip(1).collect();
@@ -20,7 +20,7 @@ fn main() -> ExitCode {
         Ok(command) => command,
         Err(message) => {
             eprintln!("soroe: {message}\n\n{}", arguments::USAGE);
-            return ExitCode::from(EXIT_USAGE_ERROR);
+            return ExitCode::from(EXIT_COULD_NOT_RUN);
         }
     };
     match run(&command) {
@@ -34,7 +34,7 @@ fn main() -> ExitCode {
         }
         Err(error) => {
             eprintln!("soroe: {error}");
-            ExitCode::from(EXIT_PROBLEM_FOUND)
+            ExitCode::from(EXIT_COULD_NOT_RUN)
         }
     }
 }
