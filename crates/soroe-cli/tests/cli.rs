@@ -1,7 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 fn soroe(arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_soroe"))
@@ -78,4 +79,97 @@ fn exits_with_2_on_a_usage_error() {
     let output = soroe(&["deploy"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("unknown command `deploy`"));
+}
+
+const COMPLETE_DESCRIPTION: &str = "\
+## Intent
+
+Refuse a pull request with no record.
+
+## Decisions applied
+
+D-0021
+
+## Options discarded
+
+None.
+
+## Choices made alone
+
+None.
+
+## Gates
+
+All green.
+";
+
+fn soroe_reading(arguments: &[&str], standard_input: &str) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_soroe"))
+        .args(arguments)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(standard_input.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn accepts_a_complete_intent_record() {
+    let output = soroe_reading(&["intent"], COMPLETE_DESCRIPTION);
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    assert_eq!(
+        stdout(&output),
+        "soroe intent: the intent record is complete\n"
+    );
+}
+
+#[test]
+fn refuses_a_description_with_a_missing_section() {
+    let description = COMPLETE_DESCRIPTION.replace("## Gates\n\nAll green.\n", "");
+    let output = soroe_reading(&["intent"], &description);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stdout(&output),
+        "soroe intent: section `Gates` is missing\n"
+    );
+}
+
+#[test]
+fn refuses_a_description_with_an_empty_section() {
+    let description = COMPLETE_DESCRIPTION.replace("D-0021", "<!-- the ids -->");
+    let output = soroe_reading(&["intent"], &description);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stdout(&output),
+        "soroe intent: section `Decisions applied` is empty\n"
+    );
+}
+
+#[test]
+fn refuses_an_empty_description_for_each_section_in_order() {
+    let output = soroe_reading(&["intent"], "");
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stdout(&output),
+        "\
+soroe intent: section `Intent` is missing
+soroe intent: section `Decisions applied` is missing
+soroe intent: section `Options discarded` is missing
+soroe intent: section `Choices made alone` is missing
+soroe intent: section `Gates` is missing
+"
+    );
+}
+
+#[test]
+fn exits_with_2_when_intent_is_given_a_root() {
+    let output = soroe(&["intent", "--root", "."]);
+    assert_eq!(output.status.code(), Some(2));
 }

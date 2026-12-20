@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use soroe_core::application::Report;
-use soroe_core::domain::{Ticket, TicketStatus};
+use soroe_core::domain::{Shortfall, Ticket, TicketStatus};
 
 pub struct Outcome {
     pub text: String,
@@ -104,6 +104,28 @@ pub fn gates(report: &Report) -> Outcome {
     Outcome { text, ok: true }
 }
 
+pub fn intent(shortfalls: &[Shortfall]) -> Outcome {
+    if shortfalls.is_empty() {
+        return Outcome {
+            text: "soroe intent: the intent record is complete\n".to_string(),
+            ok: true,
+        };
+    }
+    let mut text = String::new();
+    for shortfall in shortfalls {
+        let _ = writeln!(text, "soroe intent: {}", describe(*shortfall));
+    }
+    Outcome { text, ok: false }
+}
+
+fn describe(shortfall: Shortfall) -> String {
+    let state = match shortfall {
+        Shortfall::Missing(_) => "missing",
+        Shortfall::Empty(_) => "empty",
+    };
+    format!("section `{}` is {state}", shortfall.section())
+}
+
 pub fn board(report: &Report) -> Outcome {
     if let Some(outcome) = problems(report) {
         return outcome;
@@ -184,7 +206,7 @@ fn table(header: &[String; 3], rows: &[[String; 3]]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soroe_core::domain::{Day, ScopeId, TicketId};
+    use soroe_core::domain::{Day, IntentSection, ScopeId, TicketId};
 
     fn ticket(id: &str, title: &str) -> Ticket {
         Ticket {
@@ -206,6 +228,18 @@ mod tests {
             "Needs a human (1)\n  T-0002  Choose a licence\n"
         );
         assert_eq!(column(TicketStatus::Done, &[]), "Done (0)\n");
+    }
+
+    #[test]
+    fn a_shortfall_names_its_section_and_says_what_is_wrong() {
+        assert_eq!(
+            describe(Shortfall::Missing(IntentSection::Gates)),
+            "section `Gates` is missing"
+        );
+        assert_eq!(
+            describe(Shortfall::Empty(IntentSection::DecisionsApplied)),
+            "section `Decisions applied` is empty"
+        );
     }
 
     #[test]

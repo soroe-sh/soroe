@@ -7,6 +7,8 @@ Usage:
   soroe check [--root <dir>]   Check the knowledge files under docs/
   soroe gates [--root <dir>]   List the gates and when each was last seen failing
   soroe board [--root <dir>]   List the tickets by status
+  soroe intent                 Check that a pull request description, read on standard
+                               input, carries the intent record
   soroe --version
   soroe --help
 
@@ -21,6 +23,7 @@ pub enum Command {
     Check(PathBuf),
     Gates(PathBuf),
     Board(PathBuf),
+    Intent,
     Version,
     Help,
 }
@@ -31,6 +34,11 @@ pub fn parse(words: &[String]) -> Result<Command, String> {
         return Ok(Command::Help);
     };
     let command_on: fn(PathBuf) -> Command = match name {
+        "intent" => {
+            return words.next().map_or(Ok(Command::Intent), |other| {
+                Err(format!("unexpected argument `{other}` after `{name}`"))
+            });
+        }
         "check" => Command::Check,
         "gates" => Command::Gates,
         "board" => Command::Board,
@@ -75,6 +83,7 @@ mod tests {
             parse(&words(&["board"])),
             Ok(Command::Board(PathBuf::from(".")))
         );
+        assert_eq!(parse(&words(&["intent"])), Ok(Command::Intent));
     }
 
     #[test]
@@ -84,6 +93,8 @@ mod tests {
             &["check", "--root"],
             &["check", "--fast"],
             &["check", "extra"],
+            &["intent", "--root", "/repo"],
+            &["intent", "extra"],
         ] {
             assert!(parse(&words(unknown)).is_err(), "{unknown:?}");
         }

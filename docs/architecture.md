@@ -164,7 +164,7 @@ The context of each reply is assembled from the decisions of the scope, the stat
 | Part | State |
 | --- | --- |
 | `crates/soroe-core` | Reads decisions, scopes, gates and tickets from files and checks that they hold together |
-| `crates/soroe-cli` | `soroe check`, `soroe gates` and `soroe board` |
+| `crates/soroe-cli` | `soroe check`, `soroe gates`, `soroe board` and `soroe intent` |
 | Everything else on this page | Not built |
 
 The model in the code is smaller than the one above on purpose: it has decisions, scopes and gates, and the relations `applies to`, `replaces`, `enforces` and `inherits`. The rest arrives with the step of the [roadmap](roadmap.md) that needs it.
@@ -175,16 +175,16 @@ The code follows domain-driven design first, then SOLID, then design patterns wh
 
 | Layer | Holds | Depends on |
 | --- | --- | --- |
-| `soroe-core`, `domain` | Decisions, scopes and gates, the knowledge they form together, and the integrity rules | Nothing |
-| `soroe-core`, `application` | The use cases, such as the check, and the ports they need | The domain |
-| `soroe-core`, `infrastructure` | The adapters behind the ports: the knowledge files and their front matter | The application and the domain |
+| `soroe-core`, `domain` | Decisions, scopes and gates, the knowledge they form together, the integrity rules, and the intent record | Nothing |
+| `soroe-core`, `application` | The use cases, such as the check and the intent record check, and the ports they need | The domain |
+| `soroe-core`, `infrastructure` | The adapters behind the ports: the knowledge files and their front matter, and the pull request description read from standard input | The application and the domain |
 | `soroe-cli` | Arguments, presentation, and the composition root that chooses the adapters | The application, and the infrastructure in `main.rs` only |
 
 | Pattern | Where | Why |
 | --- | --- | --- |
 | Value object | `DecisionId`, `ScopeId`, `GateId`, `Day`, `AtLeastOne` | An id, a date or a list that must not be empty is checked once, when it is built, and cannot be wrong afterwards |
 | Aggregate | `Knowledge` | It owns every decision, scope and gate, and refuses two items with the same identity |
-| Port and adapter | `KnowledgeSource`, implemented by `KnowledgeFiles` | The check does not know that knowledge lives in files. A test reads it from memory, and the journal can plug in later |
+| Port and adapter | `KnowledgeSource`, implemented by `KnowledgeFiles`, and `DescriptionSource`, implemented by `StandardInput` | The check does not know that knowledge lives in files. A test reads it from memory, and the journal can plug in later |
 | Strategy | The list of integrity rules, and the way each kind of file is read | A new rule or a new kind is added beside the others, without editing them |
 
 A broken rule leaves the domain as a violation, which names an item and one of its attributes. The application turns it into a finding with a file and a line, using the locations that the source recorded while reading.

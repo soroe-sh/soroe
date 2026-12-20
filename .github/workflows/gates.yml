@@ -2,6 +2,7 @@ name: gates
 
 on:
   pull_request:
+    types: [opened, edited, synchronize, reopened]
   push:
     branches: [main]
 
@@ -30,3 +31,8 @@ jobs:
         run: rustup toolchain install stable --profile minimal --no-self-update && test "$(rustc +stable --version)" = "$(rustc --version)"
       - name: agents-only
         run: test -z "$(git ls-files '*CLAUDE.md')"
+      - name: intent-record
+        run: printf '%s' "$PULL_REQUEST_DESCRIPTION" | cargo run --quiet --locked --package soroe-cli -- intent
+        if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
+        env:
+          PULL_REQUEST_DESCRIPTION: ${{ github.event.pull_request.body }}

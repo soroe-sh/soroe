@@ -152,10 +152,11 @@ The status changes in the same pull request as the work. `needs-human` means tha
 cargo run --package soroe-cli -- check   # every problem, as path:line: message
 cargo run --package soroe-cli -- gates   # the gate registry and its proofs
 cargo run --package soroe-cli -- board   # the tickets, by status
+cargo run --package soroe-cli -- intent   # reads a pull request description on standard input
 ```
 
-`check` exits with 0 when the knowledge holds together, 1 when it found problems, and 2 when it could not run.
+`check` exits with 0 when the knowledge holds together, 1 when it found problems, and 2 when it could not run. `intent` reads a pull request description on standard input and checks that it carries the five sections of the intent record. It exits with 0 when the record is complete, 1 when a section is missing or empty, and 2 on a usage error.
 
 ## What is not built yet
 
-The journal, threads, candidates and their promotion queue, delivery to harnesses and the delivery canary are described in [architecture.md](architecture.md) and do not exist yet. Until they do, a pull request plays the part of the promotion queue and its description carries the intent record ([D-0021](decisions/D-0021-every-pull-request-carries-an-intent-record.md)).
+The journal, threads, candidates and their promotion queue, delivery to harnesses and the delivery canary are described in [architecture.md](architecture.md) and do not exist yet. Until they do, a pull request plays the part of the promotion queue and its description carries the intent record ([D-0021](decisions/D-0021-every-pull-request-carries-an-intent-record.md)), which the gate `intent-record` checks.

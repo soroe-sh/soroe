@@ -21,11 +21,14 @@ cargo test --workspace --locked
 cargo run --quiet --locked --package soroe-cli -- check
 cargo test --locked --package soroe-core --test architecture
 cargo test --locked --package soroe-core --test comments
+printf '%s' "$PULL_REQUEST_DESCRIPTION" | cargo run --quiet --locked --package soroe-cli -- intent
 test -z "$(git ls-files '*CLAUDE.md')"
 rustup toolchain install stable --profile minimal --no-self-update && test "$(rustc +stable --version)" = "$(rustc --version)"
 ```
 
 `docs/gates/` registers each gate with the decisions it enforces and the day it was last seen failing. A new gate is not trusted until you have injected a violation and watched it fail (D-0005).
+
+Every pull request description carries the five sections of the template, and the gate `intent-record` refuses one that lacks a section or leaves it empty (D-0021). Its "Choices made alone" section is where you list what you decided without an owner's word. The gate checks that the sections are there, not that they are true: write them honestly. A pull request opened by a dependency bot is exempt (D-0031, proposed). To run the gate locally, put the description in `PULL_REQUEST_DESCRIPTION`.
 
 The code carries no comments (D-0023): put what a comment would say into a name, a function or a test.
 
@@ -38,7 +41,6 @@ The code carries no comments (D-0023): put what a comment would say into a name,
 - A choice made in a conversation does not exist until it is a file in `docs/decisions/`.
 - Before you pin or add a tool, a CI action or a dependency, look up its latest stable release. Do not trust the version you remember or the one already installed (D-0025).
 - Do not add a third-party crate without a decision that names it (D-0020).
-- Fill in the pull request template. Its "Choices made alone" section is where you list what you decided without an owner's word (D-0021).
 - Do not edit a decision to make it say something else. Write a new one that replaces it.
 
 ## Layout

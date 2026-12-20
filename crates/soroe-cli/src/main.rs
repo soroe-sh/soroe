@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use soroe_core::application::{self, Report, SourceUnavailable};
-use soroe_core::infrastructure::KnowledgeFiles;
+use soroe_core::infrastructure::{KnowledgeFiles, StandardInput};
 
 use arguments::Command;
 use presentation::Outcome;
@@ -33,7 +33,7 @@ fn main() -> ExitCode {
             }
         }
         Err(error) => {
-            eprintln!("soroe: cannot read the repository: {error}");
+            eprintln!("soroe: {error}");
             ExitCode::from(EXIT_PROBLEM_FOUND)
         }
     }
@@ -44,6 +44,7 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
         Command::Check(root) => presentation::check(&report_on(root)?),
         Command::Gates(root) => presentation::gates(&report_on(root)?),
         Command::Board(root) => presentation::board(&report_on(root)?),
+        Command::Intent => presentation::intent(&application::check_intent_record(&StandardInput)?),
         Command::Version => presentation::version(soroe_core::VERSION),
         Command::Help => presentation::help(arguments::USAGE),
     })
