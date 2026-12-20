@@ -12,7 +12,7 @@ jobs:
   gates:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
       - name: rust-fmt
         run: cargo fmt --all --check
@@ -24,5 +24,7 @@ jobs:
         run: cargo run --quiet --locked --package soroe-cli -- check
       - name: no-comments
         run: cargo test --locked --package soroe-core --test comments
+      - name: latest-toolchain
+        run: rustup toolchain install stable --profile minimal --no-self-update && test "$(rustc +stable --version)" = "$(rustc --version)"
       - name: agents-only
         run: test -z "$(git ls-files '*CLAUDE.md')"

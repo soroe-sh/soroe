@@ -5,7 +5,6 @@ members = ["crates/soroe-core", "crates/soroe-cli"]
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.97"
 repository = "https://github.com/soroe-sh/soroe"
 publish = false
 
