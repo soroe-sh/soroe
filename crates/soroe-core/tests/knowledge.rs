@@ -60,10 +60,6 @@ impl Repo {
             &gate("no-float-money", "[D-0001]", "2026-11-12"),
         );
         repo.write(GATE_CURSOR, &gate("cursor-only", "[D-0003]", "never"));
-        repo.write(
-            "docs/decisions/README.md",
-            "# Decisions\n\nNot a knowledge file.\n",
-        );
         repo
     }
 
@@ -194,6 +190,12 @@ fn refuses_broken_files() {
         |repo| repo.edit(CENTS, "date: 2026-12-20", "date: 2026-12-20\nowner: ana"),
         CENTS,
         "unknown key `owner`",
+    );
+    expect_finding(
+        "readme-among-knowledge",
+        |repo| repo.write("docs/decisions/README.md", "# Decisions\n"),
+        "docs/decisions/README.md",
+        "must start with a `---` line",
     );
     expect_finding(
         "not-markdown",

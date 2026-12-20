@@ -2,7 +2,7 @@
 
 soroe is a control plane for software development with AI agents. It makes a team's decisions reach every agent harness and checks that they are followed. It governs: it does not host code and it does not run agents.
 
-This file is the entry point for every harness. `CLAUDE.md` is a symlink to it. It stays short on purpose and points to the files that rule.
+This file is the entry point for every harness, and the only one: there is no `CLAUDE.md` (D-0024). It stays short on purpose and points to the files that rule.
 
 ## Before you change anything
 
@@ -20,7 +20,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo run --quiet --locked --package soroe-cli -- check
 cargo test --locked --package soroe-core --test comments
-test "$(readlink CLAUDE.md)" = AGENTS.md
+test -z "$(git ls-files '*CLAUDE.md')"
 ```
 
 `docs/gates/` registers each gate with the decisions it enforces and the day it was last seen failing. A new gate is not trusted until you have injected a violation and watched it fail (D-0005).

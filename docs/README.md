@@ -65,9 +65,66 @@ replaces: [D-0007]
 - Quoted text cannot hold `"` or `\`.
 - A key that the kind of file does not define is an error. So is a missing required key.
 
-The keys of each kind are listed in [decisions/README.md](decisions/README.md), [scopes/README.md](scopes/README.md) and [gates/README.md](gates/README.md). A `README.md` in those directories is documentation and is not read as knowledge. Any other file there must be a knowledge file.
-
 A link between two items is declared on one side only, so that it cannot contradict itself: a gate lists the decisions it `enforces`, a decision lists the ones it `replaces`, a scope names the one it `inherits` from.
+
+The three knowledge directories hold knowledge files and nothing else, not even a `README.md`. Their documentation is this file.
+
+### Decisions
+
+A decision is a choice that binds the people and the agents working in its scope. One file per decision, named `D-0000-short-title.md`. The number is never reused.
+
+| Key | Required | Value |
+| --- | --- | --- |
+| `id` | yes | `D-` and four digits, the same as in the file name |
+| `title` | yes | The decision in a few words |
+| `status` | yes | `proposed`, `accepted`, `replaced` or `rejected` |
+| `scope` | yes | The id of a scope |
+| `origin` | yes | `stated` by a person, `observed` in practice, or `inferred` by an agent |
+| `date` | yes | The day it was written, as `YYYY-MM-DD` |
+| `replaces` | no | List of the decision ids this one supersedes |
+
+The body has three sections: `## Decision`, `## Why` and `## Check`. The last one names the gate that enforces the decision, or says plainly that nothing does yet.
+
+| Status | Meaning |
+| --- | --- |
+| `proposed` | Applied for now, waiting for an owner of the scope to rule. Anyone, person or agent, may propose |
+| `accepted` | An owner of the scope validated it |
+| `replaced` | A later accepted decision lists it under `replaces`. The file stays, so the history reads without the tool |
+| `rejected` | Ruled out. The file stays, so that nobody proposes it again without new facts |
+
+### Scopes
+
+A scope says where knowledge applies and who has authority over it. One file per scope, named `<id>.md`. A scope is referred to by its name, so the name is the id and there is no number.
+
+| Key | Required | Value |
+| --- | --- | --- |
+| `id` | yes | The file name without `.md` |
+| `title` | yes | A short name |
+| `owners` | yes | List of forge logins who validate knowledge in this scope. At least one |
+| `paths` | yes | List of glob patterns, relative to the repository root, where the scope applies. At least one |
+| `inherits` | no | The id of the scope it inherits from |
+
+The owners listed in a scope and the entries of `.github/CODEOWNERS` say the same thing in two places. Nothing checks that they agree yet, so change them together.
+
+### Gates
+
+A gate is a deterministic check that enforces one or more decisions. One file per gate, named `<id>.md`. The id is also the name of the CI step that runs the gate.
+
+| Key | Required | Value |
+| --- | --- | --- |
+| `id` | yes | The file name without `.md` |
+| `title` | yes | What the gate guarantees, in a few words |
+| `enforces` | yes | List of decision ids. At least one, and none of them replaced or rejected |
+| `command` | yes | The command that runs the gate from the repository root |
+| `proven` | yes | The date the gate was last seen failing on a known violation, as `YYYY-MM-DD`, or `never` |
+
+The body has two sections: `## What it checks` and `## Proof`. The proof says which violation was injected and what the gate answered.
+
+To add a gate:
+
+1. Write the check and add it as a step of `.github/workflows/gates.yml`. The step name is the gate id and its `run` line is the gate's `command`. A test refuses any difference.
+2. Inject a violation and watch the gate fail. A gate that has only ever passed proves nothing ([D-0005](decisions/D-0005-a-gate-is-proven-by-a-failure.md)).
+3. Record the date in `proven` and describe the violation under `## Proof`.
 
 ## Checking
 

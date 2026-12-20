@@ -242,9 +242,6 @@ fn load<T>(
             findings.push(finding(&relative, 1, "the file name is not valid UTF-8"));
             continue;
         };
-        if name == "README.md" {
-            continue;
-        }
         let Some(stem) = name.strip_suffix(".md") else {
             findings.push(finding(
                 &relative,

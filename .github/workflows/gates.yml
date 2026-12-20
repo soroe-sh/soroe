@@ -24,5 +24,5 @@ jobs:
         run: cargo run --quiet --locked --package soroe-cli -- check
       - name: no-comments
         run: cargo test --locked --package soroe-core --test comments
-      - name: agents-symlink
-        run: test "$(readlink CLAUDE.md)" = AGENTS.md
+      - name: agents-only
+        run: test -z "$(git ls-files '*CLAUDE.md')"

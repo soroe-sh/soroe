@@ -1,7 +1,7 @@
 ---
 id: D-0018
 title: "AGENTS.md is canonical, CLAUDE.md is a symlink"
-status: proposed
+status: rejected
 scope: cross-cutting
 origin: observed
 date: 2026-12-20
