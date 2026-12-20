@@ -23,4 +23,7 @@ One meaning per term, used the same way in the code and in the documents.
 | Mirror | A one-way sync, per field, with a tool already in place |
 | Push, pull | Context arrives without being sought, or the agent has to go and get it |
 | Git ref | A named pointer in a repository. Dedicated refs live outside the code branches |
+| Violation | An integrity rule broken by an item of knowledge, before anyone knows where that item is written |
 | Finding | One problem reported by `soroe check`, with its file and line |
+| Port | What a use case needs from the outside, stated as an interface that the use case owns |
+| Adapter | The code that fulfils a port with a real technology, such as files on disk |

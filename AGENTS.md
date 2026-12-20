@@ -19,6 +19,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo run --quiet --locked --package soroe-cli -- check
+cargo test --locked --package soroe-core --test architecture
 cargo test --locked --package soroe-core --test comments
 test -z "$(git ls-files '*CLAUDE.md')"
 rustup toolchain install stable --profile minimal --no-self-update && test "$(rustc +stable --version)" = "$(rustc --version)"
@@ -30,6 +31,7 @@ The code carries no comments (D-0023): put what a comment would say into a name,
 
 ## Rules that no gate enforces yet
 
+- Design in this order: domain-driven design, then SOLID, then a design pattern when a problem calls for one (D-0026). Model the domain before you write input or output.
 - Write everything in English (D-0015).
 - Never turn something you inferred into an `accepted` decision. Propose it with `status: proposed` and `origin: inferred`, and let an owner rule (D-0008).
 - A choice made in a conversation does not exist until it is a file in `docs/decisions/`.
@@ -42,7 +44,9 @@ The code carries no comments (D-0023): put what a comment would say into a name,
 
 | Path | Holds |
 | --- | --- |
-| `crates/soroe-core` | The core library: the knowledge model and its integrity rules. Every surface goes through it |
-| `crates/soroe-cli` | The `soroe` command, a thin surface over the core |
+| `crates/soroe-core/src/domain` | The model and its integrity rules. No input or output |
+| `crates/soroe-core/src/application` | The use cases and the ports they need |
+| `crates/soroe-core/src/infrastructure` | The adapters behind the ports, such as the knowledge files |
+| `crates/soroe-cli` | The `soroe` command: arguments, presentation, and `main.rs` where the adapters are chosen |
 | `docs/decisions`, `docs/scopes`, `docs/gates` | The knowledge files that soroe reads. Their format is in `docs/README.md` |
 | `docs/*.md` | Thesis, architecture, roadmap, positioning, glossary, open questions |

@@ -1,0 +1,398 @@
+use std::collections::BTreeSet;
+
+use super::{Decision, DecisionId, Knowledge, Reference, ScopeId, Status};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Attribute {
+    Scope,
+    Status,
+    Replaces,
+    Inherits,
+    Enforces,
+}
+
+impl Attribute {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Scope => "scope",
+            Self::Status => "status",
+            Self::Replaces => "replaces",
+            Self::Inherits => "inherits",
+            Self::Enforces => "enforces",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Violation {
+    pub subject: Reference,
+    pub attribute: Attribute,
+    pub message: String,
+}
+
+type Rule = fn(&Knowledge) -> Vec<Violation>;
+
+const RULES: [Rule; 7] = [
+    a_scope_inherits_from_a_scope,
+    scope_inheritance_does_not_loop,
+    a_decision_applies_to_a_scope,
+    a_decision_replaces_another_decision,
+    an_accepted_decision_marks_what_it_replaces_as_replaced,
+    a_replaced_decision_has_an_accepted_successor,
+    a_gate_enforces_decisions_in_force,
+];
+
+pub fn violations(knowledge: &Knowledge) -> Vec<Violation> {
+    RULES.iter().flat_map(|rule| rule(knowledge)).collect()
+}
+
+fn violation(
+    subject: impl Into<Reference>,
+    attribute: Attribute,
+    message: impl Into<String>,
+) -> Violation {
+    Violation {
+        subject: subject.into(),
+        attribute,
+        message: message.into(),
+    }
+}
+
+fn a_scope_inherits_from_a_scope(knowledge: &Knowledge) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    for scope in knowledge.scopes() {
+        let Some(parent) = &scope.inherits else {
+            continue;
+        };
+        if knowledge.is_absent(&parent.clone().into()) {
+            violations.push(violation(
+                scope.id.clone(),
+                Attribute::Inherits,
+                format!("it inherits from `{parent}`, which is not a scope"),
+            ));
+        }
+    }
+    violations
+}
+
+fn scope_inheritance_does_not_loop(knowledge: &Knowledge) -> Vec<Violation> {
+    knowledge
+        .scopes()
+        .filter(|scope| {
+            scope
+                .inherits
+                .as_ref()
+                .is_some_and(|parent| inheritance_loops(knowledge, parent))
+        })
+        .map(|scope| {
+            violation(
+                scope.id.clone(),
+                Attribute::Inherits,
+                "its chain of `inherits` loops back on itself",
+            )
+        })
+        .collect()
+}
+
+fn inheritance_loops(knowledge: &Knowledge, first_parent: &ScopeId) -> bool {
+    let mut ancestors_seen = BTreeSet::new();
+    let mut ancestor = Some(first_parent);
+    while let Some(id) = ancestor {
+        if !ancestors_seen.insert(id) {
+            return true;
+        }
+        ancestor = knowledge
+            .scope(id)
+            .and_then(|scope| scope.inherits.as_ref());
+    }
+    false
+}
+
+fn a_decision_applies_to_a_scope(knowledge: &Knowledge) -> Vec<Violation> {
+    knowledge
+        .decisions()
+        .filter(|decision| knowledge.is_absent(&decision.scope.clone().into()))
+        .map(|decision| {
+            violation(
+                decision.id.clone(),
+                Attribute::Scope,
+                format!("`{}` is not a scope", decision.scope),
+            )
+        })
+        .collect()
+}
+
+fn a_decision_replaces_another_decision(knowledge: &Knowledge) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    for decision in knowledge.decisions() {
+        for target in &decision.replaces {
+            if *target == decision.id {
+                violations.push(violation(
+                    decision.id.clone(),
+                    Attribute::Replaces,
+                    "a decision cannot replace itself",
+                ));
+            } else if knowledge.is_absent(&target.clone().into()) {
+                violations.push(violation(
+                    decision.id.clone(),
+                    Attribute::Replaces,
+                    format!("it replaces `{target}`, which does not exist"),
+                ));
+            }
+        }
+    }
+    violations
+}
+
+fn predecessors<'a>(
+    knowledge: &'a Knowledge,
+    successor: &'a Decision,
+) -> impl Iterator<Item = &'a Decision> {
+    successor
+        .replaces
+        .iter()
+        .filter(|target| **target != successor.id)
+        .filter_map(|target| knowledge.decision(target))
+}
+
+fn an_accepted_decision_marks_what_it_replaces_as_replaced(
+    knowledge: &Knowledge,
+) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    for successor in knowledge.decisions().filter(|d| d.is_accepted()) {
+        for predecessor in predecessors(knowledge, successor) {
+            if predecessor.status != Status::Replaced {
+                violations.push(violation(
+                    predecessor.id.clone(),
+                    Attribute::Status,
+                    format!(
+                        "{} is accepted and replaces this decision: set its status to `replaced`",
+                        successor.id
+                    ),
+                ));
+            }
+        }
+    }
+    violations
+}
+
+fn a_replaced_decision_has_an_accepted_successor(knowledge: &Knowledge) -> Vec<Violation> {
+    let replaced_by_an_accepted_decision: BTreeSet<&DecisionId> = knowledge
+        .decisions()
+        .filter(|decision| decision.is_accepted())
+        .flat_map(|successor| predecessors(knowledge, successor))
+        .map(|predecessor| &predecessor.id)
+        .collect();
+    knowledge
+        .decisions()
+        .filter(|decision| {
+            decision.status == Status::Replaced
+                && !replaced_by_an_accepted_decision.contains(&decision.id)
+        })
+        .map(|decision| {
+            violation(
+                decision.id.clone(),
+                Attribute::Status,
+                "the status is `replaced`, but no accepted decision replaces it",
+            )
+        })
+        .collect()
+}
+
+fn a_gate_enforces_decisions_in_force(knowledge: &Knowledge) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    for gate in knowledge.gates() {
+        for target in gate.enforces.as_slice() {
+            match knowledge.decision(target) {
+                None if knowledge.is_absent(&target.clone().into()) => violations.push(violation(
+                    gate.id.clone(),
+                    Attribute::Enforces,
+                    format!("it enforces `{target}`, which does not exist"),
+                )),
+                None => {}
+                Some(decision) if !decision.is_in_force() => violations.push(violation(
+                    gate.id.clone(),
+                    Attribute::Enforces,
+                    format!(
+                        "it enforces {target}, which is {}: an orphan gate checks a rule nobody follows",
+                        decision.status
+                    ),
+                )),
+                Some(_) => {}
+            }
+        }
+    }
+    violations
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{AtLeastOne, Day, Gate, GateId, Origin, Proof, Scope};
+
+    fn scope(id: &str, inherits: Option<&str>) -> Scope {
+        Scope {
+            id: ScopeId::parse(id).unwrap(),
+            title: id.to_string(),
+            owners: AtLeastOne::from_vec(vec!["ana".to_string()]).unwrap(),
+            paths: AtLeastOne::from_vec(vec!["**".to_string()]).unwrap(),
+            inherits: inherits.map(|parent| ScopeId::parse(parent).unwrap()),
+        }
+    }
+
+    fn decision(id: &str, status: Status, scope: &str, replaces: &[&str]) -> Decision {
+        Decision {
+            id: DecisionId::parse(id).unwrap(),
+            title: id.to_string(),
+            status,
+            scope: ScopeId::parse(scope).unwrap(),
+            origin: Origin::Stated,
+            date: Day::parse("2026-12-20").unwrap(),
+            replaces: replaces
+                .iter()
+                .map(|target| DecisionId::parse(target).unwrap())
+                .collect(),
+        }
+    }
+
+    fn gate(id: &str, enforces: &[&str]) -> Gate {
+        let enforces = enforces
+            .iter()
+            .map(|target| DecisionId::parse(target).unwrap())
+            .collect();
+        Gate {
+            id: GateId::parse(id).unwrap(),
+            title: id.to_string(),
+            enforces: AtLeastOne::from_vec(enforces).unwrap(),
+            command: "cargo test".to_string(),
+            proven: Proof::Never,
+        }
+    }
+
+    fn sound_knowledge() -> Knowledge {
+        let mut knowledge = Knowledge::default();
+        knowledge.add_scope(scope("cross-cutting", None)).unwrap();
+        knowledge
+            .add_scope(scope("billing", Some("cross-cutting")))
+            .unwrap();
+        knowledge
+            .add_decision(decision("D-0001", Status::Replaced, "billing", &[]))
+            .unwrap();
+        knowledge
+            .add_decision(decision("D-0002", Status::Accepted, "billing", &["D-0001"]))
+            .unwrap();
+        knowledge.add_gate(gate("cents-only", &["D-0002"])).unwrap();
+        knowledge
+    }
+
+    fn messages(knowledge: &Knowledge) -> Vec<String> {
+        violations(knowledge)
+            .into_iter()
+            .map(|violation| format!("{}: {}", violation.subject, violation.message))
+            .collect()
+    }
+
+    #[test]
+    fn sound_knowledge_breaks_no_rule() {
+        assert_eq!(messages(&sound_knowledge()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_decision_cannot_apply_to_a_scope_nobody_defined() {
+        let mut knowledge = sound_knowledge();
+        knowledge
+            .add_decision(decision("D-0003", Status::Proposed, "invoicing", &[]))
+            .unwrap();
+        assert_eq!(messages(&knowledge), ["D-0003: `invoicing` is not a scope"]);
+    }
+
+    #[test]
+    fn a_reference_to_an_unreadable_item_is_not_reported_as_missing() {
+        let mut knowledge = sound_knowledge();
+        knowledge.note_unreadable(ScopeId::parse("invoicing").unwrap().into());
+        knowledge
+            .add_decision(decision("D-0003", Status::Proposed, "invoicing", &[]))
+            .unwrap();
+        assert_eq!(messages(&knowledge), Vec::<String>::new());
+    }
+
+    #[test]
+    fn scopes_cannot_inherit_in_a_circle() {
+        let mut knowledge = Knowledge::default();
+        knowledge.add_scope(scope("a", Some("b"))).unwrap();
+        knowledge.add_scope(scope("b", Some("a"))).unwrap();
+        assert_eq!(
+            messages(&knowledge),
+            [
+                "a: its chain of `inherits` loops back on itself",
+                "b: its chain of `inherits` loops back on itself"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_accepted_successor_requires_its_predecessor_to_be_replaced() {
+        let mut knowledge = sound_knowledge();
+        knowledge
+            .add_decision(decision("D-0003", Status::Accepted, "billing", &[]))
+            .unwrap();
+        knowledge
+            .add_decision(decision("D-0004", Status::Accepted, "billing", &["D-0003"]))
+            .unwrap();
+        assert_eq!(
+            messages(&knowledge),
+            ["D-0003: D-0004 is accepted and replaces this decision: set its status to `replaced`"]
+        );
+    }
+
+    #[test]
+    fn a_proposed_successor_does_not_replace_anything_yet() {
+        let mut knowledge = sound_knowledge();
+        knowledge
+            .add_decision(decision("D-0003", Status::Replaced, "billing", &[]))
+            .unwrap();
+        knowledge
+            .add_decision(decision("D-0004", Status::Proposed, "billing", &["D-0003"]))
+            .unwrap();
+        assert_eq!(
+            messages(&knowledge),
+            ["D-0003: the status is `replaced`, but no accepted decision replaces it"]
+        );
+    }
+
+    #[test]
+    fn a_decision_cannot_replace_itself() {
+        let mut knowledge = sound_knowledge();
+        knowledge
+            .add_decision(decision("D-0003", Status::Accepted, "billing", &["D-0003"]))
+            .unwrap();
+        assert_eq!(
+            messages(&knowledge),
+            ["D-0003: a decision cannot replace itself"]
+        );
+    }
+
+    #[test]
+    fn a_gate_cannot_enforce_a_decision_that_is_no_longer_in_force() {
+        let mut knowledge = sound_knowledge();
+        knowledge.add_gate(gate("old-rule", &["D-0001"])).unwrap();
+        assert_eq!(
+            messages(&knowledge),
+            [
+                "old-rule: it enforces D-0001, which is replaced: an orphan gate checks a rule nobody follows"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_same_identity_cannot_be_added_twice() {
+        let mut knowledge = sound_knowledge();
+        let again = knowledge.add_scope(scope("billing", None));
+        assert_eq!(
+            again,
+            Err(crate::domain::AlreadyKnown(
+                ScopeId::parse("billing").unwrap().into()
+            ))
+        );
+    }
+}

@@ -1,0 +1,125 @@
+use std::fmt;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DecisionId(String);
+
+impl DecisionId {
+    pub fn parse(text: &str) -> Option<Self> {
+        let digits = text.strip_prefix("D-")?;
+        let is_four_digits = digits.len() == 4 && digits.chars().all(|c| c.is_ascii_digit());
+        is_four_digits.then(|| Self(text.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ScopeId(String);
+
+impl ScopeId {
+    pub fn parse(text: &str) -> Option<Self> {
+        is_a_name(text).then(|| Self(text.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GateId(String);
+
+impl GateId {
+    pub fn parse(text: &str) -> Option<Self> {
+        is_a_name(text).then(|| Self(text.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+fn is_a_name(text: &str) -> bool {
+    let mut characters = text.chars();
+    characters.next().is_some_and(|c| c.is_ascii_lowercase())
+        && characters.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !text.ends_with('-')
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Reference {
+    Decision(DecisionId),
+    Scope(ScopeId),
+    Gate(GateId),
+}
+
+impl From<DecisionId> for Reference {
+    fn from(id: DecisionId) -> Self {
+        Self::Decision(id)
+    }
+}
+
+impl From<ScopeId> for Reference {
+    fn from(id: ScopeId) -> Self {
+        Self::Scope(id)
+    }
+}
+
+impl From<GateId> for Reference {
+    fn from(id: GateId) -> Self {
+        Self::Gate(id)
+    }
+}
+
+impl fmt::Display for DecisionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl fmt::Display for ScopeId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl fmt::Display for GateId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl fmt::Display for Reference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Decision(id) => id.fmt(f),
+            Self::Scope(id) => id.fmt(f),
+            Self::Gate(id) => id.fmt(f),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_decision_id_is_d_and_four_digits() {
+        assert!(DecisionId::parse("D-0007").is_some());
+        for text in ["D-7", "D-00071", "d-0007", "D-000x", "0007", ""] {
+            assert_eq!(DecisionId::parse(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_scope_or_a_gate_is_named_in_lowercase_with_hyphens() {
+        assert!(ScopeId::parse("cross-cutting").is_some());
+        assert!(GateId::parse("rust-fmt2").is_some());
+        for text in ["Billing", "billing-", "-billing", "2fast", "a b", ""] {
+            assert_eq!(ScopeId::parse(text), None, "{text}");
+            assert_eq!(GateId::parse(text), None, "{text}");
+        }
+    }
+}

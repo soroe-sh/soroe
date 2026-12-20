@@ -3,7 +3,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use soroe_core::knowledge::{self, Report};
+use soroe_core::application::{self, Report};
+use soroe_core::infrastructure::KnowledgeFiles;
 
 const SCOPE_ROOT: &str = "docs/scopes/cross-cutting.md";
 const SCOPE_BILLING: &str = "docs/scopes/billing.md";
@@ -77,7 +78,7 @@ impl Repo {
     }
 
     fn check(&self) -> Report {
-        knowledge::check(&self.root).unwrap()
+        application::check(&KnowledgeFiles::at(&self.root)).unwrap()
     }
 }
 
@@ -121,20 +122,22 @@ fn valid_knowledge_is_clean() {
     assert!(report.is_clean(), "{:#?}", report.findings);
     assert_eq!(
         (
-            report.decisions.len(),
-            report.scopes.len(),
-            report.gates.len()
+            report.knowledge.decisions().count(),
+            report.knowledge.scopes().count(),
+            report.knowledge.gates().count()
         ),
         (4, 2, 2)
     );
     let unenforced: Vec<&str> = report
+        .knowledge
         .decisions_without_gate()
         .iter()
         .map(|decision| decision.id.as_str())
         .collect();
     assert_eq!(unenforced, ["D-0004"], "a replaced decision needs no gate");
     let unproven: Vec<&str> = report
-        .gates_never_proven()
+        .knowledge
+        .gates_never_seen_failing()
         .iter()
         .map(|gate| gate.id.as_str())
         .collect();

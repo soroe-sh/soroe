@@ -1,0 +1,173 @@
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::path::Path;
+
+use soroe_core::application::Report;
+
+pub struct Outcome {
+    pub text: String,
+    pub ok: bool,
+}
+
+pub fn version(version: &str) -> Outcome {
+    Outcome {
+        text: format!("soroe {version}\n"),
+        ok: true,
+    }
+}
+
+pub fn help(usage: &str) -> Outcome {
+    Outcome {
+        text: format!("{usage}\n"),
+        ok: true,
+    }
+}
+
+pub fn check(report: &Report) -> Outcome {
+    if let Some(outcome) = problems(report) {
+        return outcome;
+    }
+    let knowledge = &report.knowledge;
+    let mut text = format!(
+        "soroe check: {}, {}, {}: no problem\n",
+        count(knowledge.decisions().count(), "decision"),
+        count(knowledge.scopes().count(), "scope"),
+        count(knowledge.gates().count(), "gate"),
+    );
+    let without_gate: Vec<&str> = knowledge
+        .decisions_without_gate()
+        .iter()
+        .map(|decision| decision.id.as_str())
+        .collect();
+    let _ = writeln!(
+        text,
+        "  decisions in force with no gate: {}{}",
+        without_gate.len(),
+        listed(&without_gate)
+    );
+    let never_seen_failing: Vec<&str> = knowledge
+        .gates_never_seen_failing()
+        .iter()
+        .map(|gate| gate.id.as_str())
+        .collect();
+    let _ = writeln!(
+        text,
+        "  gates never proven: {}{}",
+        never_seen_failing.len(),
+        listed(&never_seen_failing)
+    );
+    Outcome { text, ok: true }
+}
+
+pub fn gates(report: &Report) -> Outcome {
+    if let Some(outcome) = problems(report) {
+        return outcome;
+    }
+    let knowledge = &report.knowledge;
+    let rows: Vec<[String; 3]> = knowledge
+        .gates()
+        .map(|gate| {
+            let enforced: Vec<&str> = gate
+                .enforces
+                .as_slice()
+                .iter()
+                .map(|id| id.as_str())
+                .collect();
+            [
+                gate.id.to_string(),
+                enforced.join(", "),
+                gate.proven.to_string(),
+            ]
+        })
+        .collect();
+    let header = ["gate", "enforces", "last seen failing"].map(String::from);
+    let mut text = table(&header, &rows);
+    let never_seen_failing = knowledge.gates_never_seen_failing().len();
+    let _ = match never_seen_failing {
+        0 => writeln!(
+            text,
+            "\nEvery gate has failed at least once on a known violation."
+        ),
+        _ => writeln!(
+            text,
+            "\n{} never failed: nothing shows that {} anything.",
+            count(never_seen_failing, "gate"),
+            if never_seen_failing == 1 {
+                "it checks"
+            } else {
+                "they check"
+            },
+        ),
+    };
+    Outcome { text, ok: true }
+}
+
+fn problems(report: &Report) -> Option<Outcome> {
+    if report.is_clean() {
+        return None;
+    }
+    let mut text = String::new();
+    for finding in &report.findings {
+        let _ = writeln!(text, "{finding}");
+    }
+    let files: BTreeSet<&Path> = report
+        .findings
+        .iter()
+        .map(|finding| finding.path.as_path())
+        .collect();
+    let _ = writeln!(
+        text,
+        "\nsoroe: {} in {}",
+        count(report.findings.len(), "problem"),
+        count(files.len(), "file"),
+    );
+    Some(Outcome { text, ok: false })
+}
+
+fn count(n: usize, noun: &str) -> String {
+    match n {
+        1 => format!("1 {noun}"),
+        _ => format!("{n} {noun}s"),
+    }
+}
+
+fn listed(ids: &[&str]) -> String {
+    match ids {
+        [] => String::new(),
+        _ => format!(" ({})", ids.join(", ")),
+    }
+}
+
+fn table(header: &[String; 3], rows: &[[String; 3]]) -> String {
+    let mut widths = header.each_ref().map(|cell| cell.chars().count());
+    for row in rows {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(cell.chars().count());
+        }
+    }
+    let mut text = String::new();
+    for row in std::iter::once(header).chain(rows) {
+        let cells: Vec<String> = row
+            .iter()
+            .zip(widths)
+            .map(|(cell, width)| format!("{cell:<width$}"))
+            .collect();
+        let _ = writeln!(text, "{}", cells.join("  ").trim_end());
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pads_a_table_to_its_widest_cells() {
+        let header = ["gate", "enforces", "last seen failing"].map(String::from);
+        let rows = [["rust-fmt", "D-0019", "never"].map(String::from)];
+        assert_eq!(
+            table(&header, &rows),
+            "gate      enforces  last seen failing\nrust-fmt  D-0019    never\n"
+        );
+    }
+}

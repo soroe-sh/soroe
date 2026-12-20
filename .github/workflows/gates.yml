@@ -22,6 +22,8 @@ jobs:
         run: cargo test --workspace --locked
       - name: knowledge-check
         run: cargo run --quiet --locked --package soroe-cli -- check
+      - name: layering
+        run: cargo test --locked --package soroe-core --test architecture
       - name: no-comments
         run: cargo test --locked --package soroe-core --test comments
       - name: latest-toolchain
