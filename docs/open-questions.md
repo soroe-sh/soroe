@@ -14,6 +14,7 @@ What is not decided. A question that gets an answer becomes a file in [`decision
 - **Event signing.** What identity does an agent have, and how is it tied to the authority of a scope?
 - **Event format.** Schema, versioning, sortable identifiers.
 - **Lessons from other git-backed trackers.** Some moved from files in git to a versioned database. Do their reasons apply to the journal?
+- **SHA-256 repositories.** This repository uses git's SHA-256 object format, and its first CI run failed in a checkout action that expected 40-character ids. Which forges and tools does a team lose by choosing it, and does soroe accept both lengths wherever it stores a commit id?
 - **Erasure.** What happens to a conversation message that must be deleted, when history is immutable?
 
 ## Knowledge format
