@@ -18,7 +18,9 @@ One meaning per term, used the same way in the code and in the documents.
 | Delivery canary | A marker that verifies what a harness really loaded |
 | Journal | The sequence of a project's immutable events, append-only |
 | Projection | A view computed from the journal: board, search, graph |
-| Thread | A unit of work with its exchanges, its artefacts and its state |
+| Conversation | The one place where a project's people and agents talk. It splits along scopes only |
+| Thread | A unit of work on one subject, with its exchanges, its artefacts and its state |
+| Exploration | Several threads declared as alternatives of one question. One is kept, the others are abandoned with their reason |
 | Ticket | A piece of work to do, kept as a Markdown file that soroe reads and writes |
 | Intent record | The distillate of a piece of work: the problem targeted, the options discarded, the decisions applied |
 | Mirror | A one-way sync, per field, with a tool already in place |

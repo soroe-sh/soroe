@@ -147,7 +147,17 @@ This is why soroe does not wrap or forbid git commands. Hooks capture the sessio
 
 ### Endless conversation
 
+A project has one conversation, and it splits along scopes only. A subject is a thread, never a second conversation ([D-0030](decisions/D-0030-one-conversation-per-scope-one-thread-per-subject.md)).
+
 The context of each reply is assembled from the decisions of the scope, the state of the thread, the latest exchanges and recalls from search. The agent answers when mentioned. Authority by scope decides what a request can trigger.
+
+| Moment | What happens |
+| --- | --- |
+| Someone asks for something | soroe proposes a thread in the conversation, with its scope, its goal and what done means |
+| A thread like it already exists | soroe proposes to join it instead |
+| An owner of the scope confirms | The thread exists as a ticket, as an event in the journal and as a card in the conversation |
+| The same question deserves several attempts | The threads are declared as alternatives. One is kept, the others are abandoned with their reason |
+| The thread ends | One line returns to the conversation with the result and its merge request |
 
 ## What exists today
 
