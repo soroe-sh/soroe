@@ -155,7 +155,7 @@ cargo run --package soroe-cli -- board   # the tickets, by status
 cargo run --package soroe-cli -- intent   # reads a pull request description on standard input
 ```
 
-`check` exits with 0 when the knowledge holds together, 1 when it found problems, and 2 when it could not run, for instance because the repository cannot be read. `gates` and `board` exit with 0 when they could list what they read, and with 2 when they could not run. `intent` reads a pull request description on standard input and checks that it carries the five sections of the intent record. It exits with 0 when the record is complete, 1 when a section is missing or empty, and 2 when it could not run: a usage error, or standard input that cannot be read, such as text that is not valid UTF-8. Every command exits with 2 on a usage error.
+`check` exits with 0 when the knowledge holds together, 1 when it found problems, and 2 when it could not run, for instance because the repository cannot be read. `gates` and `board` exit with 0 when they list what they read, 1 when the knowledge has problems, which they print instead of the list, and 2 when they could not run. `intent` reads a pull request description on standard input and checks that it carries the five sections of the intent record. It exits with 0 when the record is complete, 1 when a section is missing or empty, and 2 when it could not run: a usage error, or standard input that cannot be read, such as text that is not valid UTF-8. Every command exits with 2 on a usage error.
 
 ## What is not built yet
 
