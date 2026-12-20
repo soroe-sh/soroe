@@ -5,6 +5,7 @@ This directory holds two kinds of files, and they do not have the same weight.
 | Kind | Where | Weight |
 | --- | --- | --- |
 | Knowledge | [`decisions/`](decisions), [`scopes/`](scopes), [`gates/`](gates) | It rules. soroe reads it and checks it |
+| Tickets | [`tickets/`](tickets) | The work to do. soroe reads them and checks them, and will write them |
 | Explanation | The other `.md` files here | It explains. It restates decisions in prose and adds what is not decided yet |
 
 ## Which source rules
@@ -30,6 +31,7 @@ When two sources disagree, the first one in this list wins, and the other one is
 | [decisions/](decisions) | What is decided, one file each |
 | [scopes/](scopes) | Who has authority over what |
 | [gates/](gates) | Which checks enforce the decisions, and the proof that each one can fail |
+| [tickets/](tickets) | What is to be done next, one file each |
 
 ## How knowledge changes
 
@@ -67,7 +69,7 @@ replaces: [D-0007]
 
 A link between two items is declared on one side only, so that it cannot contradict itself: a gate lists the decisions it `enforces`, a decision lists the ones it `replaces`, a scope names the one it `inherits` from.
 
-The three knowledge directories hold knowledge files and nothing else, not even a `README.md`. Their documentation is this file.
+The knowledge directories and the tickets directory hold those files and nothing else, not even a `README.md`. Their documentation is this file.
 
 ### Decisions
 
@@ -126,11 +128,30 @@ To add a gate:
 2. Inject a violation and watch the gate fail. A gate that has only ever passed proves nothing ([D-0005](decisions/D-0005-a-gate-is-proven-by-a-failure.md)).
 3. Record the date in `proven` and describe the violation under `## Proof`.
 
+### Tickets
+
+A ticket is a piece of work to do. One file per ticket, named `T-0000-short-title.md`. The number is never reused. See [D-0029](decisions/D-0029-tickets-are-markdown-files-that-soroe-reads-and-writes.md).
+
+| Key | Required | Value |
+| --- | --- | --- |
+| `id` | yes | `T-` and four digits, the same as in the file name |
+| `title` | yes | The work in a few words |
+| `status` | yes | `todo`, `in-progress`, `needs-human`, `done` or `abandoned` |
+| `scope` | yes | The id of a scope |
+| `date` | yes | The day it was written, as `YYYY-MM-DD` |
+| `decisions` | no | List of the decision ids the work relies on or carries out |
+| `after` | no | List of the ticket ids that must be done first |
+
+The body has two sections: `## Goal` and `## Done when`. An abandoned ticket adds `## Why abandoned`, so that the discarded option and its reason are kept.
+
+The status changes in the same pull request as the work. `needs-human` means that an agent cannot go further without a person's ruling.
+
 ## Checking
 
 ```sh
 cargo run --package soroe-cli -- check   # every problem, as path:line: message
 cargo run --package soroe-cli -- gates   # the gate registry and its proofs
+cargo run --package soroe-cli -- board   # the tickets, by status
 ```
 
 `check` exits with 0 when the knowledge holds together, 1 when it found problems, and 2 when it could not run.

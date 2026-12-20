@@ -11,6 +11,7 @@ Early. The repository holds the project's knowledge in the format soroe reads, a
 ```sh
 cargo run --package soroe-cli -- check   # check the knowledge files under docs/
 cargo run --package soroe-cli -- gates   # list the gates and when each was last seen failing
+cargo run --package soroe-cli -- board   # list the tickets by status
 ```
 
 The toolchain is pinned in `rust-toolchain.toml`, and rustup installs it on first use.

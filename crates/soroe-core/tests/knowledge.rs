@@ -14,6 +14,9 @@ const CURSOR: &str = "docs/decisions/D-0003-cursor-pagination.md";
 const NO_CACHE: &str = "docs/decisions/D-0004-no-cache-before-a-measurement.md";
 const GATE_MONEY: &str = "docs/gates/no-float-money.md";
 const GATE_CURSOR: &str = "docs/gates/cursor-only.md";
+const TICKET_REFUND: &str = "docs/tickets/T-0001-refund-in-cents.md";
+const TICKET_EXPORT: &str = "docs/tickets/T-0002-export-the-ledger.md";
+const TICKET_BODY: &str = "\n## Goal\n\nText.\n\n## Done when\n\nText.\n";
 
 const BODY: &str = "\n## Decision\n\nText.\n\n## Why\n\nText.\n\n## Check\n\nText.\n";
 
@@ -61,6 +64,14 @@ impl Repo {
             &gate("no-float-money", "[D-0001]", "2026-11-12"),
         );
         repo.write(GATE_CURSOR, &gate("cursor-only", "[D-0003]", "never"));
+        repo.write(
+            TICKET_REFUND,
+            &ticket("T-0001", "in-progress", "decisions: [D-0001]\n"),
+        );
+        repo.write(
+            TICKET_EXPORT,
+            &ticket("T-0002", "todo", "after: [T-0001]\n"),
+        );
         repo
     }
 
@@ -94,6 +105,12 @@ fn decision(id: &str, status: &str, scope: &str, origin: &str, extra: &str) -> S
     )
 }
 
+fn ticket(id: &str, status: &str, extra: &str) -> String {
+    format!(
+        "---\nid: {id}\ntitle: A ticket\nstatus: {status}\nscope: billing\ndate: 2026-12-21\n{extra}---\n{TICKET_BODY}"
+    )
+}
+
 fn gate(id: &str, enforces: &str, proven: &str) -> String {
     format!(
         "---\nid: {id}\ntitle: A gate\nenforces: {enforces}\ncommand: cargo test\nproven: {proven}\n---\n"
@@ -124,9 +141,10 @@ fn valid_knowledge_is_clean() {
         (
             report.knowledge.decisions().count(),
             report.knowledge.scopes().count(),
-            report.knowledge.gates().count()
+            report.knowledge.gates().count(),
+            report.knowledge.tickets().count()
         ),
-        (4, 2, 2)
+        (4, 2, 2, 2)
     );
     let unenforced: Vec<&str> = report
         .knowledge
@@ -425,4 +443,65 @@ fn refuses_gates_that_enforce_nothing() {
         GATE_CURSOR,
         "the file name says `cursor-only`",
     );
+}
+
+#[test]
+fn refuses_tickets_that_do_not_hold_together() {
+    expect_finding(
+        "ticket-unknown-status",
+        |repo| repo.edit(TICKET_REFUND, "status: in-progress", "status: doing"),
+        TICKET_REFUND,
+        "unknown status `doing`: use todo, in-progress, needs-human, done or abandoned",
+    );
+    expect_finding(
+        "ticket-unknown-scope",
+        |repo| repo.edit(TICKET_REFUND, "scope: billing", "scope: invoicing"),
+        TICKET_REFUND,
+        "`invoicing` is not a scope",
+    );
+    expect_finding(
+        "ticket-unknown-decision",
+        |repo| repo.edit(TICKET_REFUND, "[D-0001]", "[D-0042]"),
+        TICKET_REFUND,
+        "it names `D-0042`, which does not exist",
+    );
+    expect_finding(
+        "ticket-after-nothing",
+        |repo| repo.edit(TICKET_EXPORT, "[T-0001]", "[T-0042]"),
+        TICKET_EXPORT,
+        "it comes after `T-0042`, which does not exist",
+    );
+    expect_finding(
+        "ticket-after-itself",
+        |repo| repo.edit(TICKET_EXPORT, "[T-0001]", "[T-0002]"),
+        TICKET_EXPORT,
+        "a ticket cannot come after itself",
+    );
+    expect_finding(
+        "ticket-without-goal",
+        |repo| repo.edit(TICKET_REFUND, "## Goal", "## Context"),
+        TICKET_REFUND,
+        "the body has no `## Goal` section",
+    );
+    expect_finding(
+        "ticket-abandoned-without-reason",
+        |repo| repo.edit(TICKET_EXPORT, "status: todo", "status: abandoned"),
+        TICKET_EXPORT,
+        "the body has no `## Why abandoned` section",
+    );
+    expect_finding(
+        "ticket-badly-named",
+        |repo| repo.write("docs/tickets/refund.md", &ticket("T-0003", "todo", "")),
+        "docs/tickets/refund.md",
+        "name a ticket file `T-0000-short-title.md`",
+    );
+}
+
+#[test]
+fn a_repository_without_tickets_is_still_clean() {
+    let repo = Repo::valid("no-tickets");
+    fs::remove_dir_all(repo.root.join("docs/tickets")).unwrap();
+    let report = repo.check();
+    assert!(report.is_clean(), "{:#?}", report.findings);
+    assert_eq!(report.knowledge.tickets().count(), 0);
 }

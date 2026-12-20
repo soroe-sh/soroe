@@ -31,6 +31,7 @@ The code carries no comments (D-0023): put what a comment would say into a name,
 
 ## Rules that no gate enforces yet
 
+- Work from a ticket in `docs/tickets`. Change its `status` in the same pull request as the work, and set `needs-human` when you cannot go further without a ruling (D-0029).
 - Design in this order: domain-driven design, then SOLID, then a design pattern when a problem calls for one (D-0026). Model the domain before you write input or output.
 - Write everything in English (D-0015).
 - Never turn something you inferred into an `accepted` decision. Propose it with `status: proposed` and `origin: inferred`, and let an owner rule (D-0008).
@@ -49,4 +50,5 @@ The code carries no comments (D-0023): put what a comment would say into a name,
 | `crates/soroe-core/src/infrastructure` | The adapters behind the ports, such as the knowledge files |
 | `crates/soroe-cli` | The `soroe` command: arguments, presentation, and `main.rs` where the adapters are chosen |
 | `docs/decisions`, `docs/scopes`, `docs/gates` | The knowledge files that soroe reads. Their format is in `docs/README.md` |
+| `docs/tickets` | The work to do, one file per ticket. `cargo run --package soroe-cli -- board` lists it |
 | `docs/*.md` | Thesis, architecture, roadmap, positioning, glossary, open questions |

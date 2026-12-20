@@ -2,13 +2,17 @@ use super::FIRST_LINE;
 use super::fields::Fields;
 use crate::domain::{
     AlreadyKnown, AtLeastOne, Decision, DecisionId, Gate, GateId, Knowledge, Origin, Proof,
-    Reference, Scope, ScopeId, Status,
+    Reference, Scope, ScopeId, Status, Ticket, TicketId, TicketStatus,
 };
 
 const DECISION_SECTIONS: [&str; 3] = ["## Decision", "## Why", "## Check"];
+const TICKET_SECTIONS: [&str; 2] = ["## Goal", "## Done when"];
+const ABANDONED_TICKET_SECTIONS: [&str; 1] = ["## Why abandoned"];
+const LENGTH_OF_A_NUMBERED_ID: usize = 6;
 
 pub(super) trait Record: Sized {
     const DIRECTORY: &'static str;
+    const DIRECTORY_IS_REQUIRED: bool = true;
 
     fn reference_announced_by(stem: &str) -> Option<Reference>;
 
@@ -171,10 +175,83 @@ impl Record for Gate {
     }
 }
 
+impl Record for Ticket {
+    const DIRECTORY: &'static str = "docs/tickets";
+    const DIRECTORY_IS_REQUIRED: bool = false;
+
+    fn reference_announced_by(stem: &str) -> Option<Reference> {
+        ticket_id_announced_by(stem).map(Reference::from)
+    }
+
+    fn read(fields: &mut Fields<'_>, stem: &str) -> Option<Self> {
+        let announced = ticket_id_announced_by(stem);
+        let id = match &announced {
+            Some(announced) => fields.id_matching(announced.as_str()),
+            None => {
+                fields.report(
+                    FIRST_LINE,
+                    "name a ticket file `T-0000-short-title.md`: `T-`, four digits, then a lowercase title",
+                );
+                fields.scalar("id")
+            }
+        };
+        let title = fields.scalar("title");
+        let status = fields.one_of("status", TicketStatus::parse, TicketStatus::CHOICES);
+        let scope = fields.scalar("scope").and_then(|text| {
+            fields.scope_id("scope", &text, |text| format!("`{text}` is not a scope"))
+        });
+        let date = fields
+            .scalar("date")
+            .and_then(|text| fields.day("date", &text));
+        let decisions = fields
+            .optional_list("decisions")
+            .unwrap_or_default()
+            .iter()
+            .map(|decision| fields.decision_id("decisions", decision))
+            .collect::<Option<Vec<DecisionId>>>();
+        let after = fields
+            .optional_list("after")
+            .unwrap_or_default()
+            .iter()
+            .map(|earlier| fields.ticket_id("after", earlier))
+            .collect::<Option<Vec<TicketId>>>();
+        fields.require_sections(&TICKET_SECTIONS);
+        if status == Some(TicketStatus::Abandoned) {
+            fields.require_sections(&ABANDONED_TICKET_SECTIONS);
+        }
+        id?;
+        Some(Self {
+            id: announced?,
+            title: title?,
+            status: status?,
+            scope: scope?,
+            date: date?,
+            decisions: decisions?,
+            after: after?,
+        })
+    }
+
+    fn reference(&self) -> Reference {
+        self.id.clone().into()
+    }
+
+    fn join(self, knowledge: &mut Knowledge) -> Result<(), AlreadyKnown> {
+        knowledge.add_ticket(self)
+    }
+}
+
 fn decision_id_announced_by(stem: &str) -> Option<DecisionId> {
-    let (id, title) = stem.split_at_checked(6)?;
+    numbered_id_announced_by(stem).and_then(DecisionId::parse)
+}
+
+fn ticket_id_announced_by(stem: &str) -> Option<TicketId> {
+    numbered_id_announced_by(stem).and_then(TicketId::parse)
+}
+
+fn numbered_id_announced_by(stem: &str) -> Option<&str> {
+    let (id, title) = stem.split_at_checked(LENGTH_OF_A_NUMBERED_ID)?;
     let title = title.strip_prefix('-')?;
-    DecisionId::parse(id).filter(|_| is_a_short_title(title))
+    is_a_short_title(title).then_some(id)
 }
 
 fn is_a_short_title(text: &str) -> bool {
@@ -204,5 +281,14 @@ mod tests {
         ] {
             assert_eq!(decision_id_announced_by(stem), None, "{stem}");
         }
+    }
+
+    #[test]
+    fn a_ticket_file_name_announces_its_id() {
+        assert_eq!(
+            ticket_id_announced_by("T-0003-choose-a-licence"),
+            TicketId::parse("T-0003")
+        );
+        assert_eq!(ticket_id_announced_by("D-0003-choose-a-licence"), None);
     }
 }

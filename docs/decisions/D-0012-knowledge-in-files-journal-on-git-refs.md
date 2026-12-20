@@ -1,7 +1,7 @@
 ---
 id: D-0012
 title: "Validated knowledge in files, the journal on dedicated git refs"
-status: accepted
+status: replaced
 scope: cross-cutting
 origin: inferred
 date: 2026-12-20

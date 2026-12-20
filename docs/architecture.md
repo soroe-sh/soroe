@@ -83,16 +83,19 @@ The schema is small and closed. An edge is declared by a person or derived mecha
 
 ### Thread states
 
-To do, in progress, needs a human, done, abandoned with its reason. The state is derived from events, and nobody moves a card. An abandoned thread keeps the option that was discarded and why.
+To do, in progress, needs a human, done, abandoned with its reason. An abandoned thread keeps the option that was discarded and why.
+
+A ticket carries its state in its own file, and `soroe board` lists the tickets by state. Deriving the state from events, so that nobody moves a card, waits for the journal.
 
 ## Storage
 
-Git is the source of truth, and any database beside it is a disposable index ([D-0010](decisions/D-0010-everything-rebuilds-from-git.md), [D-0012](decisions/D-0012-knowledge-in-files-journal-on-git-refs.md)).
+Git is the source of truth, and any database beside it is a disposable index ([D-0010](decisions/D-0010-everything-rebuilds-from-git.md), [D-0029](decisions/D-0029-tickets-are-markdown-files-that-soroe-reads-and-writes.md)).
 
 | Data | Location | Reason |
 | --- | --- | --- |
 | Decisions, rules, skills, scopes | Files in the repository | Reviewed by merge request. A decision changes in the same merge request as the code it governs |
-| Journal, threads, tickets | Dedicated git refs, append-only | Their state must not fork with the code branches |
+| Tickets | Markdown files in the repository | Readable with no tool, reviewed like the rest, closed in the same merge request as the work |
+| Journal, conversation threads | Dedicated git refs, append-only | Many writers append continuously, and their state must not fork with the code branches |
 | Raw sessions | Private, ephemeral | Personal and noisy. Only the distillate is shared |
 | Test screenshots and videos | Object storage, with the hash in git | Too heavy for git |
 | Projections (board, search, graph) | SQLite or Postgres | Rebuildable at any time |
@@ -138,7 +141,7 @@ This is why soroe does not wrap or forbid git commands. Hooks capture the sessio
 
 ### Tickets and chat
 
-- **Native.** A ticket is a thread. For a team free to choose its tools, soroe replaces the tracker.
+- **Native.** A ticket is a Markdown file that soroe reads and writes. For a team free to choose its tools, soroe replaces the tracker.
 - **Mirror.** The tool in place stays the front for non-developers. One direction per field, never two writers on the same field.
 - **Closing.** A closed ticket triggers the distillation of its comments into candidates.
 
@@ -150,8 +153,8 @@ The context of each reply is assembled from the decisions of the scope, the stat
 
 | Part | State |
 | --- | --- |
-| `crates/soroe-core` | Reads decisions, scopes and gates from files and checks that they hold together |
-| `crates/soroe-cli` | `soroe check` and `soroe gates` |
+| `crates/soroe-core` | Reads decisions, scopes, gates and tickets from files and checks that they hold together |
+| `crates/soroe-cli` | `soroe check`, `soroe gates` and `soroe board` |
 | Everything else on this page | Not built |
 
 The model in the code is smaller than the one above on purpose: it has decisions, scopes and gates, and the relations `applies to`, `replaces`, `enforces` and `inherits`. The rest arrives with the step of the [roadmap](roadmap.md) that needs it.

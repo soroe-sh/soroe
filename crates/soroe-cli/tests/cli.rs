@@ -51,6 +51,18 @@ fn lists_the_gates_of_this_repository() {
 }
 
 #[test]
+fn shows_the_board_of_this_repository() {
+    let output = soroe(&["board", "--root", &repository()]);
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    assert!(
+        stdout(&output).starts_with("To do ("),
+        "{}",
+        stdout(&output)
+    );
+    assert!(stdout(&output).contains("T-0001"), "{}", stdout(&output));
+}
+
+#[test]
 fn exits_with_1_when_the_knowledge_is_broken() {
     let empty = std::env::temp_dir().join(format!("soroe-cli-{}-empty", std::process::id()));
     std::fs::create_dir_all(&empty).unwrap();

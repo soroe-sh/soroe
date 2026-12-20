@@ -6,6 +6,7 @@ soroe keeps a team's decisions aligned with what its agents do.
 Usage:
   soroe check [--root <dir>]   Check the knowledge files under docs/
   soroe gates [--root <dir>]   List the gates and when each was last seen failing
+  soroe board [--root <dir>]   List the tickets by status
   soroe --version
   soroe --help
 
@@ -19,6 +20,7 @@ const CURRENT_DIRECTORY: &str = ".";
 pub enum Command {
     Check(PathBuf),
     Gates(PathBuf),
+    Board(PathBuf),
     Version,
     Help,
 }
@@ -31,6 +33,7 @@ pub fn parse(words: &[String]) -> Result<Command, String> {
     let command_on: fn(PathBuf) -> Command = match name {
         "check" => Command::Check,
         "gates" => Command::Gates,
+        "board" => Command::Board,
         "--version" | "-V" => return Ok(Command::Version),
         "--help" | "-h" | "help" => return Ok(Command::Help),
         other => return Err(format!("unknown command `{other}`")),
@@ -67,6 +70,10 @@ mod tests {
         assert_eq!(
             parse(&words(&["gates", "--root", "/repo"])),
             Ok(Command::Gates(PathBuf::from("/repo")))
+        );
+        assert_eq!(
+            parse(&words(&["board"])),
+            Ok(Command::Board(PathBuf::from(".")))
         );
     }
 

@@ -43,6 +43,7 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
     Ok(match command {
         Command::Check(root) => presentation::check(&report_on(root)?),
         Command::Gates(root) => presentation::gates(&report_on(root)?),
+        Command::Board(root) => presentation::board(&report_on(root)?),
         Command::Version => presentation::version(soroe_core::VERSION),
         Command::Help => presentation::help(arguments::USAGE),
     })

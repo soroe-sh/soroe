@@ -5,14 +5,30 @@ pub struct DecisionId(String);
 
 impl DecisionId {
     pub fn parse(text: &str) -> Option<Self> {
-        let digits = text.strip_prefix("D-")?;
-        let is_four_digits = digits.len() == 4 && digits.chars().all(|c| c.is_ascii_digit());
-        is_four_digits.then(|| Self(text.to_string()))
+        is_a_number_after(text, "D-").then(|| Self(text.to_string()))
     }
 
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TicketId(String);
+
+impl TicketId {
+    pub fn parse(text: &str) -> Option<Self> {
+        is_a_number_after(text, "T-").then(|| Self(text.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+fn is_a_number_after(text: &str, prefix: &str) -> bool {
+    text.strip_prefix(prefix)
+        .is_some_and(|digits| digits.len() == 4 && digits.chars().all(|c| c.is_ascii_digit()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -53,6 +69,7 @@ pub enum Reference {
     Decision(DecisionId),
     Scope(ScopeId),
     Gate(GateId),
+    Ticket(TicketId),
 }
 
 impl From<DecisionId> for Reference {
@@ -70,6 +87,18 @@ impl From<ScopeId> for Reference {
 impl From<GateId> for Reference {
     fn from(id: GateId) -> Self {
         Self::Gate(id)
+    }
+}
+
+impl From<TicketId> for Reference {
+    fn from(id: TicketId) -> Self {
+        Self::Ticket(id)
+    }
+}
+
+impl fmt::Display for TicketId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
@@ -97,6 +126,7 @@ impl fmt::Display for Reference {
             Self::Decision(id) => id.fmt(f),
             Self::Scope(id) => id.fmt(f),
             Self::Gate(id) => id.fmt(f),
+            Self::Ticket(id) => id.fmt(f),
         }
     }
 }
@@ -110,6 +140,14 @@ mod tests {
         assert!(DecisionId::parse("D-0007").is_some());
         for text in ["D-7", "D-00071", "d-0007", "D-000x", "0007", ""] {
             assert_eq!(DecisionId::parse(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_ticket_id_is_t_and_four_digits() {
+        assert!(TicketId::parse("T-0012").is_some());
+        for text in ["T-12", "D-0012", "t-0012", ""] {
+            assert_eq!(TicketId::parse(text), None, "{text}");
         }
     }
 

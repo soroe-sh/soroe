@@ -29,6 +29,8 @@ The first use must justify the install on its own, in the CLI, with no server an
 
 Both reveal a problem the user did not know they had. Which one ships first is an [open question](open-questions.md).
 
+The work in hand is in [`tickets/`](tickets), and `soroe board` lists it by status.
+
 ## Six steps
 
 Each step is useful on its own, and each one ships before the next starts.

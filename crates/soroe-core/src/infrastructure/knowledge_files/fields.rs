@@ -3,7 +3,7 @@ use std::path::Path;
 
 use super::{FIRST_LINE, finding};
 use crate::application::{Finding, Location};
-use crate::domain::{AtLeastOne, Day, DecisionId, ScopeId};
+use crate::domain::{AtLeastOne, Day, DecisionId, ScopeId, TicketId};
 use crate::infrastructure::frontmatter::{Document, Value};
 
 pub(super) struct Fields<'a> {
@@ -150,6 +150,14 @@ impl<'a> Fields<'a> {
                 key,
                 format!("`{text}` is not a decision id: write `D-0000`"),
             );
+        }
+        id
+    }
+
+    pub(super) fn ticket_id(&mut self, key: &'static str, text: &str) -> Option<TicketId> {
+        let id = TicketId::parse(text);
+        if id.is_none() {
+            self.report_at(key, format!("`{text}` is not a ticket id: write `T-0000`"));
         }
         id
     }

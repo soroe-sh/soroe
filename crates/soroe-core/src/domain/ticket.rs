@@ -1,0 +1,83 @@
+use std::fmt;
+
+use super::{Day, DecisionId, ScopeId, TicketId};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TicketStatus {
+    Todo,
+    InProgress,
+    NeedsHuman,
+    Done,
+    Abandoned,
+}
+
+impl TicketStatus {
+    pub const CHOICES: &str = "todo, in-progress, needs-human, done or abandoned";
+
+    pub const IN_BOARD_ORDER: [Self; 5] = [
+        Self::Todo,
+        Self::InProgress,
+        Self::NeedsHuman,
+        Self::Done,
+        Self::Abandoned,
+    ];
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::IN_BOARD_ORDER
+            .into_iter()
+            .find(|status| status.to_string() == text)
+    }
+
+    pub fn heading(self) -> &'static str {
+        match self {
+            Self::Todo => "To do",
+            Self::InProgress => "In progress",
+            Self::NeedsHuman => "Needs a human",
+            Self::Done => "Done",
+            Self::Abandoned => "Abandoned",
+        }
+    }
+}
+
+impl fmt::Display for TicketStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Todo => "todo",
+            Self::InProgress => "in-progress",
+            Self::NeedsHuman => "needs-human",
+            Self::Done => "done",
+            Self::Abandoned => "abandoned",
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ticket {
+    pub id: TicketId,
+    pub title: String,
+    pub status: TicketStatus,
+    pub scope: ScopeId,
+    pub date: Day,
+    pub decisions: Vec<DecisionId>,
+    pub after: Vec<TicketId>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_reads_back_as_it_is_written() {
+        for status in TicketStatus::IN_BOARD_ORDER {
+            assert_eq!(TicketStatus::parse(&status.to_string()), Some(status));
+        }
+        assert_eq!(TicketStatus::parse("doing"), None);
+    }
+
+    #[test]
+    fn the_choices_name_every_status() {
+        for status in TicketStatus::IN_BOARD_ORDER {
+            assert!(TicketStatus::CHOICES.contains(&status.to_string()));
+        }
+    }
+}

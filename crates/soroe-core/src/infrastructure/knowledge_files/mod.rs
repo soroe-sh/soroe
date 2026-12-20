@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use super::frontmatter::{self, Document};
 use crate::application::{Finding, KnowledgeSource, Location, Reading, SourceUnavailable};
-use crate::domain::{AlreadyKnown, Decision, Gate, Scope};
+use crate::domain::{AlreadyKnown, Decision, Gate, Scope, Ticket};
 
 use fields::Fields;
 use record::Record;
@@ -27,9 +27,11 @@ impl KnowledgeFiles {
     fn load<R: Record>(&self, reading: &mut Reading) -> io::Result<()> {
         let directory = Path::new(R::DIRECTORY);
         let Some(file_names) = self.file_names_in(directory)? else {
-            reading
-                .findings
-                .push(finding(directory, FIRST_LINE, "this directory is missing"));
+            if R::DIRECTORY_IS_REQUIRED {
+                reading
+                    .findings
+                    .push(finding(directory, FIRST_LINE, "this directory is missing"));
+            }
             return Ok(());
         };
         for file_name in file_names {
@@ -111,6 +113,7 @@ impl KnowledgeSource for KnowledgeFiles {
         self.load::<Scope>(&mut reading)
             .and_then(|()| self.load::<Decision>(&mut reading))
             .and_then(|()| self.load::<Gate>(&mut reading))
+            .and_then(|()| self.load::<Ticket>(&mut reading))
             .map_err(|error| SourceUnavailable(error.to_string()))?;
         Ok(reading)
     }

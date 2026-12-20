@@ -31,4 +31,4 @@ What is not decided. A question that gets an answer becomes a file in [`decision
 ## Project
 
 - **Licence.** None is chosen, so the code is published for reading only.
-- **Tracker until step 4.** Before a ticket can be a thread, where do this project's own tickets live?
+- **Tickets and threads.** A ticket is a file, a thread is a run of events in the journal. How does one point at the other once the journal exists?

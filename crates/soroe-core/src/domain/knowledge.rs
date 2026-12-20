@@ -1,7 +1,9 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Decision, DecisionId, Gate, GateId, Reference, Scope, ScopeId};
+use super::{
+    Decision, DecisionId, Gate, GateId, Reference, Scope, ScopeId, Ticket, TicketId, TicketStatus,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlreadyKnown(pub Reference);
@@ -11,6 +13,7 @@ pub struct Knowledge {
     decisions: BTreeMap<DecisionId, Decision>,
     scopes: BTreeMap<ScopeId, Scope>,
     gates: BTreeMap<GateId, Gate>,
+    tickets: BTreeMap<TicketId, Ticket>,
     unreadable: BTreeSet<Reference>,
 }
 
@@ -27,6 +30,10 @@ impl Knowledge {
         add(&mut self.gates, gate.id.clone(), gate)
     }
 
+    pub fn add_ticket(&mut self, ticket: Ticket) -> Result<(), AlreadyKnown> {
+        add(&mut self.tickets, ticket.id.clone(), ticket)
+    }
+
     pub fn note_unreadable(&mut self, reference: Reference) {
         self.unreadable.insert(reference);
     }
@@ -36,6 +43,7 @@ impl Knowledge {
             Reference::Decision(id) => self.decisions.contains_key(id),
             Reference::Scope(id) => self.scopes.contains_key(id),
             Reference::Gate(id) => self.gates.contains_key(id),
+            Reference::Ticket(id) => self.tickets.contains_key(id),
         };
         !is_known && !self.unreadable.contains(reference)
     }
@@ -50,6 +58,16 @@ impl Knowledge {
 
     pub fn gates(&self) -> impl Iterator<Item = &Gate> {
         self.gates.values()
+    }
+
+    pub fn tickets(&self) -> impl Iterator<Item = &Ticket> {
+        self.tickets.values()
+    }
+
+    pub fn tickets_that_are(&self, status: TicketStatus) -> Vec<&Ticket> {
+        self.tickets()
+            .filter(|ticket| ticket.status == status)
+            .collect()
     }
 
     pub fn decision(&self, id: &DecisionId) -> Option<&Decision> {

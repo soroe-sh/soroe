@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use soroe_core::application::Report;
+use soroe_core::domain::{Ticket, TicketStatus};
 
 pub struct Outcome {
     pub text: String,
@@ -29,10 +30,11 @@ pub fn check(report: &Report) -> Outcome {
     }
     let knowledge = &report.knowledge;
     let mut text = format!(
-        "soroe check: {}, {}, {}: no problem\n",
+        "soroe check: {}, {}, {}, {}: no problem\n",
         count(knowledge.decisions().count(), "decision"),
         count(knowledge.scopes().count(), "scope"),
         count(knowledge.gates().count(), "gate"),
+        count(knowledge.tickets().count(), "ticket"),
     );
     let without_gate: Vec<&str> = knowledge
         .decisions_without_gate()
@@ -102,6 +104,28 @@ pub fn gates(report: &Report) -> Outcome {
     Outcome { text, ok: true }
 }
 
+pub fn board(report: &Report) -> Outcome {
+    if let Some(outcome) = problems(report) {
+        return outcome;
+    }
+    let columns: Vec<String> = TicketStatus::IN_BOARD_ORDER
+        .into_iter()
+        .map(|status| column(status, &report.knowledge.tickets_that_are(status)))
+        .collect();
+    Outcome {
+        text: columns.join("\n"),
+        ok: true,
+    }
+}
+
+fn column(status: TicketStatus, tickets: &[&Ticket]) -> String {
+    let mut text = format!("{} ({})\n", status.heading(), tickets.len());
+    for ticket in tickets {
+        let _ = writeln!(text, "  {}  {}", ticket.id, ticket.title);
+    }
+    text
+}
+
 fn problems(report: &Report) -> Option<Outcome> {
     if report.is_clean() {
         return None;
@@ -160,6 +184,29 @@ fn table(header: &[String; 3], rows: &[[String; 3]]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soroe_core::domain::{Day, ScopeId, TicketId};
+
+    fn ticket(id: &str, title: &str) -> Ticket {
+        Ticket {
+            id: TicketId::parse(id).unwrap(),
+            title: title.to_string(),
+            status: TicketStatus::NeedsHuman,
+            scope: ScopeId::parse("cross-cutting").unwrap(),
+            date: Day::parse("2026-12-21").unwrap(),
+            decisions: Vec::new(),
+            after: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_column_lists_its_tickets_under_a_counted_heading() {
+        let licence = ticket("T-0002", "Choose a licence");
+        assert_eq!(
+            column(TicketStatus::NeedsHuman, &[&licence]),
+            "Needs a human (1)\n  T-0002  Choose a licence\n"
+        );
+        assert_eq!(column(TicketStatus::Done, &[]), "Done (0)\n");
+    }
 
     #[test]
     fn pads_a_table_to_its_widest_cells() {

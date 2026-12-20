@@ -9,6 +9,8 @@ pub enum Attribute {
     Replaces,
     Inherits,
     Enforces,
+    Decisions,
+    After,
 }
 
 impl Attribute {
@@ -19,6 +21,8 @@ impl Attribute {
             Self::Replaces => "replaces",
             Self::Inherits => "inherits",
             Self::Enforces => "enforces",
+            Self::Decisions => "decisions",
+            Self::After => "after",
         }
     }
 }
@@ -32,7 +36,7 @@ pub struct Violation {
 
 type Rule = fn(&Knowledge) -> Vec<Violation>;
 
-const RULES: [Rule; 7] = [
+const RULES: [Rule; 10] = [
     a_scope_inherits_from_a_scope,
     scope_inheritance_does_not_loop,
     a_decision_applies_to_a_scope,
@@ -40,6 +44,9 @@ const RULES: [Rule; 7] = [
     an_accepted_decision_marks_what_it_replaces_as_replaced,
     a_replaced_decision_has_an_accepted_successor,
     a_gate_enforces_decisions_in_force,
+    a_ticket_applies_to_a_scope,
+    a_ticket_names_decisions_that_exist,
+    a_ticket_comes_after_other_tickets,
 ];
 
 pub fn violations(knowledge: &Knowledge) -> Vec<Violation> {
@@ -225,10 +232,64 @@ fn a_gate_enforces_decisions_in_force(knowledge: &Knowledge) -> Vec<Violation> {
     violations
 }
 
+fn a_ticket_applies_to_a_scope(knowledge: &Knowledge) -> Vec<Violation> {
+    knowledge
+        .tickets()
+        .filter(|ticket| knowledge.is_absent(&ticket.scope.clone().into()))
+        .map(|ticket| {
+            violation(
+                ticket.id.clone(),
+                Attribute::Scope,
+                format!("`{}` is not a scope", ticket.scope),
+            )
+        })
+        .collect()
+}
+
+fn a_ticket_names_decisions_that_exist(knowledge: &Knowledge) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    for ticket in knowledge.tickets() {
+        for decision in &ticket.decisions {
+            if knowledge.is_absent(&decision.clone().into()) {
+                violations.push(violation(
+                    ticket.id.clone(),
+                    Attribute::Decisions,
+                    format!("it names `{decision}`, which does not exist"),
+                ));
+            }
+        }
+    }
+    violations
+}
+
+fn a_ticket_comes_after_other_tickets(knowledge: &Knowledge) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    for ticket in knowledge.tickets() {
+        for earlier in &ticket.after {
+            if *earlier == ticket.id {
+                violations.push(violation(
+                    ticket.id.clone(),
+                    Attribute::After,
+                    "a ticket cannot come after itself",
+                ));
+            } else if knowledge.is_absent(&earlier.clone().into()) {
+                violations.push(violation(
+                    ticket.id.clone(),
+                    Attribute::After,
+                    format!("it comes after `{earlier}`, which does not exist"),
+                ));
+            }
+        }
+    }
+    violations
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{AtLeastOne, Day, Gate, GateId, Origin, Proof, Scope};
+    use crate::domain::{
+        AtLeastOne, Day, Gate, GateId, Origin, Proof, Scope, Ticket, TicketId, TicketStatus,
+    };
 
     fn scope(id: &str, inherits: Option<&str>) -> Scope {
         Scope {
@@ -269,6 +330,24 @@ mod tests {
         }
     }
 
+    fn ticket(id: &str, scope: &str, decisions: &[&str], after: &[&str]) -> Ticket {
+        Ticket {
+            id: TicketId::parse(id).unwrap(),
+            title: id.to_string(),
+            status: TicketStatus::Todo,
+            scope: ScopeId::parse(scope).unwrap(),
+            date: Day::parse("2026-12-21").unwrap(),
+            decisions: decisions
+                .iter()
+                .map(|decision| DecisionId::parse(decision).unwrap())
+                .collect(),
+            after: after
+                .iter()
+                .map(|earlier| TicketId::parse(earlier).unwrap())
+                .collect(),
+        }
+    }
+
     fn sound_knowledge() -> Knowledge {
         let mut knowledge = Knowledge::default();
         knowledge.add_scope(scope("cross-cutting", None)).unwrap();
@@ -282,6 +361,12 @@ mod tests {
             .add_decision(decision("D-0002", Status::Accepted, "billing", &["D-0001"]))
             .unwrap();
         knowledge.add_gate(gate("cents-only", &["D-0002"])).unwrap();
+        knowledge
+            .add_ticket(ticket("T-0001", "billing", &["D-0002"], &[]))
+            .unwrap();
+        knowledge
+            .add_ticket(ticket("T-0002", "billing", &[], &["T-0001"]))
+            .unwrap();
         knowledge
     }
 
@@ -381,6 +466,34 @@ mod tests {
             [
                 "old-rule: it enforces D-0001, which is replaced: an orphan gate checks a rule nobody follows"
             ]
+        );
+    }
+
+    #[test]
+    fn a_ticket_points_at_things_that_exist() {
+        let mut knowledge = sound_knowledge();
+        knowledge
+            .add_ticket(ticket("T-0003", "invoicing", &["D-0042"], &["T-0042"]))
+            .unwrap();
+        assert_eq!(
+            messages(&knowledge),
+            [
+                "T-0003: `invoicing` is not a scope",
+                "T-0003: it names `D-0042`, which does not exist",
+                "T-0003: it comes after `T-0042`, which does not exist"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_ticket_cannot_come_after_itself() {
+        let mut knowledge = sound_knowledge();
+        knowledge
+            .add_ticket(ticket("T-0003", "billing", &[], &["T-0003"]))
+            .unwrap();
+        assert_eq!(
+            messages(&knowledge),
+            ["T-0003: a ticket cannot come after itself"]
         );
     }
 

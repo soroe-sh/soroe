@@ -18,7 +18,8 @@ One meaning per term, used the same way in the code and in the documents.
 | Delivery canary | A marker that verifies what a harness really loaded |
 | Journal | The sequence of a project's immutable events, append-only |
 | Projection | A view computed from the journal: board, search, graph |
-| Thread | A unit of work with its exchanges, its artefacts and its state. A ticket is a thread |
+| Thread | A unit of work with its exchanges, its artefacts and its state |
+| Ticket | A piece of work to do, kept as a Markdown file that soroe reads and writes |
 | Intent record | The distillate of a piece of work: the problem targeted, the options discarded, the decisions applied |
 | Mirror | A one-way sync, per field, with a tool already in place |
 | Push, pull | Context arrives without being sought, or the agent has to go and get it |
