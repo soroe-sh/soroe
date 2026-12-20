@@ -1,7 +1,3 @@
-//! soroe is its own first client: this repository's knowledge files must pass
-//! the check they define, and its gates must be the ones CI runs.
-
-// A test helper that cannot set up its fixture has nothing better to do than panic.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::fs;
@@ -24,9 +20,6 @@ fn the_repository_knowledge_is_clean() {
     assert!(!report.gates.is_empty(), "no gate was read");
 }
 
-/// A gate file and the CI workflow are two descriptions of the same check.
-/// Each gate must be a workflow step with the same name and the same command,
-/// so that the registry cannot drift from what actually runs.
 #[test]
 fn every_gate_is_a_ci_step_with_the_same_command() {
     let root = repository();

@@ -1,6 +1,3 @@
-//! The `soroe` binary, run as a user would run it.
-
-// A test helper that cannot set up its fixture has nothing better to do than panic.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::path::Path;

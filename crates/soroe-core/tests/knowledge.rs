@@ -1,10 +1,3 @@
-//! The check, proven by failures.
-//!
-//! Every test starts from a small repository whose knowledge files are valid,
-//! breaks one thing, and expects the check to name it. A check that has only
-//! ever been seen passing proves nothing.
-
-// A test helper that cannot set up its fixture has nothing better to do than panic.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::fs;
@@ -23,13 +16,11 @@ const GATE_CURSOR: &str = "docs/gates/cursor-only.md";
 
 const BODY: &str = "\n## Decision\n\nText.\n\n## Why\n\nText.\n\n## Check\n\nText.\n";
 
-/// A throwaway repository on disk, removed when the test ends.
 struct Repo {
     root: PathBuf,
 }
 
 impl Repo {
-    /// A repository with two scopes, four decisions and two gates, all valid.
     fn valid(name: &str) -> Self {
         let root = std::env::temp_dir().join(format!("soroe-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -82,8 +73,6 @@ impl Repo {
         fs::write(path, text).unwrap();
     }
 
-    /// Replaces one piece of text in a file. Fails if the text is not there,
-    /// so a test cannot pass because its edit silently did nothing.
     fn edit(&self, path: &str, from: &str, to: &str) {
         let absolute = self.root.join(path);
         let text = fs::read_to_string(&absolute).unwrap();
@@ -114,7 +103,6 @@ fn gate(id: &str, enforces: &str, proven: &str) -> String {
     )
 }
 
-/// Breaks a valid repository and expects one finding that names the problem.
 fn expect_finding(name: &str, break_it: impl FnOnce(&Repo), path: &str, message: &str) {
     let repo = Repo::valid(name);
     break_it(&repo);
@@ -369,8 +357,6 @@ fn refuses_scopes_without_authority() {
     );
 }
 
-/// A file with a problem of its own is reported once. What refers to it is
-/// not reported a second time as a reference to nothing.
 #[test]
 fn a_broken_file_is_reported_once() {
     for (name, path, from, to) in [

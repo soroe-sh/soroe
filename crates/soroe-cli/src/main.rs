@@ -1,5 +1,3 @@
-//! `soroe`, the command line of soroe.
-
 use std::env;
 use std::fmt::Write as _;
 use std::io;
@@ -21,7 +19,6 @@ Usage:
 
 Exit codes: 0 when everything holds, 1 when a problem was found, 2 on a usage error.";
 
-/// What the command line asked for.
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
     Check(PathBuf),
@@ -30,7 +27,6 @@ enum Command {
     Help,
 }
 
-/// What a command prints, and the code it exits with.
 struct Outcome {
     text: String,
     ok: bool,
@@ -162,7 +158,6 @@ fn gates(report: &Report) -> Outcome {
     Outcome { text, ok: true }
 }
 
-/// The findings, when there are any. No summary is printed over broken files.
 fn problems(report: &Report) -> Option<Outcome> {
     if report.is_clean() {
         return None;
@@ -199,7 +194,6 @@ fn listed(ids: &[&str]) -> String {
     }
 }
 
-/// A plain text table: columns padded to their widest cell, two spaces apart.
 fn table(header: &[String; 3], rows: &[[String; 3]]) -> String {
     let mut widths = header.each_ref().map(|cell| cell.chars().count());
     for row in rows {

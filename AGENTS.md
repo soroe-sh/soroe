@@ -19,10 +19,13 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo run --quiet --locked --package soroe-cli -- check
+cargo test --locked --package soroe-core --test comments
 test "$(readlink CLAUDE.md)" = AGENTS.md
 ```
 
 `docs/gates/` registers each gate with the decisions it enforces and the day it was last seen failing. A new gate is not trusted until you have injected a violation and watched it fail (D-0005).
+
+The code carries no comments (D-0023): put what a comment would say into a name, a function or a test.
 
 ## Rules that no gate enforces yet
 

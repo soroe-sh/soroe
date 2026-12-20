@@ -1,45 +1,25 @@
-//! Strict front matter.
-//!
-//! A knowledge file opens with a block of flat `key: value` lines between two
-//! `---` lines. The grammar is a small subset of YAML, and anything outside it
-//! is an error. A lenient parser accepts a malformed block and drops it
-//! without a word, which is how a rule stops reaching an agent unnoticed.
-//!
-//! Accepted values:
-//!
-//! - a plain scalar: `status: accepted`
-//! - a quoted scalar, for text with `: ` or other special characters:
-//!   `title: "Git: the source of truth"`
-//! - a list on one line: `owners: [ana, "team: core"]`
-
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// A front matter value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
     Scalar(String),
     List(Vec<String>),
 }
 
-/// A value and the line it was read from, counted from 1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Field {
     pub value: Value,
     pub line: usize,
 }
 
-/// A parsed knowledge file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Document {
     pub fields: BTreeMap<String, Field>,
-    /// The Markdown that follows the front matter.
     pub body: String,
-    /// Line of the first body line, counted from 1.
     pub body_line: usize,
 }
 
-/// Why a front matter block was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseError {
     pub line: usize,
@@ -56,7 +36,6 @@ impl std::error::Error for ParseError {}
 
 const FENCE: &str = "---";
 
-/// Parses a knowledge file into its front matter and its body.
 pub fn parse(text: &str) -> Result<Document, ParseError> {
     let mut lines = text.lines().enumerate();
     if lines.next().map(|(_, line)| line) != Some(FENCE) {
@@ -145,8 +124,7 @@ fn is_key(key: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-/// Characters that give a plain YAML scalar another meaning when they lead it.
-const RESERVED_START: [char; 15] = [
+const YAML_RESERVED_LEADING_CHARACTERS: [char; 15] = [
     '[', ']', '{', '}', '"', '\'', '&', '*', '!', '|', '>', '%', '@', '`', '#',
 ];
 
@@ -169,7 +147,7 @@ fn parse_scalar(raw: &str) -> Result<String, String> {
         || raw.contains(" #")
         || raw.ends_with(':')
         || raw.contains(',')
-        || raw.starts_with(RESERVED_START)
+        || raw.starts_with(YAML_RESERVED_LEADING_CHARACTERS)
         || raw.starts_with("- ")
         || raw.starts_with("? ");
     if ambiguous {
@@ -268,8 +246,6 @@ mod tests {
         assert!(error.message.contains("never closed"), "{error}");
     }
 
-    /// The silent failure this parser exists for: a lenient YAML reader turns
-    /// this line into a nested map, or drops the whole block.
     #[test]
     fn refuses_a_plain_value_that_holds_a_colon_and_a_space() {
         let error = refusal("---\ndescription: Use when: the build fails\n---\n");

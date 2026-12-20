@@ -1,15 +1,3 @@
-//! Knowledge files and their integrity.
-//!
-//! Three kinds of file live under `docs/`, one file per item:
-//!
-//! - a **decision** says what was decided, in which scope and where it came from;
-//! - a **scope** says where knowledge applies and who has authority over it;
-//! - a **gate** is a deterministic check that enforces decisions, with the
-//!   date it was last seen failing on a known violation.
-//!
-//! [`check`] reads them all and reports every problem it finds. It never stops
-//! at the first one, so a single run shows the whole state.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
@@ -22,19 +10,13 @@ pub const DECISIONS_DIR: &str = "docs/decisions";
 pub const SCOPES_DIR: &str = "docs/scopes";
 pub const GATES_DIR: &str = "docs/gates";
 
-/// Headings every decision body must carry.
 const DECISION_SECTIONS: [&str; 3] = ["## Decision", "## Why", "## Check"];
 
-/// Where a decision stands in its life cycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
-    /// Applied for now, waiting for the scope owner to rule.
     Proposed,
-    /// Validated by the scope owner.
     Accepted,
-    /// Superseded by a later accepted decision.
     Replaced,
-    /// Ruled out. Kept so that nobody proposes it again without new facts.
     Rejected,
 }
 
@@ -51,7 +33,6 @@ impl Status {
         }
     }
 
-    /// A decision in force is one that agents and people must follow.
     pub fn in_force(self) -> bool {
         matches!(self, Self::Proposed | Self::Accepted)
     }
@@ -68,14 +49,10 @@ impl fmt::Display for Status {
     }
 }
 
-/// Where a piece of knowledge comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
-    /// A person said it.
     Stated,
-    /// It was seen in practice, more than once.
     Observed,
-    /// An agent deduced it. It needs a human ruling before it is accepted.
     Inferred,
 }
 
@@ -92,12 +69,9 @@ impl Origin {
     }
 }
 
-/// When a gate was last seen failing on a known violation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Proof {
-    /// Never: nothing shows that the gate checks anything.
     Never,
-    /// On this date, written `YYYY-MM-DD`.
     On(String),
 }
 
@@ -119,7 +93,6 @@ pub struct Decision {
     pub origin: Origin,
     pub date: String,
     pub replaces: Vec<String>,
-    /// Path of the file, relative to the repository root.
     pub path: PathBuf,
     lines: Lines,
 }
@@ -146,7 +119,6 @@ pub struct Gate {
     lines: Lines,
 }
 
-/// One problem, located so that an editor can jump to it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Finding {
     pub path: PathBuf,
@@ -160,7 +132,6 @@ impl fmt::Display for Finding {
     }
 }
 
-/// Everything [`check`] read, and everything it found wrong.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
     pub decisions: Vec<Decision>,
@@ -174,7 +145,6 @@ impl Report {
         self.findings.is_empty()
     }
 
-    /// Decisions in force that no gate enforces: they rely on being read.
     pub fn decisions_without_gate(&self) -> Vec<&Decision> {
         let enforced: BTreeSet<&str> = self
             .gates
@@ -189,7 +159,6 @@ impl Report {
             .collect()
     }
 
-    /// Gates that have never been seen failing on a known violation.
     pub fn gates_never_proven(&self) -> Vec<&Gate> {
         self.gates
             .iter()
@@ -198,10 +167,6 @@ impl Report {
     }
 }
 
-/// Reads the knowledge files under `root` and checks that they hold together.
-///
-/// A problem in the files is a [`Finding`], never an error. The error case is
-/// kept for a file system that cannot be read at all.
 pub fn check(root: &Path) -> io::Result<Report> {
     let mut findings = Vec::new();
     let scopes = load(root, SCOPES_DIR, &mut findings, read_scope, slug_of)?;
@@ -239,16 +204,11 @@ fn finding(path: &Path, line: usize, message: impl Into<String>) -> Finding {
     }
 }
 
-/// The files of one directory that could be read, and the ids of those that
-/// could not.
 struct Loaded<T> {
     items: Vec<T>,
-    /// Ids of files that exist but have a problem of their own. A reference to
-    /// one of them is not reported a second time as a reference to nothing.
-    broken: BTreeSet<String>,
+    ids_of_broken_files: BTreeSet<String>,
 }
 
-/// Reads every knowledge file of one directory, in name order.
 fn load<T>(
     root: &Path,
     dir: &str,
@@ -258,7 +218,7 @@ fn load<T>(
 ) -> io::Result<Loaded<T>> {
     let mut loaded = Loaded {
         items: Vec::new(),
-        broken: BTreeSet::new(),
+        ids_of_broken_files: BTreeSet::new(),
     };
     let relative_dir = Path::new(dir);
     let absolute_dir = root.join(relative_dir);
@@ -297,7 +257,7 @@ fn load<T>(
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::InvalidData => {
                 findings.push(finding(&relative, 1, "the file is not valid UTF-8"));
-                loaded.broken.extend(id_of(stem));
+                loaded.ids_of_broken_files.extend(id_of(stem));
                 continue;
             }
             Err(error) => return Err(error),
@@ -306,22 +266,21 @@ fn load<T>(
             Ok(document) => document,
             Err(error) => {
                 findings.push(finding(&relative, error.line, error.message));
-                loaded.broken.extend(id_of(stem));
+                loaded.ids_of_broken_files.extend(id_of(stem));
                 continue;
             }
         };
         let mut reader = Reader::new(&relative, &document);
         let item = read(&mut reader, stem);
-        let complete = reader.finish(findings);
+        let read_without_problem = reader.finish_reading(findings);
         match item {
-            Some(item) if complete => loaded.items.push(item),
-            _ => loaded.broken.extend(id_of(stem)),
+            Some(item) if read_without_problem => loaded.items.push(item),
+            _ => loaded.ids_of_broken_files.extend(id_of(stem)),
         }
     }
     Ok(loaded)
 }
 
-/// Reads the fields of one document and collects every problem on the way.
 struct Reader<'a> {
     path: &'a Path,
     document: &'a Document,
@@ -407,8 +366,6 @@ impl<'a> Reader<'a> {
         Some(items)
     }
 
-    /// The `id` must repeat the file name, so that a link, a search and a
-    /// directory listing all agree on what the file is.
     fn id(&mut self, expected: &str) -> Option<String> {
         let id = self.scalar("id")?;
         if id != expected {
@@ -429,9 +386,7 @@ impl<'a> Reader<'a> {
         valid
     }
 
-    /// Reports the keys nobody asked for, then hands the findings over.
-    /// Returns whether the document was read without any problem.
-    fn finish(mut self, findings: &mut Vec<Finding>) -> bool {
+    fn finish_reading(mut self, findings: &mut Vec<Finding>) -> bool {
         let unknown: Vec<(usize, String)> = self
             .document
             .fields
@@ -442,9 +397,9 @@ impl<'a> Reader<'a> {
         for (line, key) in unknown {
             self.report(line, format!("unknown key `{key}`"));
         }
-        let complete = self.findings.is_empty();
+        let read_without_problem = self.findings.is_empty();
         findings.append(&mut self.findings);
-        complete
+        read_without_problem
     }
 }
 
@@ -568,7 +523,7 @@ fn read_gate(reader: &mut Reader<'_>, stem: &str) -> Option<Gate> {
 }
 
 fn check_scopes(scopes: &Loaded<Scope>, findings: &mut Vec<Finding>) {
-    let broken = &scopes.broken;
+    let already_reported = &scopes.ids_of_broken_files;
     let scopes = &scopes.items;
     let parents: BTreeMap<&str, Option<&str>> = scopes
         .iter()
@@ -580,7 +535,7 @@ fn check_scopes(scopes: &Loaded<Scope>, findings: &mut Vec<Finding>) {
         };
         let at = line(&scope.lines, "inherits");
         if !parents.contains_key(parent) {
-            if !broken.contains(parent) {
+            if !already_reported.contains(parent) {
                 findings.push(finding(
                     &scope.path,
                     at,
@@ -589,22 +544,26 @@ fn check_scopes(scopes: &Loaded<Scope>, findings: &mut Vec<Finding>) {
             }
             continue;
         }
-        // Walk up the chain. It ends at a root scope unless it loops.
-        let mut current = Some(parent);
-        let mut steps = 0;
-        while let Some(id) = current {
-            if id == scope.id || steps > scopes.len() {
-                findings.push(finding(
-                    &scope.path,
-                    at,
-                    "its chain of `inherits` loops back on itself",
-                ));
-                break;
-            }
-            current = parents.get(id).copied().flatten();
-            steps += 1;
+        if inheritance_loops(parent, &parents) {
+            findings.push(finding(
+                &scope.path,
+                at,
+                "its chain of `inherits` loops back on itself",
+            ));
         }
     }
+}
+
+fn inheritance_loops(first_parent: &str, parents: &BTreeMap<&str, Option<&str>>) -> bool {
+    let mut ancestors_seen = BTreeSet::new();
+    let mut ancestor = Some(first_parent);
+    while let Some(id) = ancestor {
+        if !ancestors_seen.insert(id) {
+            return true;
+        }
+        ancestor = parents.get(id).copied().flatten();
+    }
+    false
 }
 
 fn check_decisions(
@@ -612,13 +571,13 @@ fn check_decisions(
     scopes: &Loaded<Scope>,
     findings: &mut Vec<Finding>,
 ) {
-    let broken = &decisions.broken;
+    let already_reported = &decisions.ids_of_broken_files;
     let decisions = &decisions.items;
     let scope_ids: BTreeSet<&str> = scopes
         .items
         .iter()
         .map(|scope| scope.id.as_str())
-        .chain(scopes.broken.iter().map(String::as_str))
+        .chain(scopes.ids_of_broken_files.iter().map(String::as_str))
         .collect();
     let mut by_id: BTreeMap<&str, &Decision> = BTreeMap::new();
     for decision in decisions {
@@ -634,8 +593,7 @@ fn check_decisions(
             ));
         }
     }
-    // Ids that an accepted decision replaces.
-    let mut replaced: BTreeSet<&str> = BTreeSet::new();
+    let mut replaced_by_an_accepted_decision: BTreeSet<&str> = BTreeSet::new();
     for decision in decisions {
         if !scope_ids.contains(decision.scope.as_str()) {
             findings.push(finding(
@@ -655,7 +613,7 @@ fn check_decisions(
                 continue;
             }
             let Some(old) = by_id.get(target.as_str()) else {
-                if !broken.contains(target) {
+                if !already_reported.contains(target) {
                     findings.push(finding(
                         &decision.path,
                         at,
@@ -667,7 +625,7 @@ fn check_decisions(
             if decision.status != Status::Accepted {
                 continue;
             }
-            replaced.insert(target.as_str());
+            replaced_by_an_accepted_decision.insert(target.as_str());
             if old.status != Status::Replaced {
                 findings.push(finding(
                     &old.path,
@@ -681,7 +639,9 @@ fn check_decisions(
         }
     }
     for decision in decisions {
-        if decision.status == Status::Replaced && !replaced.contains(decision.id.as_str()) {
+        if decision.status == Status::Replaced
+            && !replaced_by_an_accepted_decision.contains(decision.id.as_str())
+        {
             findings.push(finding(
                 &decision.path,
                 line(&decision.lines, "status"),
@@ -701,7 +661,7 @@ fn check_gates(gates: &[Gate], decisions: &Loaded<Decision>, findings: &mut Vec<
         let at = line(&gate.lines, "enforces");
         for target in &gate.enforces {
             match by_id.get(target.as_str()) {
-                None if decisions.broken.contains(target) => {}
+                None if decisions.ids_of_broken_files.contains(target) => {}
                 None => findings.push(finding(
                     &gate.path,
                     at,
@@ -732,21 +692,17 @@ fn slug_of(stem: &str) -> Option<String> {
     is_slug(stem).then(|| stem.to_string())
 }
 
-/// `D-0007` is a decision id.
 fn is_decision_id(text: &str) -> bool {
     text.strip_prefix("D-")
         .is_some_and(|digits| digits.len() == 4 && digits.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// `D-0007-one-write-path` gives `D-0007`.
 fn decision_id_of(stem: &str) -> Option<String> {
     let (id, title) = stem.split_at_checked(6)?;
     let title = title.strip_prefix('-')?;
     (is_decision_id(id) && is_slug(title)).then(|| id.to_string())
 }
 
-/// `2026-12-20` is a date. The check is on the shape and the ranges, which is
-/// enough to catch a typo.
 fn is_date(text: &str) -> bool {
     let parts: Vec<&str> = text.split('-').collect();
     let [year, month, day] = parts.as_slice() else {
