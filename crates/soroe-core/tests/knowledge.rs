@@ -1,0 +1,437 @@
+//! The check, proven by failures.
+//!
+//! Every test starts from a small repository whose knowledge files are valid,
+//! breaks one thing, and expects the check to name it. A check that has only
+//! ever been seen passing proves nothing.
+
+// A test helper that cannot set up its fixture has nothing better to do than panic.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use soroe_core::knowledge::{self, Report};
+
+const SCOPE_ROOT: &str = "docs/scopes/cross-cutting.md";
+const SCOPE_BILLING: &str = "docs/scopes/billing.md";
+const CENTS: &str = "docs/decisions/D-0001-amounts-in-cents.md";
+const OFFSET: &str = "docs/decisions/D-0002-offset-pagination.md";
+const CURSOR: &str = "docs/decisions/D-0003-cursor-pagination.md";
+const NO_CACHE: &str = "docs/decisions/D-0004-no-cache-before-a-measurement.md";
+const GATE_MONEY: &str = "docs/gates/no-float-money.md";
+const GATE_CURSOR: &str = "docs/gates/cursor-only.md";
+
+const BODY: &str = "\n## Decision\n\nText.\n\n## Why\n\nText.\n\n## Check\n\nText.\n";
+
+/// A throwaway repository on disk, removed when the test ends.
+struct Repo {
+    root: PathBuf,
+}
+
+impl Repo {
+    /// A repository with two scopes, four decisions and two gates, all valid.
+    fn valid(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("soroe-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let repo = Self { root };
+        repo.write(
+            SCOPE_ROOT,
+            "---\nid: cross-cutting\ntitle: Cross-cutting\nowners: [ana]\npaths: [\"**\"]\n---\n",
+        );
+        repo.write(
+            SCOPE_BILLING,
+            "---\nid: billing\ntitle: Billing\nowners: [karim]\npaths: [\"billing/**\"]\ninherits: cross-cutting\n---\n",
+        );
+        repo.write(
+            CENTS,
+            &decision("D-0001", "accepted", "billing", "stated", ""),
+        );
+        repo.write(
+            OFFSET,
+            &decision("D-0002", "replaced", "cross-cutting", "stated", ""),
+        );
+        repo.write(
+            CURSOR,
+            &decision(
+                "D-0003",
+                "accepted",
+                "cross-cutting",
+                "observed",
+                "replaces: [D-0002]\n",
+            ),
+        );
+        repo.write(
+            NO_CACHE,
+            &decision("D-0004", "proposed", "cross-cutting", "inferred", ""),
+        );
+        repo.write(
+            GATE_MONEY,
+            &gate("no-float-money", "[D-0001]", "2026-11-12"),
+        );
+        repo.write(GATE_CURSOR, &gate("cursor-only", "[D-0003]", "never"));
+        repo.write(
+            "docs/decisions/README.md",
+            "# Decisions\n\nNot a knowledge file.\n",
+        );
+        repo
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let path = self.root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    /// Replaces one piece of text in a file. Fails if the text is not there,
+    /// so a test cannot pass because its edit silently did nothing.
+    fn edit(&self, path: &str, from: &str, to: &str) {
+        let absolute = self.root.join(path);
+        let text = fs::read_to_string(&absolute).unwrap();
+        assert!(text.contains(from), "`{from}` is not in {path}");
+        fs::write(absolute, text.replacen(from, to, 1)).unwrap();
+    }
+
+    fn check(&self) -> Report {
+        knowledge::check(&self.root).unwrap()
+    }
+}
+
+impl Drop for Repo {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn decision(id: &str, status: &str, scope: &str, origin: &str, extra: &str) -> String {
+    format!(
+        "---\nid: {id}\ntitle: A title\nstatus: {status}\nscope: {scope}\norigin: {origin}\ndate: 2026-12-20\n{extra}---\n{BODY}"
+    )
+}
+
+fn gate(id: &str, enforces: &str, proven: &str) -> String {
+    format!(
+        "---\nid: {id}\ntitle: A gate\nenforces: {enforces}\ncommand: cargo test\nproven: {proven}\n---\n"
+    )
+}
+
+/// Breaks a valid repository and expects one finding that names the problem.
+fn expect_finding(name: &str, break_it: impl FnOnce(&Repo), path: &str, message: &str) {
+    let repo = Repo::valid(name);
+    break_it(&repo);
+    let report = repo.check();
+    let found = report
+        .findings
+        .iter()
+        .any(|finding| finding.path == Path::new(path) && finding.message.contains(message));
+    assert!(
+        found,
+        "{name}: expected `{message}` on {path}, got {:#?}",
+        report.findings
+    );
+}
+
+#[test]
+fn valid_knowledge_is_clean() {
+    let repo = Repo::valid("valid");
+    let report = repo.check();
+    assert!(report.is_clean(), "{:#?}", report.findings);
+    assert_eq!(
+        (
+            report.decisions.len(),
+            report.scopes.len(),
+            report.gates.len()
+        ),
+        (4, 2, 2)
+    );
+    let unenforced: Vec<&str> = report
+        .decisions_without_gate()
+        .iter()
+        .map(|decision| decision.id.as_str())
+        .collect();
+    assert_eq!(unenforced, ["D-0004"], "a replaced decision needs no gate");
+    let unproven: Vec<&str> = report
+        .gates_never_proven()
+        .iter()
+        .map(|gate| gate.id.as_str())
+        .collect();
+    assert_eq!(unproven, ["cursor-only"]);
+}
+
+#[test]
+fn a_finding_says_where_the_problem_is() {
+    let repo = Repo::valid("location");
+    repo.edit(CENTS, "status: accepted", "status: done");
+    let report = repo.check();
+    assert_eq!(report.findings.len(), 1, "{:#?}", report.findings);
+    let finding = &report.findings[0];
+    assert_eq!(finding.path, Path::new(CENTS));
+    assert_eq!(finding.line, 4);
+    assert_eq!(
+        finding.to_string(),
+        format!("{CENTS}:4: unknown status `done`: use proposed, accepted, replaced or rejected")
+    );
+}
+
+#[test]
+fn one_run_reports_every_problem() {
+    let repo = Repo::valid("every-problem");
+    repo.edit(CENTS, "status: accepted", "status: done");
+    repo.edit(CENTS, "origin: stated", "origin: guessed");
+    repo.edit(GATE_CURSOR, "proven: never", "proven: yesterday");
+    assert_eq!(repo.check().findings.len(), 3);
+}
+
+#[test]
+fn refuses_broken_files() {
+    expect_finding(
+        "silent-yaml",
+        |repo| {
+            repo.edit(
+                CENTS,
+                "title: A title",
+                "title: Use when: money is involved",
+            )
+        },
+        CENTS,
+        "double quotes",
+    );
+    expect_finding(
+        "no-front-matter",
+        |repo| repo.write(CENTS, "# Amounts in cents\n"),
+        CENTS,
+        "must start with a `---` line",
+    );
+    expect_finding(
+        "unknown-key",
+        |repo| repo.edit(CENTS, "date: 2026-12-20", "date: 2026-12-20\nowner: ana"),
+        CENTS,
+        "unknown key `owner`",
+    );
+    expect_finding(
+        "not-markdown",
+        |repo| repo.write("docs/decisions/notes.txt", "notes"),
+        "docs/decisions/notes.txt",
+        "only Markdown knowledge files",
+    );
+    expect_finding(
+        "missing-directory",
+        |repo| fs::remove_dir_all(repo.root.join("docs/gates")).unwrap(),
+        "docs/gates",
+        "this directory is missing",
+    );
+}
+
+#[test]
+fn refuses_incomplete_decisions() {
+    expect_finding(
+        "missing-origin",
+        |repo| repo.edit(CENTS, "origin: stated\n", ""),
+        CENTS,
+        "the key `origin` is missing",
+    );
+    expect_finding(
+        "unknown-origin",
+        |repo| repo.edit(CENTS, "origin: stated", "origin: guessed"),
+        CENTS,
+        "unknown origin `guessed`",
+    );
+    expect_finding(
+        "bad-date",
+        |repo| repo.edit(CENTS, "date: 2026-12-20", "date: 20/12/2026"),
+        CENTS,
+        "is not a date",
+    );
+    expect_finding(
+        "id-and-name-differ",
+        |repo| repo.edit(CENTS, "id: D-0001", "id: D-0009"),
+        CENTS,
+        "the file name says `D-0001`",
+    );
+    expect_finding(
+        "bad-file-name",
+        |repo| {
+            repo.write(
+                "docs/decisions/cents.md",
+                &decision("D-0005", "accepted", "billing", "stated", ""),
+            )
+        },
+        "docs/decisions/cents.md",
+        "name a decision file",
+    );
+    expect_finding(
+        "duplicate-id",
+        |repo| {
+            repo.write(
+                "docs/decisions/D-0001-again.md",
+                &decision("D-0001", "accepted", "billing", "stated", ""),
+            )
+        },
+        CENTS,
+        "is already used by",
+    );
+    expect_finding(
+        "missing-section",
+        |repo| repo.edit(CENTS, "## Why", "## Rationale"),
+        CENTS,
+        "the body has no `## Why` section",
+    );
+    expect_finding(
+        "list-for-a-scalar",
+        |repo| repo.edit(CENTS, "scope: billing", "scope: [billing]"),
+        CENTS,
+        "`scope` takes one value",
+    );
+    expect_finding(
+        "scalar-for-a-list",
+        |repo| repo.edit(CURSOR, "replaces: [D-0002]", "replaces: D-0002"),
+        CURSOR,
+        "`replaces` takes a list",
+    );
+}
+
+#[test]
+fn refuses_decisions_that_do_not_hold_together() {
+    expect_finding(
+        "unknown-scope",
+        |repo| repo.edit(CENTS, "scope: billing", "scope: invoicing"),
+        CENTS,
+        "`invoicing` is not a scope",
+    );
+    expect_finding(
+        "replaces-nothing",
+        |repo| repo.edit(CURSOR, "[D-0002]", "[D-0042]"),
+        CURSOR,
+        "it replaces `D-0042`, which does not exist",
+    );
+    expect_finding(
+        "replaces-itself",
+        |repo| repo.edit(CURSOR, "[D-0002]", "[D-0002, D-0003]"),
+        CURSOR,
+        "cannot replace itself",
+    );
+    expect_finding(
+        "replaced-but-still-accepted",
+        |repo| repo.edit(OFFSET, "status: replaced", "status: accepted"),
+        OFFSET,
+        "set its status to `replaced`",
+    );
+    expect_finding(
+        "replaced-by-nothing",
+        |repo| repo.edit(NO_CACHE, "status: proposed", "status: replaced"),
+        NO_CACHE,
+        "no accepted decision replaces it",
+    );
+    expect_finding(
+        "replaced-by-a-proposal-only",
+        |repo| repo.edit(CURSOR, "status: accepted", "status: proposed"),
+        OFFSET,
+        "no accepted decision replaces it",
+    );
+}
+
+#[test]
+fn refuses_scopes_without_authority() {
+    expect_finding(
+        "no-owner",
+        |repo| repo.edit(SCOPE_BILLING, "owners: [karim]", "owners: []"),
+        SCOPE_BILLING,
+        "`owners` needs at least one item",
+    );
+    expect_finding(
+        "no-path",
+        |repo| repo.edit(SCOPE_BILLING, "paths: [\"billing/**\"]\n", ""),
+        SCOPE_BILLING,
+        "the key `paths` is missing",
+    );
+    expect_finding(
+        "unknown-parent",
+        |repo| {
+            repo.edit(
+                SCOPE_BILLING,
+                "inherits: cross-cutting",
+                "inherits: finance",
+            )
+        },
+        SCOPE_BILLING,
+        "`finance`, which is not a scope",
+    );
+    expect_finding(
+        "inheritance-loop",
+        |repo| {
+            repo.edit(
+                SCOPE_ROOT,
+                "paths: [\"**\"]",
+                "paths: [\"**\"]\ninherits: billing",
+            )
+        },
+        SCOPE_ROOT,
+        "loops back on itself",
+    );
+}
+
+/// A file with a problem of its own is reported once. What refers to it is
+/// not reported a second time as a reference to nothing.
+#[test]
+fn a_broken_file_is_reported_once() {
+    for (name, path, from, to) in [
+        (
+            "broken-scope",
+            SCOPE_BILLING,
+            "owners: [karim]",
+            "owners: []",
+        ),
+        (
+            "broken-parent-scope",
+            SCOPE_ROOT,
+            "title: Cross-cutting",
+            "title: A: B",
+        ),
+        ("broken-decision", CENTS, "status: accepted", "status: done"),
+        (
+            "broken-replaced-decision",
+            OFFSET,
+            "date: 2026-12-20",
+            "date: today",
+        ),
+    ] {
+        let repo = Repo::valid(name);
+        repo.edit(path, from, to);
+        let report = repo.check();
+        assert_eq!(report.findings.len(), 1, "{name}: {:#?}", report.findings);
+        assert_eq!(report.findings[0].path, Path::new(path), "{name}");
+    }
+}
+
+#[test]
+fn refuses_gates_that_enforce_nothing() {
+    expect_finding(
+        "enforces-nothing",
+        |repo| repo.edit(GATE_MONEY, "enforces: [D-0001]", "enforces: []"),
+        GATE_MONEY,
+        "`enforces` needs at least one item",
+    );
+    expect_finding(
+        "enforces-unknown",
+        |repo| repo.edit(GATE_MONEY, "[D-0001]", "[D-0042]"),
+        GATE_MONEY,
+        "it enforces `D-0042`, which does not exist",
+    );
+    expect_finding(
+        "orphan-gate",
+        |repo| repo.edit(GATE_MONEY, "[D-0001]", "[D-0002]"),
+        GATE_MONEY,
+        "an orphan gate",
+    );
+    expect_finding(
+        "proof-is-not-a-date",
+        |repo| repo.edit(GATE_CURSOR, "proven: never", "proven: yesterday"),
+        GATE_CURSOR,
+        "`yesterday` is not a date",
+    );
+    expect_finding(
+        "gate-id-and-name-differ",
+        |repo| repo.edit(GATE_CURSOR, "id: cursor-only", "id: cursor"),
+        GATE_CURSOR,
+        "the file name says `cursor-only`",
+    );
+}

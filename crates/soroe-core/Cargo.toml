@@ -1,0 +1,11 @@
+[package]
+name = "soroe-core"
+description = "Core of soroe: reads a repository's knowledge files and checks their integrity."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

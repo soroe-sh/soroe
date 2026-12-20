@@ -1,0 +1,43 @@
+# soroe
+
+soroe is a control plane for software development with AI agents. It makes a team's decisions reach every agent harness and checks that they are followed. It governs: it does not host code and it does not run agents.
+
+This file is the entry point for every harness. `CLAUDE.md` is a symlink to it. It stays short on purpose and points to the files that rule.
+
+## Before you change anything
+
+1. Read the decisions in `docs/decisions/`. An `accepted` decision binds you. A `proposed` one applies until an owner of its scope rules on it.
+2. Find who has authority over the files you touch in `docs/scopes/`.
+3. When two sources disagree, `docs/README.md` says which one rules.
+
+## Gates
+
+Run every gate before you say the work is done. They are what CI runs.
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo run --quiet --locked --package soroe-cli -- check
+test "$(readlink CLAUDE.md)" = AGENTS.md
+```
+
+`docs/gates/` registers each gate with the decisions it enforces and the day it was last seen failing. A new gate is not trusted until you have injected a violation and watched it fail (D-0005).
+
+## Rules that no gate enforces yet
+
+- Write everything in English (D-0015).
+- Never turn something you inferred into an `accepted` decision. Propose it with `status: proposed` and `origin: inferred`, and let an owner rule (D-0008).
+- A choice made in a conversation does not exist until it is a file in `docs/decisions/`.
+- Do not add a third-party crate without a decision that names it (D-0020).
+- Fill in the pull request template. Its "Choices made alone" section is where you list what you decided without an owner's word (D-0021).
+- Do not edit a decision to make it say something else. Write a new one that replaces it.
+
+## Layout
+
+| Path | Holds |
+| --- | --- |
+| `crates/soroe-core` | The core library: the knowledge model and its integrity rules. Every surface goes through it |
+| `crates/soroe-cli` | The `soroe` command, a thin surface over the core |
+| `docs/decisions`, `docs/scopes`, `docs/gates` | The knowledge files that soroe reads. Their format is in `docs/README.md` |
+| `docs/*.md` | Thesis, architecture, roadmap, positioning, glossary, open questions |

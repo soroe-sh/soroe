@@ -1,0 +1,29 @@
+# The gates of this repository. Each named step below is registered in
+# docs/gates/<name>.md with the same command. A test refuses any difference.
+name: gates
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # rust-toolchain.toml pins the toolchain. This installs it if the runner lacks it.
+      - run: rustup show active-toolchain || rustup toolchain install
+      - name: rust-fmt
+        run: cargo fmt --all --check
+      - name: rust-clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: rust-tests
+        run: cargo test --workspace --locked
+      - name: knowledge-check
+        run: cargo run --quiet --locked --package soroe-cli -- check
+      - name: agents-symlink
+        run: test "$(readlink CLAUDE.md)" = AGENTS.md

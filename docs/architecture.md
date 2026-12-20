@@ -1,0 +1,155 @@
+# Architecture
+
+This file explains. The decisions in [`decisions/`](decisions) rule. Most of what is described here is not built yet: the last section says what exists.
+
+A single core receives every write. Git stores, projections rebuild, and execution is optional.
+
+```mermaid
+flowchart TB
+  subgraph surfaces [Surfaces]
+    cli[CLI]
+    mcp[MCP]
+    hooks[Hooks]
+    app[Desktop app]
+    chat[Project conversation]
+    art[Artefacts]
+  end
+  core[Core library: knowledge model, integrity rules, one write path]
+  subgraph git [Git, the source of truth]
+    files[Knowledge files in the repository]
+    refs[Journal on dedicated refs]
+  end
+  proj[(Projections: board, search, graph)]
+  exec[Execution on a cluster, optional]
+  surfaces --> core
+  core --> files
+  core --> refs
+  refs --> proj
+  files --> proj
+  core -. later .-> exec
+```
+
+The surfaces write through the same core, so the integrity rules apply the same way everywhere ([D-0009](decisions/D-0009-one-write-path.md)). soroe works locally with no server. A server and a cluster add real time, web access and agent runs.
+
+## Domain model
+
+The scope is the central object: every piece of knowledge belongs to a scope, and the scope carries authority ([D-0011](decisions/D-0011-scopes-carry-authority.md)).
+
+### Scopes
+
+| Scope | Typical content | Authority |
+| --- | --- | --- |
+| Cross-cutting | Stack, conventions, security, CI | Architect |
+| Bounded context | Business rules, language, invariants | Owner of the context |
+| Platform | Deployment, environments, observability | Operations |
+| Personal | Preferences, way of working | Oneself |
+
+- A scope defines who validates, where it applies (paths in the repository) and who receives it.
+- A context inherits from the cross-cutting scope. Departing from it takes an explicit waiver, never an overwrite.
+- A contract between two contexts belongs to both owners.
+- Knowledge with no scope goes up to the cross-cutting scope.
+- The context to push to an agent is deduced from the files it touches.
+
+### Relations
+
+| Source | Relation | Target |
+| --- | --- | --- |
+| Decision | applies to | Scope |
+| Decision | replaces | Decision |
+| Gate | enforces | Decision |
+| Skill | derives from | Decision |
+| Thread | produced | Commit, merge request, artefact |
+| Intent record | relies on | Decision |
+| Candidate | is promoted to | Decision, procedure or fact |
+
+The schema is small and closed. An edge is declared by a person or derived mechanically. An edge proposed by AI goes through promotion.
+
+### Integrity queries
+
+- Which decisions have no gate?
+- Which skills derive from a replaced decision?
+- If this decision changes, which scopes and which code are affected?
+- Which gates have never failed on a known violation?
+- Which rules has a given harness not loaded?
+
+### Life cycle of a piece of knowledge
+
+1. **Capture**: an agent session, a plan annotation, a ticket comment, a conversation message.
+2. **Candidate**: proposed with its origin and, if possible, with its check already written.
+3. **Review**: by an owner of the scope. Recurrence across people orders the queue.
+4. **Promotion**: the knowledge enters team memory.
+5. **Distribution**: pushed to every harness in the scope.
+6. **Verification**: a check in CI, with drift reported.
+
+### Thread states
+
+To do, in progress, needs a human, done, abandoned with its reason. The state is derived from events, and nobody moves a card. An abandoned thread keeps the option that was discarded and why.
+
+## Storage
+
+Git is the source of truth, and any database beside it is a disposable index ([D-0010](decisions/D-0010-everything-rebuilds-from-git.md), [D-0012](decisions/D-0012-knowledge-in-files-journal-on-git-refs.md)).
+
+| Data | Location | Reason |
+| --- | --- | --- |
+| Decisions, rules, skills, scopes | Files in the repository | Reviewed by merge request. A decision changes in the same merge request as the code it governs |
+| Journal, threads, tickets | Dedicated git refs, append-only | Their state must not fork with the code branches |
+| Raw sessions | Private, ephemeral | Personal and noisy. Only the distillate is shared |
+| Test screenshots and videos | Object storage, with the hash in git | Too heavy for git |
+| Projections (board, search, graph) | SQLite or Postgres | Rebuildable at any time |
+
+- **Concurrency.** Each writer appends to its own ref. Reading is taking the union. There is no conflict.
+- **No data merge.** Events are immutable, and state is recomputed.
+- **Time travel.** The state of the rules at a given date can be replayed, which helps in an audit.
+- **Confidentiality.** One repository per level. The boundary between personal and team is a repository boundary.
+- **Personal data.** It never enters the journal.
+- **Semantic search and graph.** Two derived indexes. The graph carries integrity, search helps to find.
+
+**Plan B.** If concurrency between agents becomes a measured problem, another adapter plugs in behind the journal port, which has three operations: append, read from a position, subscribe.
+
+**Accepted limit.** The git commit is the point of truth, so the board lags by a few seconds.
+
+## Surfaces
+
+One Rust library, six surfaces, one write path ([D-0013](decisions/D-0013-a-rust-core-with-the-cli-and-mcp-first.md)).
+
+| Surface | Audience | Role | Needs a server |
+| --- | --- | --- | --- |
+| CLI | Developers, scripts, CI | Queries, history, state diff, blame, integrity checks | No |
+| MCP | Agents, in every harness | Read the context of the scope, propose a candidate, write in a thread | No |
+| Hooks | Harnesses | Push context at the start of a session, capture its end | No |
+| Desktop app | Developers | Board, thread view, decision graph. Read-only first | No |
+| Project conversation | The whole team | A thread with several authors and an LLM, from which tickets and merge requests come | Yes, a real-time relay |
+| Artefacts | Non-developers | Reports, maps and presentations generated from the journal | Yes, web access |
+
+### Hooks per harness
+
+Gathered in December 2026. Harnesses change fast: check each line again before relying on it.
+
+| Harness | Mechanism | Pitfall |
+| --- | --- | --- |
+| Claude Code | JSON hooks on session and tool events | The `@AGENTS.md` import is only expanded in the launch directory |
+| Codex | `.codex/hooks.json`, with equivalent events | An unmanaged hook must be approved by the user, and `AGENTS.md` has a size budget |
+| Cursor | `.cursor/hooks.json`, and it also loads Claude Code hooks | Imported gates can be bypassed silently |
+| OpenCode | TypeScript or JavaScript plugins, with no JSON configuration | It takes code |
+
+A hook stays local: it is fast feedback, not a guarantee. The only control point that does not depend on the harness is git and CI.
+
+### Tickets and chat
+
+- **Native.** A ticket is a thread. For a team free to choose its tools, soroe replaces the tracker.
+- **Mirror.** The tool in place stays the front for non-developers. One direction per field, never two writers on the same field.
+- **Closing.** A closed ticket triggers the distillation of its comments into candidates.
+
+### Endless conversation
+
+The context of each reply is assembled from the decisions of the scope, the state of the thread, the latest exchanges and recalls from search. The agent answers when mentioned. Authority by scope decides what a request can trigger.
+
+## What exists today
+
+| Part | State |
+| --- | --- |
+| `crates/soroe-core` | Reads decisions, scopes and gates from files and checks that they hold together |
+| `crates/soroe-cli` | `soroe check` and `soroe gates` |
+| Everything else on this page | Not built |
+
+The model in the code is smaller than the one above on purpose: it has decisions, scopes and gates, and the relations `applies to`, `replaces`, `enforces` and `inherits`. The rest arrives with the step of the [roadmap](roadmap.md) that needs it.
