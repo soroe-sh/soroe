@@ -134,6 +134,8 @@ Gathered in December 2026. Harnesses change fast: check each line again before r
 
 A hook stays local: it is fast feedback, not a guarantee. The only control point that does not depend on the harness is git and CI.
 
+This is why soroe does not wrap or forbid git commands. Hooks capture the session and link it to the commit, and a required check on the merge request refuses work that has no intent record ([D-0028](decisions/D-0028-agents-keep-using-git.md)).
+
 ### Tickets and chat
 
 - **Native.** A ticket is a thread. For a team free to choose its tools, soroe replaces the tracker.
