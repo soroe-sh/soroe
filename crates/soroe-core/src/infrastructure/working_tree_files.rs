@@ -2,9 +2,11 @@ use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::path::PathBuf;
 
+use super::existing_path::resolved;
+use super::markdown_sections::sections_of;
 use super::replaced_file::created_beside;
-use crate::application::{Creation, TreeUnavailable, WorkingTree};
-use crate::domain::Presence;
+use crate::application::{Creation, FilesOfTheTeam, TreeUnavailable, WorkingTree};
+use crate::domain::{Description, Presence};
 
 const SEPARATOR: char = '/';
 
@@ -149,6 +151,40 @@ impl WorkingTree for WorkingTreeFiles {
             }
             Err(error) => Err(nothing_left(path, &error)),
         }
+    }
+}
+
+impl FilesOfTheTeam for WorkingTreeFiles {
+    fn names_in(&self, folder: &str) -> Result<Vec<String>, TreeUnavailable> {
+        if !folder.is_empty() && self.presence(folder)? != Presence::Folder {
+            return Ok(Vec::new());
+        }
+        let shown = if folder.is_empty() { "." } else { folder };
+        let unreadable = |error: io::Error| cannot("list", shown, &error);
+        let mut names = Vec::new();
+        for entry in fs::read_dir(self.absolute(folder)).map_err(unreadable)? {
+            if let Ok(name) = entry.map_err(unreadable)?.file_name().into_string() {
+                names.push(name);
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    fn description_in(&self, path: &str) -> Result<Description, TreeUnavailable> {
+        let bytes = fs::read(self.absolute(path)).map_err(|error| cannot("read", path, &error))?;
+        Ok(Description::new(sections_of(&String::from_utf8_lossy(
+            &bytes,
+        ))))
+    }
+
+    fn leads_to(&self, path: &str, target: &str) -> bool {
+        let named = self.absolute(path);
+        let followed = match (fs::read_link(&named), named.parent()) {
+            (Ok(link), Some(folder)) => folder.join(link),
+            _ => named,
+        };
+        resolved(&followed) == resolved(&self.absolute(target))
     }
 }
 

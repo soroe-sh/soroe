@@ -260,9 +260,6 @@ fn an_empty_repository_set_up_with_an_owner_works_with_every_command_and_so_does
         ran.stdout()
             .contains("every teammate runs `soroe init` or `soroe hook install git` once")
     );
-    assert!(ran.stdout().contains(&format!(
-        "On each run, the workflow installs soroe with `{SOROE_INSTALL}` in the temporary folder of the runner, so that it builds soroe from its source with the Rust toolchain that soroe pins, which takes a few minutes. {UNTIL_A_RELEASE}"
-    )));
     assert!(
         !ran.stdout().contains("is not on the PATH"),
         "{}",
@@ -782,11 +779,6 @@ fn the_workflow_runs_one_named_step_per_check_and_its_commands_work() {
             "amended-decisions"
         ]
     );
-    assert_eq!(steps[0].run, SOROE_INSTALL);
-    assert_eq!(
-        steps[0].run,
-        "git clone --depth 1 https://github.com/soroe-sh/soroe soroe && cd soroe && cargo install --locked --path crates/soroe-cli"
-    );
     assert_eq!(steps[0].directory.as_deref(), Some("${{ runner.temp }}"));
     assert!(
         steps[1..].iter().all(|step| step.directory.is_none()),
@@ -1246,6 +1238,257 @@ fn a_claude_md_is_kept_and_the_report_says_that_claude_code_reads_it_in_place_of
     let ran = lab.soroe(&without, &["init", "--owner", "ana"]);
     assert!(
         !ran.success().stdout().contains("CLAUDE.md`"),
+        "{}",
+        ran.stdout()
+    );
+}
+
+fn committed(lab: &Lab, repository: &Path, message: &str) {
+    lab.git(repository, &["add", "-A"]).success();
+    lab.git(repository, &["commit", "-q", "-m", message])
+        .success();
+}
+
+#[test]
+fn a_committed_file_that_a_sparse_checkout_leaves_out_is_never_written_over() {
+    let lab = Lab::new("sparse");
+    let repository = lab.repository("repo", Some(GITHUB_HTTPS));
+    fs::create_dir(repository.join("src")).unwrap();
+    fs::write(repository.join("src/main.rs"), "").unwrap();
+    lab.soroe(&repository, &["init", "--owner", "ana"])
+        .success();
+    committed(&lab, &repository, "Set up soroe");
+    lab.git(&repository, &["sparse-checkout", "set", "src"])
+        .success();
+    assert!(!repository.join("docs/scopes/cross-cutting.md").exists());
+    let before = snapshot(&repository);
+    let ran = lab.soroe(&repository, &["init", "--owner", "bo"]);
+    assert_eq!(ran.code(), Some(2), "{}", ran.stdout());
+    assert!(
+        ran.stderr()
+            .contains("is committed, but this sparse checkout leaves it out")
+            && ran.stderr().contains("git sparse-checkout add")
+            && ran.stderr().contains("Nothing was written"),
+        "{}",
+        ran.stderr()
+    );
+    assert!(snapshot(&repository) == before);
+    assert_eq!(
+        lab.git(&repository, &["status", "--porcelain"]).stdout(),
+        ""
+    );
+    lab.git(&repository, &["sparse-checkout", "add", "docs", ".github"])
+        .success();
+    lab.soroe(&repository, &["init"]).success();
+    assert_eq!(
+        lab.git(&repository, &["status", "--porcelain"]).stdout(),
+        ""
+    );
+}
+
+#[test]
+fn the_change_that_adopts_soroe_passes_its_workflow_where_older_decision_records_were() {
+    let lab = Lab::new("older-records");
+    let repository = lab.repository("repo", Some(GITHUB_HTTPS));
+    let older = repository.join("docs/decisions/0001-use-postgres.md");
+    fs::create_dir_all(older.parent().unwrap()).unwrap();
+    fs::write(&older, "# Use Postgres\n").unwrap();
+    committed(&lab, &repository, "Record a decision");
+    lab.git(&repository, &["checkout", "-q", "-b", "adopt"])
+        .success();
+    fs::remove_file(&older).unwrap();
+    lab.soroe(&repository, &["init", "--owner", "ana"])
+        .success();
+    committed(&lab, &repository, "Set up soroe");
+    let review = ["amendments", "--base", "main", "--main", "main"];
+    let ran = lab.soroe(&repository, &review);
+    assert!(
+        ran.success()
+            .stdout()
+            .contains("not compared: docs/decisions/0001-use-postgres.md at main: line 1"),
+        "{}",
+        ran.stdout()
+    );
+}
+
+#[test]
+fn a_kept_template_without_the_sections_the_workflow_asks_for_is_reported() {
+    let lab = Lab::new("template-sections");
+    let ours = fs::read_to_string(this_repository().join(TEMPLATE)).unwrap();
+    for (name, text, lacking) in [
+        (
+            "none",
+            "## What\n".to_string(),
+            Some(
+                "`Intent`, `Decisions applied`, `Decisions amended`, `Options discarded`, `Choices made alone`, `Gates`",
+            ),
+        ),
+        (
+            "one",
+            ours.replace("## Gates", "## Checks"),
+            Some("`Gates`"),
+        ),
+        ("all", format!("{ours}\n## Screenshots\n"), None),
+    ] {
+        let repository = lab.repository(name, Some(GITHUB_HTTPS));
+        fs::create_dir(repository.join(".github")).unwrap();
+        fs::write(repository.join(TEMPLATE), &text).unwrap();
+        let ran = lab.soroe(&repository, &["init", "--owner", "ana"]);
+        ran.success();
+        assert_eq!(fs::read_to_string(repository.join(TEMPLATE)).unwrap(), text);
+        let output = ran.stdout();
+        match lacking {
+            Some(sections) => assert!(
+                output.contains(&format!(
+                    "\nThe step `intent-record` of the workflow refuses a pull request written from {TEMPLATE} as it is: it lacks {sections}."
+                )),
+                "{name}: {output}"
+            ),
+            None => assert!(!output.contains("refuses a pull request"), "{output}"),
+        }
+    }
+}
+
+#[test]
+fn a_template_under_another_name_that_github_reads_is_the_template() {
+    let lab = Lab::new("other-templates");
+    for (number, path) in [
+        ".github/PULL_REQUEST_TEMPLATE.md",
+        "pull_request_template.md",
+        "docs/Pull_Request_Template.txt",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let repository = lab.repository(&format!("case-{number}"), Some(GITHUB_HTTPS));
+        let file = repository.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "## What\n").unwrap();
+        let ran = lab.soroe(&repository, &["init", "--owner", "ana"]);
+        ran.success();
+        let templates: Vec<String> = snapshot(&repository)
+            .into_keys()
+            .filter(|path| path.to_lowercase().contains("pull_request_template"))
+            .collect();
+        assert_eq!(templates, [path], "{}", ran.stdout());
+        assert!(
+            ran.stdout().contains(&format!(
+                "  left out    {TEMPLATE}: {path} is there, and GitHub already reads it as the pull request template"
+            )),
+            "{}",
+            ran.stdout()
+        );
+        assert!(
+            ran.stdout()
+                .contains(&format!("written from {path} as it is")),
+            "{}",
+            ran.stdout()
+        );
+    }
+}
+
+#[test]
+fn a_claude_md_that_leads_to_agents_md_is_not_reported() {
+    let lab = Lab::new("claude-md-leads");
+    for (name, file, link, text) in [
+        ("link", "CLAUDE.md", Some("AGENTS.md"), ""),
+        ("nested-link", ".claude/CLAUDE.md", Some("../AGENTS.md"), ""),
+        ("import", "CLAUDE.md", None, "Read @AGENTS.md first.\n"),
+        (
+            "nested-import",
+            ".claude/CLAUDE.md",
+            None,
+            "@../AGENTS.md\n",
+        ),
+    ] {
+        for agents_first in [true, false] {
+            let repository = lab.repository(&format!("{name}-{agents_first}"), Some(GITHUB_HTTPS));
+            if agents_first {
+                fs::write(repository.join("AGENTS.md"), "# Ours\n").unwrap();
+            }
+            let path = repository.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            match link {
+                Some(target) => symlink(target, &path).unwrap(),
+                None => fs::write(&path, text).unwrap(),
+            }
+            fs::write(repository.join("CLAUDE.local.md"), "Mine.\n").unwrap();
+            let ran = lab.soroe(&repository, &["init", "--owner", "ana"]);
+            assert!(
+                !ran.success().stdout().contains("in place of `AGENTS.md`"),
+                "{name}: {}",
+                ran.stdout()
+            );
+        }
+    }
+    let shown = lab.repository("shown", Some(GITHUB_HTTPS));
+    fs::write(
+        shown.join("CLAUDE.md"),
+        "Never write `@AGENTS.md`:\n\n```\n@AGENTS.md\n```\n",
+    )
+    .unwrap();
+    let ran = lab.soroe(&shown, &["init", "--owner", "ana"]);
+    assert!(
+        ran.success().stdout().contains("in place of `AGENTS.md`"),
+        "{}",
+        ran.stdout()
+    );
+}
+
+#[test]
+fn hooks_turned_off_leave_the_git_hook_out_and_write_the_rest() {
+    let lab = Lab::new("hooks-off");
+    let repository = lab.repository("repo", Some(GITHUB_HTTPS));
+    lab.git(&repository, &["config", "core.hooksPath", "/dev/null"])
+        .success();
+    let ran = lab.soroe(&repository, &["init", "--owner", "ana"]);
+    ran.success();
+    assert!(
+        ran.stdout()
+            .contains("left out    /dev/null/prepare-commit-msg: git runs the hooks"),
+        "{}",
+        ran.stdout()
+    );
+    assert!(repository.join("AGENTS.md").is_file());
+}
+
+#[test]
+fn the_origin_of_a_partial_clone_is_read() {
+    let lab = Lab::new("partial-clone");
+    let repository = lab.repository("repo", Some(GITHUB_HTTPS));
+    for (key, value) in [
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.partialclonefilter", "blob:none"),
+    ] {
+        lab.git(&repository, &["config", key, value]).success();
+    }
+    let ran = lab.soroe(&repository, &["init", "--owner", "ana"]);
+    ran.success();
+    assert!(
+        line_of(&ran.stdout(), WORKFLOW).contains("written"),
+        "{}",
+        ran.stdout()
+    );
+}
+
+#[test]
+fn the_workflow_installs_the_commit_that_this_soroe_was_built_from() {
+    let lab = Lab::new("pinned");
+    let repository = lab.repository("repo", Some(GITHUB_HTTPS));
+    let ran = lab.soroe(&repository, &["init", "--owner", "ana"]);
+    ran.success();
+    let head = lab.git(&this_repository(), &["rev-parse", "HEAD"]).stdout();
+    let head = head.trim();
+    let (_, steps) = steps_of(&fs::read_to_string(repository.join(WORKFLOW)).unwrap());
+    assert_eq!(
+        steps[0].run,
+        format!(
+            "git clone https://github.com/soroe-sh/soroe soroe && cd soroe && git checkout --detach {head} && cargo install --locked --path crates/soroe-cli"
+        )
+    );
+    assert!(
+        ran.stdout()
+            .contains(&format!("installs soroe at the commit {head}")),
         "{}",
         ran.stdout()
     );

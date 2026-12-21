@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::fmt;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::{Decision, DecisionId, Knowledge, RepositoryPath, ScopeId};
 
@@ -174,21 +175,60 @@ impl Shown {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GivenDecision {
+    pub id: DecisionId,
+    fingerprint: u64,
+}
+
+impl GivenDecision {
+    pub fn of(decision: &Decision) -> Self {
+        let mut hasher = DefaultHasher::new();
+        (
+            &decision.title,
+            decision.status.to_string(),
+            &decision.text.decision,
+        )
+            .hash(&mut hasher);
+        Self {
+            id: decision.id.clone(),
+            fingerprint: hasher.finish(),
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        let (id, fingerprint) = text.split_once(' ')?;
+        Some(Self {
+            id: DecisionId::parse(id)?,
+            fingerprint: u64::from_str_radix(fingerprint, 16).ok()?,
+        })
+    }
+}
+
+impl fmt::Display for GivenDecision {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {:016x}", self.id.as_str(), self.fingerprint)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeliveryRecord {
-    given: BTreeSet<DecisionId>,
+    given: BTreeSet<GivenDecision>,
     problems_reported: bool,
 }
 
 impl DeliveryRecord {
-    pub fn recalled(given: impl IntoIterator<Item = DecisionId>, problems_reported: bool) -> Self {
+    pub fn recalled(
+        given: impl IntoIterator<Item = GivenDecision>,
+        problems_reported: bool,
+    ) -> Self {
         Self {
             given: given.into_iter().collect(),
             problems_reported,
         }
     }
 
-    pub fn given(&self) -> impl Iterator<Item = &DecisionId> {
+    pub fn given(&self) -> impl Iterator<Item = &GivenDecision> {
         self.given.iter()
     }
 
@@ -206,7 +246,7 @@ impl DeliveryRecord {
                 if !seen.insert(decision.id.clone()) {
                     continue;
                 }
-                if self.given.contains(&decision.id) {
+                if self.given.contains(&GivenDecision::of(decision)) {
                     given_earlier.push(decision.id.clone());
                 } else {
                     decisions.push(DeliveredDecision {
@@ -241,7 +281,8 @@ impl DeliveryRecord {
         for delivered in &delivery.decisions {
             let id = &delivered.decision.id;
             if given.contains(id) {
-                self.given.insert(id.clone());
+                self.given.retain(|earlier| earlier.id != *id);
+                self.given.insert(GivenDecision::of(&delivered.decision));
             }
         }
     }
@@ -370,6 +411,25 @@ mod tests {
     }
 
     #[test]
+    fn a_decision_whose_rule_title_or_status_changed_is_offered_again() {
+        let first = decision("D-0001", "cross-cutting", Status::Proposed, &[]);
+        let mut amended = first.clone();
+        amended.text.decision = "Another rule.".to_string();
+        let mut renamed = first.clone();
+        renamed.title = "Another title".to_string();
+        let mut accepted = first.clone();
+        accepted.status = Status::Accepted;
+        let mut explained = first.clone();
+        explained.text.why = "Another reason.".to_string();
+        let given = GivenDecision::of(&first);
+        for changed in [amended, renamed, accepted] {
+            assert_ne!(GivenDecision::of(&changed), given);
+        }
+        assert_eq!(GivenDecision::of(&explained), given);
+        assert_eq!(GivenDecision::parse(&given.to_string()), Some(given));
+    }
+
+    #[test]
     fn a_decision_announced_for_later_is_offered_again() {
         let mut record = DeliveryRecord::default();
         let delivery = record.pending(&knowledge(), &path("src/billing/a.rs"));
@@ -378,7 +438,7 @@ mod tests {
         shown.note(&id("D-0001"), Form::ReferenceOnlyAsItNeverFits);
         shown.note(&id("D-0002"), Form::AnnouncedForLater);
         record.receive(&delivery, &shown);
-        let given: Vec<&str> = record.given().map(DecisionId::as_str).collect();
+        let given: Vec<&str> = record.given().map(|given| given.id.as_str()).collect();
         assert_eq!(given, ["D-0001", "D-0003"]);
         let next = record.pending(&knowledge(), &path("src/billing/a.rs"));
         assert_eq!(ids(&next), [("cross-cutting", "D-0002")]);
@@ -400,7 +460,7 @@ mod tests {
         let mut shown = all_in_full(&delivery);
         shown.note(&id("D-0003"), Form::InFull);
         record.receive(&delivery, &shown);
-        let given: Vec<&str> = record.given().map(DecisionId::as_str).collect();
+        let given: Vec<&str> = record.given().map(|given| given.id.as_str()).collect();
         assert_eq!(given, ["D-0001", "D-0002"]);
     }
 
@@ -474,7 +534,9 @@ mod tests {
 
     #[test]
     fn a_recalled_record_remembers_what_it_was_given() {
-        let record = DeliveryRecord::recalled([id("D-0001")], true);
+        let known = knowledge();
+        let given = known.decision(&id("D-0001")).map(GivenDecision::of);
+        let record = DeliveryRecord::recalled(given, true);
         assert!(record.has_reported_problems());
         let delivery = record.pending(&knowledge(), &path("src/a.rs"));
         assert_eq!(ids(&delivery), [("cross-cutting", "D-0002")]);

@@ -1,6 +1,6 @@
 mod forge;
 
-use super::{AtLeastOne, HookPlan, HookRefusal, Owner};
+use super::{AtLeastOne, HookPlan, HookRefusal, IntentSection, Owner};
 
 pub use forge::{Forge, ForgeOfOrigin, UnknownForge, forge_of};
 
@@ -19,6 +19,14 @@ pub const AGENTS_FILE: &str = "AGENTS.md";
 pub const FILES_READ_IN_PLACE_OF_AGENTS: [&str; 3] =
     ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"];
 pub const PULL_REQUEST_TEMPLATE_FILE: &str = ".github/pull_request_template.md";
+pub const FOLDERS_OF_PULL_REQUEST_TEMPLATES: [&str; 3] = [".github", "", "docs"];
+const NAMES_OF_A_PULL_REQUEST_TEMPLATE: [&str; 3] = [
+    "pull_request_template",
+    "pull_request_template.md",
+    "pull_request_template.txt",
+];
+const MARKDOWN_SUFFIX: &str = ".md";
+const CODE_FENCES: [&str; 2] = ["```", "~~~"];
 pub const WORKFLOW_FILE: &str = ".github/workflows/soroe.yml";
 
 pub const AGENTS_TEXT: &str = include_str!("agents-file.md");
@@ -27,6 +35,12 @@ const WORKFLOW_TEMPLATE: &str = include_str!("workflow.yml");
 const PLACE_OF_THE_INSTALL: &str = "{soroe-install}";
 pub const SOROE_INSTALL: &str = "git clone --depth 1 https://github.com/soroe-sh/soroe soroe && cd soroe && cargo install --locked --path crates/soroe-cli";
 pub const UNTIL_A_RELEASE: &str = "soroe has no release yet, so this installs the head of the default branch of soroe, and moves with it until soroe has releases. That branch holds no code until the first pull requests of soroe are merged, and the install fails until then.";
+
+pub fn soroe_install_at(commit: &str) -> String {
+    format!(
+        "git clone https://github.com/soroe-sh/soroe soroe && cd soroe && git checkout --detach {commit} && cargo install --locked --path crates/soroe-cli"
+    )
+}
 
 const FIRST_SCOPE_ID: &str = "cross-cutting";
 const FIRST_SCOPE_TITLE: &str = "Cross-cutting";
@@ -76,20 +90,29 @@ pub enum HarnessSettings {
 pub struct HarnessSurvey {
     pub harness: Harness,
     pub in_use: bool,
+    pub settings_file: &'static str,
     pub settings: HarnessSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptTemplate {
+    pub path: String,
+    pub lacks: Vec<IntentSection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Survey {
+    pub not_checked_out: Vec<String>,
     pub folders: Vec<(&'static str, Presence)>,
     pub holds_a_scope: bool,
     pub first_scope: Presence,
     pub agents_file: Presence,
     pub pull_request_template: Presence,
+    pub kept_template: Option<KeptTemplate>,
     pub workflow: Presence,
     pub origin: Option<String>,
-    pub git_hook: Result<HookPlan, HookRefusal>,
-    pub git_hooks_of_this_clone: bool,
+    pub git_hook_of_this_clone: Option<Result<HookPlan, HookRefusal>>,
+    pub soroe_commit: Option<String>,
     pub harnesses: Vec<HarnessSurvey>,
     pub read_in_place_of_agents: Vec<&'static str>,
 }
@@ -128,6 +151,8 @@ impl Item {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LeftOut {
     AnotherScopeIsThere,
+    AnotherTemplateIsThere(String),
+    NoCommitToInstall,
     NoOrigin,
     OriginNotOnGitHub(ForgeOfOrigin),
     HarnessNotFound,
@@ -157,6 +182,7 @@ pub enum SetUpRefusal {
     NotAFolder(&'static str),
     NotAFile(&'static str),
     ThroughALink { path: &'static str, link: String },
+    NotCheckedOut(String),
 }
 
 impl SetUpRefusal {
@@ -170,6 +196,8 @@ pub struct SetUpPlan {
     pub steps: Vec<Step>,
     pub scope_owners: Option<AtLeastOne<Owner>>,
     pub unused_owners: Vec<Owner>,
+    pub installed_commit: Option<String>,
+    pub template_the_workflow_refuses: Option<KeptTemplate>,
     pub read_in_place_of_agents: Vec<&'static str>,
 }
 
@@ -183,14 +211,41 @@ impl SetUpPlan {
             Item::FirstScope => self.scope_owners.as_ref().map(first_scope_text),
             Item::AgentsFile => Some(AGENTS_TEXT.to_string()),
             Item::PullRequestTemplate => Some(PULL_REQUEST_TEMPLATE_TEXT.to_string()),
-            Item::Workflow => Some(workflow_text()),
+            Item::Workflow => self.installed_commit.as_deref().map(workflow_text),
             Item::KnowledgeFolder(_) | Item::GitHook | Item::HarnessHook(_) => None,
         }
     }
 }
 
-pub fn workflow_text() -> String {
-    WORKFLOW_TEMPLATE.replace(PLACE_OF_THE_INSTALL, SOROE_INSTALL)
+pub fn workflow_text(commit: &str) -> String {
+    WORKFLOW_TEMPLATE.replace(PLACE_OF_THE_INSTALL, &soroe_install_at(commit))
+}
+
+pub fn is_a_pull_request_template(path: &str) -> bool {
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    FOLDERS_OF_PULL_REQUEST_TEMPLATES.contains(&folder)
+        && NAMES_OF_A_PULL_REQUEST_TEMPLATE.contains(&name.to_ascii_lowercase().as_str())
+}
+
+pub fn imports_agents_file(file: &str, text: &str) -> bool {
+    let imports: &[&str] = if file.contains('/') {
+        &["@../AGENTS.md"]
+    } else {
+        &["@AGENTS.md", "@./AGENTS.md"]
+    };
+    let mut open_fence = None;
+    text.lines().any(|line| {
+        let fence = CODE_FENCES
+            .into_iter()
+            .find(|fence| line.trim_start().starts_with(fence));
+        match (open_fence, fence) {
+            (None, Some(_)) => open_fence = fence,
+            (Some(open), Some(closing)) if open == closing => open_fence = None,
+            (None, None) => return line.split_whitespace().any(|word| imports.contains(&word)),
+            _ => {}
+        }
+        false
+    })
 }
 
 pub fn first_scope_text(owners: &AtLeastOne<Owner>) -> String {
@@ -202,6 +257,14 @@ pub fn first_scope_text(owners: &AtLeastOne<Owner>) -> String {
 }
 
 pub fn plan_set_up(request: &SetUpRequest, survey: &Survey) -> Result<SetUpPlan, SetUpRefusal> {
+    let on_github = on_github(request, survey);
+    if let Some(path) = survey
+        .not_checked_out
+        .iter()
+        .find(|path| set_up_needs(path, on_github.is_ok(), request, survey))
+    {
+        return Err(SetUpRefusal::NotCheckedOut(path.clone()));
+    }
     let mut steps = Vec::new();
     for (folder, presence) in &survey.folders {
         let outcome = match presence {
@@ -241,7 +304,6 @@ pub fn plan_set_up(request: &SetUpRequest, survey: &Survey) -> Result<SetUpPlan,
         item: Item::AgentsFile,
         outcome: file_outcome(AGENTS_FILE, &survey.agents_file)?,
     });
-    let on_github = on_github(request, survey);
     for (item, presence) in [
         (Item::PullRequestTemplate, &survey.pull_request_template),
         (Item::Workflow, &survey.workflow),
@@ -251,18 +313,29 @@ pub fn plan_set_up(request: &SetUpRequest, survey: &Survey) -> Result<SetUpPlan,
             (Presence::Absent | Presence::Link(_), Err(left_out)) => {
                 Outcome::LeaveOut(left_out.clone())
             }
-            _ => file_outcome(path, presence)?,
+            _ => match (item, &survey.kept_template, file_outcome(path, presence)?) {
+                (Item::PullRequestTemplate, Some(kept), _) if kept.path != path => {
+                    Outcome::LeaveOut(LeftOut::AnotherTemplateIsThere(kept.path.clone()))
+                }
+                (Item::Workflow, _, Outcome::Write) if survey.soroe_commit.is_none() => {
+                    Outcome::LeaveOut(LeftOut::NoCommitToInstall)
+                }
+                (_, _, outcome) => outcome,
+            },
         };
         steps.push(Step { item, outcome });
     }
+    let writes_the_workflow = steps
+        .iter()
+        .any(|step| step.item == Item::Workflow && step.outcome == Outcome::Write);
     steps.push(Step {
         item: Item::GitHook,
-        outcome: match survey.git_hook {
-            _ if !survey.git_hooks_of_this_clone => Outcome::LeaveOut(LeftOut::GitHooksElsewhere),
-            Ok(HookPlan::Create) => Outcome::Write,
-            Ok(HookPlan::Unchanged) => Outcome::Keep,
-            Ok(plan) => Outcome::LeaveOut(LeftOut::GitHookNeedsItsCommand(plan)),
-            Err(refusal) => Outcome::LeaveOut(LeftOut::GitHookRefused(refusal)),
+        outcome: match survey.git_hook_of_this_clone {
+            None => Outcome::LeaveOut(LeftOut::GitHooksElsewhere),
+            Some(Ok(HookPlan::Create)) => Outcome::Write,
+            Some(Ok(HookPlan::Unchanged)) => Outcome::Keep,
+            Some(Ok(plan)) => Outcome::LeaveOut(LeftOut::GitHookNeedsItsCommand(plan)),
+            Some(Err(refusal)) => Outcome::LeaveOut(LeftOut::GitHookRefused(refusal)),
         },
     });
     for harness in &survey.harnesses {
@@ -291,8 +364,26 @@ pub fn plan_set_up(request: &SetUpRequest, survey: &Survey) -> Result<SetUpPlan,
         steps,
         scope_owners,
         unused_owners,
+        installed_commit: survey.soroe_commit.clone(),
+        template_the_workflow_refuses: survey
+            .kept_template
+            .clone()
+            .filter(|kept| writes_the_workflow && !kept.lacks.is_empty()),
         read_in_place_of_agents: survey.read_in_place_of_agents.clone(),
     })
+}
+
+fn set_up_needs(path: &str, on_github: bool, request: &SetUpRequest, survey: &Survey) -> bool {
+    let is_knowledge = path
+        .rsplit_once('/')
+        .is_some_and(|(folder, _)| KNOWLEDGE_FOLDERS.contains(&folder))
+        && path.ends_with(MARKDOWN_SUFFIX);
+    let is_for_github = path == WORKFLOW_FILE || is_a_pull_request_template(path);
+    let is_for_a_harness = survey.harnesses.iter().any(|harness| {
+        harness.settings_file == path
+            && (harness.in_use || request.harnesses.contains(&harness.harness))
+    });
+    is_knowledge || path == AGENTS_FILE || (on_github && is_for_github) || is_for_a_harness
 }
 
 fn through_a_link(path: &'static str, link: &str) -> SetUpRefusal {
@@ -328,8 +419,12 @@ fn on_github(request: &SetUpRequest, survey: &Survey) -> Result<(), LeftOut> {
 mod tests {
     use super::*;
 
+    const COMMIT: &str = "87ba40a0000000000000000000000000000000000000000000000000000000ab";
+    const SETTINGS: &str = ".claude/settings.json";
+
     fn empty() -> Survey {
         Survey {
+            not_checked_out: Vec::new(),
             folders: KNOWLEDGE_FOLDERS
                 .iter()
                 .map(|folder| (*folder, Presence::Absent))
@@ -338,13 +433,15 @@ mod tests {
             first_scope: Presence::Absent,
             agents_file: Presence::Absent,
             pull_request_template: Presence::Absent,
+            kept_template: None,
             workflow: Presence::Absent,
             origin: Some("git@github.com:acme/shop.git".to_string()),
-            git_hook: Ok(HookPlan::Create),
-            git_hooks_of_this_clone: true,
+            git_hook_of_this_clone: Some(Ok(HookPlan::Create)),
+            soroe_commit: Some(COMMIT.to_string()),
             harnesses: vec![HarnessSurvey {
                 harness: Harness::ClaudeCode,
                 in_use: false,
+                settings_file: SETTINGS,
                 settings: HarnessSettings::Absent,
             }],
             read_in_place_of_agents: Vec::new(),
@@ -362,7 +459,7 @@ mod tests {
             agents_file: Presence::File,
             pull_request_template: Presence::File,
             workflow: Presence::File,
-            git_hook: Ok(HookPlan::Unchanged),
+            git_hook_of_this_clone: Some(Ok(HookPlan::Unchanged)),
             ..empty()
         }
     }
@@ -503,6 +600,7 @@ mod tests {
             harnesses: vec![HarnessSurvey {
                 harness: Harness::ClaudeCode,
                 in_use: true,
+                settings_file: SETTINGS,
                 settings: HarnessSettings::ThroughALink {
                     path: ".claude/settings.json",
                     link: ".claude".to_string(),
@@ -588,7 +686,7 @@ mod tests {
             ),
         ] {
             let survey = Survey {
-                git_hook: hook,
+                git_hook_of_this_clone: Some(hook),
                 ..empty()
             };
             let plan = plan_set_up(&ana(), &survey).unwrap();
@@ -598,18 +696,15 @@ mod tests {
 
     #[test]
     fn the_git_hook_is_left_out_where_the_configuration_sends_hooks_elsewhere() {
-        for hook in [Ok(HookPlan::Create), Ok(HookPlan::Unchanged)] {
-            let survey = Survey {
-                git_hook: hook,
-                git_hooks_of_this_clone: false,
-                ..empty()
-            };
-            let plan = plan_set_up(&ana(), &survey).unwrap();
-            assert_eq!(
-                outcome_of(&plan, Item::GitHook),
-                Outcome::LeaveOut(LeftOut::GitHooksElsewhere)
-            );
-        }
+        let survey = Survey {
+            git_hook_of_this_clone: None,
+            ..empty()
+        };
+        let plan = plan_set_up(&ana(), &survey).unwrap();
+        assert_eq!(
+            outcome_of(&plan, Item::GitHook),
+            Outcome::LeaveOut(LeftOut::GitHooksElsewhere)
+        );
     }
 
     #[test]
@@ -618,6 +713,7 @@ mod tests {
             harnesses: vec![HarnessSurvey {
                 harness: Harness::ClaudeCode,
                 in_use,
+                settings_file: SETTINGS,
                 settings,
             }],
             ..empty()
@@ -661,6 +757,76 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_set_up_needs_and_a_sparse_checkout_leaves_out_is_refused() {
+        let leaving_out = |path: &str| Survey {
+            not_checked_out: vec!["src/main.rs".to_string(), path.to_string()],
+            ..empty()
+        };
+        for path in [
+            "docs/scopes/shop.md",
+            "docs/tickets/T-0001-a.md",
+            AGENTS_FILE,
+            WORKFLOW_FILE,
+            ".github/PULL_REQUEST_TEMPLATE.md",
+        ] {
+            assert_eq!(
+                plan_set_up(&ana(), &leaving_out(path)),
+                Err(SetUpRefusal::NotCheckedOut(path.to_string()))
+            );
+        }
+        for path in ["docs/guide.md", "docs/scopes/map.png", SETTINGS] {
+            assert!(plan_set_up(&ana(), &leaving_out(path)).is_ok(), "{path}");
+        }
+        let on_gitlab = Survey {
+            origin: Some("https://gitlab.com/acme/shop.git".to_string()),
+            ..leaving_out(WORKFLOW_FILE)
+        };
+        assert!(plan_set_up(&ana(), &on_gitlab).is_ok());
+        let asked = SetUpRequest {
+            harnesses: vec![Harness::ClaudeCode],
+            ..ana()
+        };
+        assert_eq!(
+            plan_set_up(&asked, &leaving_out(SETTINGS)),
+            Err(SetUpRefusal::NotCheckedOut(SETTINGS.to_string()))
+        );
+    }
+
+    #[test]
+    fn the_workflow_is_left_out_when_soroe_knows_no_commit_to_install() {
+        let survey = Survey {
+            soroe_commit: None,
+            ..empty()
+        };
+        let plan = plan_set_up(&ana(), &survey).unwrap();
+        assert_eq!(
+            outcome_of(&plan, Item::Workflow),
+            Outcome::LeaveOut(LeftOut::NoCommitToInstall)
+        );
+        let kept = Survey {
+            soroe_commit: None,
+            ..set_up()
+        };
+        let plan = plan_set_up(&ana(), &kept).unwrap();
+        assert_eq!(outcome_of(&plan, Item::Workflow), Outcome::Keep);
+    }
+
+    #[test]
+    fn a_pull_request_template_is_known_by_the_places_and_names_github_reads() {
+        for (path, expected) in [
+            (PULL_REQUEST_TEMPLATE_FILE, true),
+            (".github/PULL_REQUEST_TEMPLATE.md", true),
+            ("pull_request_template", true),
+            ("docs/Pull_Request_Template.txt", true),
+            (".github/PULL_REQUEST_TEMPLATE/bug.md", false),
+            ("src/pull_request_template.md", false),
+            ("pull_request_template.md.orig", false),
+        ] {
+            assert_eq!(is_a_pull_request_template(path), expected, "{path}");
+        }
+    }
+
+    #[test]
     fn the_harnesses_are_named_as_on_the_command_line() {
         assert_eq!(Harness::parse("claude-code"), Some(Harness::ClaudeCode));
         assert_eq!(Harness::parse("codex"), None);
@@ -668,13 +834,13 @@ mod tests {
 
     #[test]
     fn the_texts_carry_no_comment_and_the_workflow_runs_the_checks() {
-        let workflow = workflow_text();
+        let workflow = workflow_text(COMMIT);
         assert!(
             workflow
                 .lines()
                 .all(|line| !line.trim_start().starts_with('#'))
         );
-        assert!(workflow.contains(&format!("        run: {SOROE_INSTALL}\n")));
+        assert!(workflow.contains(&format!("        run: {}\n", soroe_install_at(COMMIT))));
         assert!(!workflow.contains(PLACE_OF_THE_INSTALL));
         assert!(AGENTS_TEXT.contains("soroe context <path>"));
         assert!(PULL_REQUEST_TEMPLATE_TEXT.contains("## Choices made alone"));

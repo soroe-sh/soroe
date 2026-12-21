@@ -86,17 +86,18 @@ cannot guess: give `--owner` when there is no scope yet. soroe never runs `git i
 The git hook is local to each clone: every teammate runs `soroe init` or
 `soroe hook install git` once.
 
-Install soroe from a directory outside the repository with this line, which the workflow
-also runs, on each run, in the temporary folder of the runner:
+Install soroe from a directory outside the repository with this line:
   {SOROE_INSTALL}
 It builds soroe from its source with the Rust toolchain that soroe pins.
 {UNTIL_A_RELEASE}
+The workflow installs soroe too, on each run, at the commit that the soroe which wrote it
+was built from. Change that commit in the workflow to move to another version.
 
 Exit codes: 0 when the repository holds what init gives, also when it held it already,
 1 when the knowledge already there has problems, which it prints, and nothing is
 written, 2 when it could not run: not in a git repository, no `--owner` where a scope
 must be written, something in the way of a file or folder, such as a symbolic link at
-or on the way to it, git missing from the PATH or a file that cannot be read or written."
+or on the way to it, a committed file that a sparse checkout leaves out, git missing from the PATH or a file that cannot be read or written."
     )
 }
 

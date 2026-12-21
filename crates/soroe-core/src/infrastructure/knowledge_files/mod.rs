@@ -20,6 +20,7 @@ use tickets_lock::TicketsLock;
 
 const MARKDOWN_SUFFIX: &str = ".md";
 const NOT_A_FOLDER: &str = "this is not a folder, or something on its way is not one, so soroe cannot read the knowledge it should hold: put a folder here, or remove what is in the way, as an absent folder reads as an empty one";
+const HIDDEN_PREFIX: &str = ".";
 const FIRST_LINE: usize = 1;
 
 pub struct KnowledgeFiles {
@@ -50,8 +51,10 @@ impl KnowledgeFiles {
         let mut file_names = Vec::new();
         for entry in fs::read_dir(&absolute)? {
             let entry = entry?;
-            if !entry.file_type()?.is_dir() {
-                file_names.push(entry.file_name());
+            let file_name = entry.file_name();
+            let is_hidden = file_name.to_string_lossy().starts_with(HIDDEN_PREFIX);
+            if !is_hidden && !entry.file_type()?.is_dir() {
+                file_names.push(file_name);
             }
         }
         file_names.sort();

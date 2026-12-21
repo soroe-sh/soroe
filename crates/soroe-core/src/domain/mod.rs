@@ -34,8 +34,8 @@ pub use context::{Context, ContextScope};
 pub use day::Day;
 pub use decision::{Decision, DecisionText, Origin, Status};
 pub use delivery::{
-    AgentId, DeliveredDecision, Delivery, DeliveryRecord, Form, HarnessIdKind, LONGEST_HARNESS_ID,
-    NotAHarnessId, Recipient, SessionId, Shown,
+    AgentId, DeliveredDecision, Delivery, DeliveryRecord, Form, GivenDecision, HarnessIdKind,
+    LONGEST_HARNESS_ID, NotAHarnessId, Recipient, SessionId, Shown,
 };
 pub use gate::{Gate, Proof};
 pub use git_hook::{
@@ -51,11 +51,12 @@ pub use repository_path::{PathRefusal, RepositoryPath, Standpoint};
 pub use scope::Scope;
 pub use set_up::{
     AGENTS_FILE, AGENTS_TEXT, DECISIONS_FOLDER, FILES_READ_IN_PLACE_OF_AGENTS, FIRST_SCOPE_FILE,
-    Forge, ForgeOfOrigin, GATES_FOLDER, Harness, HarnessSettings, HarnessSurvey, Item,
-    KNOWLEDGE_FOLDERS, LeftOut, Outcome, PULL_REQUEST_TEMPLATE_FILE, PULL_REQUEST_TEMPLATE_TEXT,
-    Presence, SCOPES_FOLDER, SOROE_INSTALL, SetUpPlan, SetUpRefusal, SetUpRequest, Step, Survey,
-    TICKETS_FOLDER, UNTIL_A_RELEASE, UnknownForge, WORKFLOW_FILE, first_scope_text, forge_of,
-    plan_set_up, workflow_text,
+    FOLDERS_OF_PULL_REQUEST_TEMPLATES, Forge, ForgeOfOrigin, GATES_FOLDER, Harness,
+    HarnessSettings, HarnessSurvey, Item, KNOWLEDGE_FOLDERS, KeptTemplate, LeftOut, Outcome,
+    PULL_REQUEST_TEMPLATE_FILE, PULL_REQUEST_TEMPLATE_TEXT, Presence, SCOPES_FOLDER, SOROE_INSTALL,
+    SetUpPlan, SetUpRefusal, SetUpRequest, Step, Survey, TICKETS_FOLDER, UNTIL_A_RELEASE,
+    UnknownForge, WORKFLOW_FILE, first_scope_text, forge_of, imports_agents_file,
+    is_a_pull_request_template, plan_set_up, soroe_install_at, workflow_text,
 };
 pub use text_line::{NotOneLine, TextLine};
 pub use ticket::{Ticket, TicketStatus, TicketText, UnknownStatus};
