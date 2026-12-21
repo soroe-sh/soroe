@@ -21,6 +21,7 @@ cargo test --workspace --locked
 cargo run --quiet --locked --package soroe-cli -- check
 cargo test --locked --package soroe-core --test architecture
 cargo test --locked --package soroe-core --test comments
+cargo test --locked --package soroe-core --test crates
 printf '%s' "$PULL_REQUEST_DESCRIPTION" | cargo run --quiet --locked --package soroe-cli -- intent
 printf '%s' "$PULL_REQUEST_DESCRIPTION" | cargo run --quiet --locked --package soroe-cli -- amendments --base "$BASE_REVISION" --main origin/main
 test -z "$(git ls-files '*CLAUDE.md')"
@@ -43,7 +44,7 @@ The code carries no comments (D-0023): put what a comment would say into a name,
 - Never turn something you inferred into an `accepted` decision. Propose it with `status: proposed` and `origin: inferred`, and let an owner rule (D-0008).
 - A choice made in a conversation does not exist until it is a file in `docs/decisions/`.
 - Before you pin or add a tool, a CI action or a dependency, look up its latest stable release. Do not trust the version you remember or the one already installed (D-0025).
-- Do not add a third-party crate without a decision that names it (D-0020).
+- Do not write again what a well-kept library does better. Before you add a crate, compare the alternatives, writing the code here being one of them, and record the choice in a decision that names the crate. The gate `decided-crates` refuses a crate that no decision names (D-0020).
 - Whether two decisions cover the same subject is a matter for review (D-0042).
 
 ## Layout
