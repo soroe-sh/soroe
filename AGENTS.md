@@ -39,7 +39,7 @@ The code carries no comments (D-0023): put what a comment would say into a name,
 - Before you pin or add a tool, a CI action or a dependency, look up its latest stable release. Do not trust the version you remember or the one already installed (D-0025).
 - Do not add a third-party crate without a decision that names it (D-0020).
 - Fill in the pull request template. Its "Choices made alone" section is where you list what you decided without an owner's word (D-0021).
-- Do not edit a decision to make it say something else. Write a new one that replaces it.
+- When the rule on a subject changes, amend the decision that holds it, in place, and keep its id. Do not write a second decision on the same subject (D-0042).
 
 ## Layout
 
