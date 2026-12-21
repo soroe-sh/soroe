@@ -14,9 +14,9 @@ Usage:
   soroe board [--root <dir>]   List the tickets by status
   soroe context <path> [<path> ...] [--root <dir>]
                                List the scopes each path belongs to and the decisions
-                               in force there. A path is relative to the repository
-                               root and does not have to exist. After `--` every word
-                               is a path
+                               in force there. A path is read from the current
+                               directory, or from the root when `--root` names it, and
+                               does not have to exist. After `--` every word is a path
   soroe intent                 Check that a pull request description, read on standard
                                input, carries the intent record
   soroe amendments --base <revision> --main <revision> [--root <dir>]
@@ -65,11 +65,14 @@ Usage:
   soroe --version
   soroe --help
 
-`--root` is the repository to read. It defaults to the current directory.
+Without `--root`, soroe reads the repository it runs in, found as git finds it: the
+current directory or the nearest one above it that holds `.git`. `--root` names the
+root of the repository itself, not a directory inside it.
 
 Exit codes: 0 when everything holds, 1 when a problem was found or a rule refused the
-change, 2 when the command could not run: a usage error, such as a path outside the
-repository, an unreadable or unwritable repository or unreadable standard input.
+change, 2 when the command could not run: a usage error, a directory in no repository,
+a path outside the repository, an unreadable or unwritable repository or unreadable
+standard input.
 `amendments` exits with 2 when git cannot read a revision.
 `context` exits with 0 when it could answer, also for a path that belongs to no scope.
 `mcp` exits with 0 when standard input ends, and with 2 when it cannot write its answers.
