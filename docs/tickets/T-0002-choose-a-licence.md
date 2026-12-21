@@ -1,9 +1,10 @@
 ---
 id: T-0002
 title: Choose a licence
-status: needs-human
+status: done
 scope: cross-cutting
 date: 2026-12-21
+decisions: [D-0047]
 ---
 
 # T-0002: Choose a licence
