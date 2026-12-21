@@ -1,7 +1,7 @@
 ---
 id: T-0020
 title: Choose a library for the command line and move the commands to it
-status: todo
+status: done
 scope: cross-cutting
 date: 2026-12-21
 decisions: [D-0020, D-0013]
