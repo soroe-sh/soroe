@@ -190,9 +190,12 @@ cargo run --package soroe-cli -- mcp   # serves the knowledge to agents, see bel
 cargo run --package soroe-cli -- ui    # shows the knowledge in a local page, see below
 cargo run --package soroe-cli -- hook install claude-code [--root <dir>]   # adds the hook of soroe to Claude Code, see below
 cargo run --package soroe-cli -- hook claude-code   # what Claude Code runs, see below
+cargo run --package soroe-cli -- hook install git [--root <dir>]   # adds the git hook that names the session of a commit, see below
+cargo run --package soroe-cli -- hook uninstall git [--root <dir>]   # removes it and puts back the hook it kept
+cargo run --package soroe-cli -- hook git prepare-commit-msg <message file> [<source> [<object>]]   # what the git hook runs
 ```
 
-`check` exits with 0 when the knowledge holds together, 1 when it found problems, and 2 when it could not run, for instance because the repository cannot be read. `gates` and `board` exit with 0 when they list what they read, 1 when the knowledge has problems, which they print instead of the list, and 2 when they could not run. `context` takes paths relative to the repository root, such as `crates/soroe-core/src/lib.rs`. A path does not have to exist, so an agent can ask before it creates a file. `./` and empty segments are dropped and `..` is resolved without looking at the disk. For each path, it prints the scopes it belongs to and, under each scope, the decisions in force with their id, status and title, or says that the path belongs to no scope. It exits with 0 when it could answer, also for a path that belongs to no scope, 1 when the knowledge has problems, which it prints instead of an answer, and 2 when it could not run: a usage error, a path that is not a path in the repository because it is absolute, holds `\`, names nothing or leaves the repository through `..`, or a repository that cannot be read. `intent` reads a pull request description on standard input and checks that it carries the five sections of the intent record. It exits with 0 when the record is complete, 1 when a section is missing or empty, and 2 when it could not run: a usage error, or standard input that cannot be read, such as text that is not valid UTF-8. `ticket new` and `ticket status` exit with 0 when the ticket is written, or already had the status asked for, 1 when a rule refused the change or the knowledge has problems, with nothing written, and 2 when they could not run: a usage error, such as an unknown status, or a repository that cannot be read or written. `hook install claude-code` exits with 0 when the settings hold the hook, also when they held it already, and 2 when it could not run on the settings file: a root that is not a directory, a file that cannot be read or written, or one that soroe cannot rewrite without changing it. No rule of soroe refuses anything there, so it never exits with 1. `hook claude-code` always exits with 0. Every other command exits with 2 on a usage error.
+`check` exits with 0 when the knowledge holds together, 1 when it found problems, and 2 when it could not run, for instance because the repository cannot be read. `gates` and `board` exit with 0 when they list what they read, 1 when the knowledge has problems, which they print instead of the list, and 2 when they could not run. `context` takes paths relative to the repository root, such as `crates/soroe-core/src/lib.rs`. A path does not have to exist, so an agent can ask before it creates a file. `./` and empty segments are dropped and `..` is resolved without looking at the disk. For each path, it prints the scopes it belongs to and, under each scope, the decisions in force with their id, status and title, or says that the path belongs to no scope. It exits with 0 when it could answer, also for a path that belongs to no scope, 1 when the knowledge has problems, which it prints instead of an answer, and 2 when it could not run: a usage error, a path that is not a path in the repository because it is absolute, holds `\`, names nothing or leaves the repository through `..`, or a repository that cannot be read. `intent` reads a pull request description on standard input and checks that it carries the five sections of the intent record. It exits with 0 when the record is complete, 1 when a section is missing or empty, and 2 when it could not run: a usage error, or standard input that cannot be read, such as text that is not valid UTF-8. `ticket new` and `ticket status` exit with 0 when the ticket is written, or already had the status asked for, 1 when a rule refused the change or the knowledge has problems, with nothing written, and 2 when they could not run: a usage error, such as an unknown status, or a repository that cannot be read or written. `hook install claude-code` exits with 0 when the settings hold the hook, also when they held it already, and 2 when it could not run on the settings file: a root that is not a directory, a file that cannot be read or written, or one that soroe cannot rewrite without changing it. No rule of soroe refuses anything there, so it never exits with 1. `hook install git` and `hook uninstall git` exit with 0 when the hooks directory holds what was asked, also when it held it already, and 2 when they could not run: a root that is not a directory or not in a git repository, `git` missing from the `PATH`, a hook file that cannot be read or written, a `prepare-commit-msg` that is not a file, or, for the install, a name that soroe needs to keep the hook already there and that something else holds. They never exit with 1 either. `hook claude-code` and `hook git` always exit with 0. Every other command exits with 2 on a usage error.
 
 ## Serving agents over MCP
 
@@ -281,7 +284,7 @@ The install writes two entries and prints them with the file:
             "type": "command"
           }
         ],
-        "matcher": "compact|clear"
+        "matcher": "*"
       }
     ]
   }
@@ -290,7 +293,7 @@ The install writes two entries and prints them with the file:
 
 - Both entries are command hooks in exec form: `"command": "soroe"` with `"args": ["hook", "claude-code"]`. Claude Code resolves the command as an executable on the `PATH` and starts it without a shell ("Exec form and shell form"). Everyone who works in the repository with Claude Code needs `soroe` on their `PATH`: without it, each edit shows a `hook failed` notice, and the edit still goes ahead. Each entry has a `timeout` of 10 seconds, where the default is 600 ("Timeouts"). `onFailure` is not set.
 - `PostToolUse` has the matcher `Edit|Write`, an exact list of tool names ("Matcher patterns"). The input of `Write` and `Edit` carries `tool_input.file_path`, always absolute ("PreToolUse input"). `NotebookEdit` is left out: neither the documentation of hooks nor the section "NotebookEdit tool behavior" of `https://code.claude.com/docs/en/tools-reference.md` documents the field that holds its path.
-- `SessionStart` has the matcher `compact|clear`, the sources that fire after a compaction and after `/clear` ("SessionStart").
+- `SessionStart` has the matcher `*`, which matches every source ("Matcher patterns"): `startup`, `resume`, `clear`, `compact` and `fork` ("SessionStart"). On every source the hook names the session for commits, as "Linking each commit to its session" below says. On `compact` and `clear` only, it also makes soroe forget what the main agent was given. An earlier version of soroe wrote this entry with the matcher `compact|clear`: the install replaces it with this one, as it replaces any entry of soroe under these two events.
 - The root must be an existing directory, or nothing is written and the command exits with 2. A root that is not a git checkout with `docs/decisions` or `docs/scopes` still gets the file, and the command says that the hook stays silent there until the repository has knowledge.
 - The file is created when it is absent. Otherwise every other key and every other hook is kept. Under `PostToolUse` and `SessionStart` only, an earlier entry of soroe is replaced. It is recognised as a handler whose program is `soroe` or `soroe.exe`, with or without a directory before it, with the arguments `hook claude-code`, either in exec form or as the first words of a shell command such as `/usr/local/bin/soroe hook claude-code`. An entry of soroe under any other event is someone's choice and is kept. When the two entries are already there and no other entry of soroe is under those two events, nothing is written and the command says so.
 - A file that soroe cannot rewrite without changing it is left as it is, with the reason and the exit code 2, which is the exit code of a command that could not run: no rule of soroe refuses anything here, so the install never exits with 1. That is a file that begins with a UTF-8 byte order mark, which JSON does not allow, one that is not a JSON object, one whose `hooks` is not an object of lists of matcher groups whose `hooks` are lists of objects, and one that holds a number whose value would change once read and written again, such as an integer beyond 64 bits that would become a floating-point number, or a number beyond the range of a 64-bit floating-point number, such as `1e400`, which is valid JSON. The message says that the number would not be written back with the same value and names the key that holds it. A number out of range is reported first, even when the file has another fault after it.
@@ -310,6 +313,8 @@ After an edit or a write, the hook reads the input of the hook on standard input
 - When the knowledge has problems or cannot be read, the agent is told so once per recipient and repository, with the first problems, and again after the knowledge has answered once, instead of hearing nothing: a silent hook would read as "no decision applies here". Nothing is delivered until the knowledge holds together again, since soroe asserts nothing from knowledge that does not hold together ([D-0033](decisions/D-0033-soroe-writes-only-into-knowledge-that-holds-together.md)).
 - Control characters other than newlines and tabs, such as ESC or BEL, are replaced with U+FFFD before the text is measured. A `<system-reminder` or `</system-reminder` in a text, in any case of letters, has its `<` written `&lt;`, which is also what Claude Code does ("Add context for Claude"), so a decision cannot close the reminder that carries it. `serde_json` writes the JSON, so no text can break it.
 - Titles are cut at 300 characters and the path at 500 in the text, so that one decision always fits. Composing a delivery takes time in proportion to the number of decisions.
+
+- On every `SessionStart`, whatever its source, when Claude Code sets `CLAUDE_ENV_FILE` and the session id passes the rule under "Where the memory lives", the hook appends `export SOROE_SESSION=claude-code:<session id>` to that file, unless the last line of the file that exports `SOROE_SESSION` is already that line. It prints nothing. See "Linking each commit to its session".
 
 ### How it is built
 
@@ -366,6 +371,119 @@ The hook never blocks the agent. It exits with 0 whatever happens: malformed inp
 ### Sources
 
 The facts about Claude Code were read on 2026-12-21 in its documentation of hooks, `https://code.claude.com/docs/en/hooks.md`, unless another page is named. The sections cited are "Hook locations" (the project settings that can be committed and shared with the team), "Exec form and shell form", "Timeouts", "Matcher patterns", "PreToolUse input", "SessionStart", "Common input fields", "Add context for Claude", "PostToolUse decision control", "JSON output", "Hook handler fields", "PostToolBatch", "Exit code 0", "Exit code output", "Exit code 2 behavior per event", "Block the action when a hook fails", "PostToolUse" and "Workspace trust". The other pages are `https://code.claude.com/docs/en/tools-reference.md`, section "NotebookEdit tool behavior", `https://code.claude.com/docs/en/context-window.md`, section "What survives compaction", `https://code.claude.com/docs/en/sub-agents.md`, section "Auto-compaction", `https://code.claude.com/docs/en/agent-teams.md`, section "Use subagent definitions for teammates", and `https://code.claude.com/docs/en/settings.md`, sections "Keep personal settings out of a repository" and "Settings in cloud sessions". The documentation names no minimum version of Claude Code for the fields used here. The one exception is `onFailure`, which needs v2.1.295 or later and is not set.
+
+## Linking each commit to its session
+
+A commit made in an agent session carries a trailer that names the session, such as `Soroe-Session: claude-code:abc123`, so that the session of each commit can be found from git alone ([D-0041](decisions/D-0041-a-git-hook-names-the-session-of-each-commit-in-a-trailer.md), proposed, which carries out the capture of [D-0028](decisions/D-0028-agents-keep-using-git.md)). Two hooks share the work: the hook of Claude Code names the session in the environment, and a git hook writes the trailer.
+
+This repository does not install the git hook yet, for the same reason as the hook of Claude Code.
+
+### How the session reaches the commit
+
+1. When a session starts, from any source, Claude Code runs `soroe hook claude-code` with the variable `CLAUDE_ENV_FILE`, which names a file of shell code ("Persist environment variables"). soroe appends `export SOROE_SESSION=claude-code:<session id>` to it, once (see "What the agent receives").
+2. Claude Code runs that file before each Bash command of the session, in the same shell process, so the exports are visible to the command (`CLAUDE_ENV_FILE` in `https://code.claude.com/docs/en/env-vars.md`). A `git commit` that the agent runs sees `SOROE_SESSION`, and git hands its environment to its hooks.
+3. Git runs the hook `prepare-commit-msg`, which runs `soroe hook git prepare-commit-msg` with the arguments git gave it. soroe reads `SOROE_SESSION`, and when it is a session it can name and the message is one it may mark, it asks git to add `Soroe-Session: <value>`.
+
+The value is the harness, `:`, and the session id: `claude-code:abc123`. The harness is 1 to 32 lowercase ASCII letters, digits or `-`, starting with a letter, and the session id follows the rule of the memory of the hook of Claude Code: 1 to 128 ASCII letters, digits, `-` or `_`. Every character of the value is one that the documentation lists as plain unquoted text, "letters, digits, and the characters `_ @ % + = : , . / -`", so the export line needs no quoting, and PowerShell commands receive it too, from Claude Code v2.1.296 ("Persisted variables in PowerShell commands"). The separator is `:` and not `/`, because "on Windows, PowerShell commands also don't receive a variable whose value contains `/` or `\`". soroe refuses any other value of `SOROE_SESSION`, such as one with a line break, a space, a second `:` or a letter outside ASCII, and then adds nothing, so the variable cannot inject a trailer or any other text into a message.
+
+The export is appended only when the last line of the file that exports `SOROE_SESSION` is not already the same line. When the session changes, for instance after `/clear`, which starts a new session (section "Manage context within a session" of `https://code.claude.com/docs/en/sessions.md`), a new line comes after the old one, and the last export wins when the file is run. soroe never removes a line. Only the `SessionStart` hook writes the line: the documentation gives `CLAUDE_ENV_FILE` to `SessionStart`, `Setup`, `CwdChanged` and `FileChanged` hooks only. A `CwdChanged` event clears what `CwdChanged` and `FileChanged` hooks wrote ("CwdChanged"); the documentation does not say that it clears what a `SessionStart` hook wrote. When `CLAUDE_ENV_FILE` is not set, nothing is written and standard error says so.
+
+### The install
+
+`soroe hook install git [--root <dir>]` asks git where the hooks of the repository live, with `git -C <root> rev-parse --path-format=absolute --git-path hooks`, which follows `core.hooksPath`, a linked worktree and a `.git` file, and writes there an executable `prepare-commit-msg`, with the mode `0755`:
+
+```sh
+#!/bin/sh
+soroe_managed_hook=prepare-commit-msg
+case "$0" in
+    */*) hooks_directory="${0%/*}" ;;
+    *) hooks_directory=. ;;
+esac
+hook_set_aside="$hooks_directory/prepare-commit-msg.before-soroe"
+if [ -f "$hook_set_aside" ] && [ -x "$hook_set_aside" ]; then
+    "$hook_set_aside" "$@" || exit $?
+fi
+if command -v soroe >/dev/null 2>&1; then
+    soroe hook git prepare-commit-msg "$@"
+fi
+exit 0
+```
+
+- The script holds no comment: the first line is the interpreter, and the line `soroe_managed_hook=prepare-commit-msg` is how soroe recognises its own hook ([D-0023](decisions/D-0023-code-carries-no-comments.md)).
+- When a `prepare-commit-msg` that is not soroe's is already there, soroe renames it `prepare-commit-msg.before-soroe` in the same directory, which keeps its mode and its content, and a symbolic link stays a link. The script runs it first, with the same arguments, only when it is a file that can be executed, as git did: git skips a hook that is not executable, with a hint ("The '.git/hooks/prepare-commit-msg' hook was ignored because it's not set as executable", seen with git 2.43.0). When that hook fails, the script stops with its exit code, so the commit stops as before. When it succeeds, the trailer comes after what it wrote.
+- When the hook is already soroe's script, nothing is written and the command says so. When it is soroe's hook from an earlier version, recognised by the marker line, it is replaced in place and nothing is moved.
+- When `prepare-commit-msg.before-soroe` already exists and `prepare-commit-msg` is not soroe's, also when it is absent, the command refuses, writes nothing, exits with 2 and says to look at that file: merge it into the hook or move it away when it is to be kept, delete it otherwise. A `prepare-commit-msg` that is not a file, such as a directory or a symbolic link that leads nowhere, is refused the same way.
+- The hook is written through a temporary file in the same directory that is given its mode and renamed over the name, so a crash leaves no half-written hook. A symbolic link at that name is replaced by the file, never followed. When writing fails after the old hook was moved, it is moved back, and the command says whether that worked.
+- The command prints what it wrote and moved, the script, and, when the hooks directory is inside the working tree, as when `core.hooksPath` names a tracked directory such as `.githooks`, that the files written or moved there are now part of the repository and are to be committed.
+- A linked worktree shares the hooks directory of its repository, so installing from a worktree installs for every worktree of that repository.
+- `soroe hook uninstall git [--root <dir>]` removes the hook when it is soroe's, puts `prepare-commit-msg.before-soroe` back in its place when it exists, and leaves a hook that is not soroe's. By hand, the same is: delete `prepare-commit-msg` in the directory that `git rev-parse --git-path hooks` prints, and rename `prepare-commit-msg.before-soroe` back to `prepare-commit-msg` if it is there.
+
+### When git runs the hook
+
+What git 2.43.0 does was learnt by running it: a hook that appends its arguments to a log, in a scratch repository with an empty global and system configuration, and each command below run once with the hook disabled for the setup commits (`git -c core.hooksPath=/nonexistent`). Its documentation, `Documentation/githooks.txt` at the tag `v2.43.0` of the git repository, says that `prepare-commit-msg` "is not suppressed by the `--no-verify` option", while `pre-commit` and `commit-msg` "can be bypassed with the `--no-verify` option".
+
+| Command | Runs `prepare-commit-msg` | Arguments after the file | Trailer added in a session |
+| --- | --- | --- | --- |
+| `git commit -m <text>` or `-F <file>` | Yes | `message` | Yes |
+| `git commit -m <text> --no-verify` | Yes | `message` | Yes |
+| `git commit` with the editor | Yes, before the editor opens | none | No: the message is written after the hook |
+| `git commit` with `commit.template` set | Yes | `template` | No: the message is written after the hook |
+| `git commit --amend`, with or without `--no-edit` | Yes | `commit HEAD` | Yes, unless the same trailer is there |
+| `git commit --amend -m <text>` | Yes | `message` | Yes |
+| `git commit -C HEAD` or `-c HEAD` | Yes | `commit HEAD` | Yes |
+| `git commit --fixup=HEAD` or `--squash=HEAD -m <text>` | Yes | `message`, with an empty third argument for `--squash` | Yes |
+| `git merge --no-edit`, `-m <text>` or `--no-verify` that makes a merge commit | Yes, on `.git/MERGE_MSG` | `merge` | Yes |
+| `git merge` that fast-forwards | No, no commit is made | | |
+| `git merge --squash` | No, no commit is made | | |
+| `git commit` after `git merge --squash` | Yes | `squash` | Yes |
+| `git cherry-pick` | Yes | `message` | Yes |
+| `git cherry-pick -e` | Yes | `merge` | Yes |
+| `git revert`, with or without `--no-edit` | Yes | `message` | Yes |
+| `git rebase`, the default merge backend | Yes, once per commit it makes | `message` | Yes, on each commit it makes again |
+| `git rebase --apply` | No | | |
+| `git rebase -i` with `fixup` or `squash` | Yes | `message` | Yes |
+| `git rebase -i` with `reword` | Yes | `commit HEAD` | Yes |
+
+Git runs the hook from the top of the working tree, with the path of the message relative to it, such as `.git/COMMIT_EDITMSG`, and `$0` holds the path of the hook, relative too unless the hook lives in another directory, as with a linked worktree. Git puts its own directory of programs, the one `git --exec-path` prints, first on the `PATH` of a hook, so a hook finds `git` even when the `PATH` of the commit does not hold it. All of this was seen with git 2.43.0 on Linux.
+
+### What the hook does with the message
+
+`soroe hook git prepare-commit-msg <message file> [<source> [<object>]]` always exits with 0 and prints nothing on standard output. It changes nothing in these cases, and says why on standard error, which git shows, except in the first:
+
+1. `SOROE_SESSION` is not set. Git is not even asked anything.
+2. `SOROE_SESSION` is set to a value soroe refuses. The message names the rule, never the value.
+3. The source is absent, `template` or one soroe does not know: the message is written in the editor after the hook, so a trailer added now would turn a message left empty, which git refuses, into one that git accepts. This was seen: with a trailer added before the editor, `git commit` whose editor writes nothing made a commit whose message is the trailer alone.
+4. The message holds nothing but whitespace and comment lines, as `git stripspace --strip-comments`, which follows `core.commentChar`, says. A trailer would likewise turn `git commit -m ""`, which git refuses with "Aborting commit due to empty commit message", into a commit; this was seen too.
+5. The message file cannot be read as UTF-8 text, git cannot be run or does not answer within 5 seconds, or the file cannot be written.
+
+Otherwise soroe adds a line break at the end of the message when it has none, hands the message to `git interpret-trailers --where end --if-exists addIfDifferent --if-missing add --trailer "Soroe-Session: <value>"` on standard input, checks that the answer holds the line `Soroe-Session: <value>`, and writes the answer over the message file through a temporary file. The options are given on the command line so that a `trailer.where` or `trailer.ifexists` in the configuration cannot change them. Each call of git gets its arguments as a list, never through a shell, and is stopped after 5 seconds.
+
+Git decides where the trailer goes. This was seen with git 2.43.0: the trailer goes after the last paragraph, in a block of its own or at the end of an existing block of trailers such as `Co-Authored-By:`; before the comment lines that the editor would show; before the scissors line of `git commit --verbose` and the diff under it; before comments marked with `;` when `core.commentChar` is `;`. With `--if-exists addIfDifferent`, a trailer with the same value is not added twice, so amending in the same session adds nothing, and amending in another session adds a second line. A message that does not end with a line break, which `--cleanup=verbatim` keeps, got the trailer glued to its last line; that is why soroe adds the line break first.
+
+### It never blocks a commit
+
+- Without `soroe` on the `PATH`, the script does nothing and exits with 0.
+- Without `git` on the `PATH` of soroe, which a hook started by git does not meet since git puts its own directory first, soroe adds nothing, says so and exits with 0.
+- A message file that cannot be read or written, a hostile `SOROE_SESSION`, a git that hangs, an internal error of soroe, which it catches: the commit goes ahead without the trailer.
+- Only the hook that was there before soroe can stop a commit, as it did before.
+- The install is the only part that can fail, and it then writes nothing, or puts back what it moved, and exits with 2.
+
+### Known limits
+
+- Commits made outside an agent session carry no trailer, by design, and so do commits made in the editor, with a template, or with an empty message (see above).
+- `--no-verify` does not skip this hook: git runs `prepare-commit-msg` with `--no-verify`, as its documentation says and the table shows, so the trailer is added then too. A hook that git does not run at all, as with `git rebase --apply`, adds nothing.
+- Another harness than Claude Code does not export `SOROE_SESSION` yet. The variable can be set by hand, or by any tool, to a value such as `codex:<id>`: the trailer is evidence, not proof, and anyone can write it (D-0028).
+- A fresh clone has no hook: hooks are not cloned. A team that commits a hooks directory and sets `core.hooksPath` to it gets the hook in each clone, once each person runs `git config core.hooksPath <dir>`.
+- A graphical client or an editor that commits with its own environment does not see `SOROE_SESSION`, and adds nothing.
+- Resuming a session with `--resume` keeps its id, and the hook exports it again only when it is not already the last export of the file. The documentation does not say whether Claude Code gives a resumed, cleared, compacted or forked session the same `CLAUDE_ENV_FILE` or a new one; soroe works with either, since it appends and the last export wins.
+- A tool that manages the hooks directory, such as husky, which sets `core.hooksPath` to a directory it writes, may write its own `prepare-commit-msg` again later and remove soroe's. Running `soroe hook install git` again then sets the new file aside and installs soroe's hook again.
+- A rebase or a cherry-pick in a session adds the trailer of that session to each commit it makes again, beside the trailer of the session that first made it.
+- Between the check that `prepare-commit-msg.before-soroe` is free and the rename, another process could create that name; the rename would then replace it. Nothing else writes that name.
+- The hook and the install were never run on Windows: they were only compiled for it.
+
+### Sources
+
+The facts about git were seen by running git 2.43.0 on Linux on 2026-12-21, as described above, and read in `Documentation/githooks.txt`, `Documentation/git-interpret-trailers.txt` and `Documentation/git-rev-parse.txt` at the tag `v2.43.0` of `https://github.com/git/git`. The facts about Claude Code were read on 2026-12-21 in `https://code.claude.com/docs/en/hooks.md`, sections "SessionStart", "Persist environment variables", "Persisted variables in PowerShell commands", "Matcher patterns" and "CwdChanged", in `https://code.claude.com/docs/en/env-vars.md`, entry `CLAUDE_ENV_FILE`, in `https://code.claude.com/docs/en/tools-reference.md`, section on the Bash tool, which says that an `export` in one command does not reach the next, and in `https://code.claude.com/docs/en/sessions.md`, on `/clear`.
 
 ## What is not built yet
 

@@ -34,6 +34,9 @@ One meaning per term, used the same way in the code and in the documents.
 | Session | One conversation in a harness, named by the id the harness gives it. A session has a main agent and may start subagents, each with a context of its own. soroe remembers per agent of a session and per repository which decisions it has given |
 | Delivery | The decisions in force for an edited file that an agent of a session had not been given yet in that repository, handed to it at once: as many in full as fit, the others announced for a later edit. A decision counts as given once its text was shown, or once it was named with where to read it because its text can never fit. It is given again to the main agent after a compaction or `/clear` |
 | Git ref | A named pointer in a repository. Dedicated refs live outside the code branches |
+| Trailer | A `Key: value` line at the end of a commit message, such as `Co-Authored-By:`. soroe adds `Soroe-Session:` to name the session that made a commit |
+| Session reference | The harness and the id of a session, such as `claude-code:abc123`. `SOROE_SESSION` holds it for the commands of a session, and the trailer `Soroe-Session` carries it into a commit |
+| Git hook | A program that git runs at a point of a command, such as `prepare-commit-msg` before the message of a commit is edited. `soroe hook install git` installs one |
 | Violation | An integrity rule broken by an item of knowledge, before anyone knows where that item is written |
 | Finding | One problem reported by `soroe check`, with its file and line |
 | Local page | The read-only page that `soroe ui` serves on `127.0.0.1`, which shows the knowledge of a repository in a browser |

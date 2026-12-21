@@ -1,7 +1,7 @@
 ---
 id: T-0015
 title: Link each commit to its session with a trailer
-status: todo
+status: done
 scope: cross-cutting
 date: 2026-12-21
 decisions: [D-0028, D-0034]

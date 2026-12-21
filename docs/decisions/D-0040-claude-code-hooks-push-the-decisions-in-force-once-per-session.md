@@ -23,6 +23,8 @@ The memory of what was given lives outside the repository, never in something th
 
 A `compact` or a `clear` makes soroe forget what the main agent of the session was given, since the context that carried it is gone. What a subagent was given is not forgotten on `compact` or `clear`.
 
+On every start of a session, whatever its source, the same hook also names the session for commits in `SOROE_SESSION`, as D-0041 says.
+
 Everything specific to Claude Code stays in the surface crate `soroe-hooks`, so that another harness reuses the use case unchanged.
 
 This repository does not install the hook yet.
