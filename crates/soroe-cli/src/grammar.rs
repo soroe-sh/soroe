@@ -157,7 +157,9 @@ const HOOK_ABOUT: &str = "Install, remove or run the hooks of harnesses and of g
 const HOOK_LONG: &str = "\
 Install, remove or run the hooks of harnesses and of git. `hook install` and
 `hook uninstall` change files of the repository. `hook claude-code` and `hook git` are
-what Claude Code and git run, and they always exit with 0.";
+what Claude Code and git run, and they always exit with 0.
+
+Exit codes: those of the command under it.";
 
 const INSTALL_ABOUT: &str = "Install a hook";
 const UNINSTALL_ABOUT: &str = "Remove a hook";
@@ -212,9 +214,10 @@ decisions in force for the edited file that this session was not given yet. At t
 start of a session it names the session in SOROE_SESSION for the git hook.
 
 This command reads no option. Every word after `hook claude-code` is ignored and named
-on standard error, `--help` and `-h` included: after it, they are not help. It always
-exits with 0, whatever happens, so that it never blocks the agent. Its help is found
-with `soroe help hook claude-code` or `soroe hook help claude-code`.";
+on standard error, `--help` and `-h` included: after it, they are not help. Its help is
+found with `soroe help hook claude-code` or `soroe hook help claude-code`.
+
+Exit codes: always 0, whatever happens, so that it never blocks the agent.";
 
 const GIT_HOOK_ABOUT: &str = "What the git hook runs";
 const GIT_HOOK_LONG: &str = "\
@@ -223,9 +226,10 @@ What the git hook runs: `soroe hook git prepare-commit-msg <message file> [<sour
 
 This command reads no option. Every word after `hook git` is handed to the hook as git
 gave it, and a word it does not use is ignored and named on standard error, `--help`
-and `-h` included: after it, they are not help. It always exits with 0, whatever
-happens, so that it never blocks the commit. Its help is found with
-`soroe help hook git` or `soroe hook help git`.";
+and `-h` included: after it, they are not help. Its help is found with
+`soroe help hook git` or `soroe hook help git`.
+
+Exit codes: always 0, whatever happens, so that it never blocks the commit.";
 
 pub fn command() -> Node {
     choosing(
@@ -676,6 +680,22 @@ mod tests {
                 message.contains(&format!("<{}>", visible.join("|")))
                     || message.contains(&format!("[{}]", visible.join("|"))),
                 "{line:?}: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_command_says_its_exit_codes() {
+        let mut tree = command();
+        tree.build();
+        for (path, node) in every_path(&tree, &[]) {
+            if path.iter().any(|name| name == "help") || node.is_hide_set() {
+                continue;
+            }
+            let long = node.clone().render_long_help().to_string();
+            assert!(
+                long.contains("Exit codes:"),
+                "{path:?} does not say its exit codes: {long}"
             );
         }
     }
