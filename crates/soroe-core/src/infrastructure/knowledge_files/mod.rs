@@ -33,11 +33,6 @@ impl KnowledgeFiles {
     fn load<R: Record>(&self, reading: &mut Reading) -> io::Result<()> {
         let directory = Path::new(R::DIRECTORY);
         let Some(file_names) = self.file_names_in(directory)? else {
-            if R::DIRECTORY_IS_REQUIRED {
-                reading
-                    .findings
-                    .push(finding(directory, FIRST_LINE, "this directory is missing"));
-            }
             return Ok(());
         };
         for file_name in file_names {
@@ -125,7 +120,8 @@ impl KnowledgeFiles {
     fn read_holding(&self, tickets: Option<&TicketsLock>) -> Result<Reading, SourceUnavailable> {
         let mut reading = Reading::default();
         fs::read_dir(&self.root)
-            .and_then(|_| self.load::<Scope>(&mut reading))
+            .and_then(|_| self.note_whether_it_is_set_up(&mut reading))
+            .and_then(|()| self.load::<Scope>(&mut reading))
             .and_then(|()| self.load::<Decision>(&mut reading))
             .and_then(|()| self.load::<Gate>(&mut reading))
             .and_then(|()| match tickets {
@@ -134,6 +130,27 @@ impl KnowledgeFiles {
             })
             .map_err(unreadable)?;
         Ok(reading)
+    }
+}
+
+impl KnowledgeFiles {
+    fn note_whether_it_is_set_up(&self, reading: &mut Reading) -> io::Result<()> {
+        if !self.holds_a_scope_file()? {
+            reading.findings.push(Finding::not_set_up());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn holds_a_scope_file(&self) -> io::Result<bool> {
+        let scopes = Path::new(<Scope as Record>::DIRECTORY);
+        Ok(self
+            .file_names_in(scopes)?
+            .unwrap_or_default()
+            .iter()
+            .any(|name| {
+                name.to_str()
+                    .is_some_and(|name| name.ends_with(MARKDOWN_SUFFIX))
+            }))
     }
 }
 

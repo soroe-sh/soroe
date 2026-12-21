@@ -11,9 +11,11 @@ mod identifier;
 pub mod integrity;
 mod intent_record;
 mod knowledge;
+mod owner;
 mod path_pattern;
 mod repository_path;
 mod scope;
+mod set_up;
 mod text_line;
 mod ticket;
 mod ticket_writing;
@@ -43,9 +45,17 @@ pub use git_hook::{
 pub use identifier::{DecisionId, GateId, IdRefusal, Reference, ScopeId, TicketId};
 pub use intent_record::{Description, IntentSection, Shortfall, WrittenSection};
 pub use knowledge::{AlreadyKnown, Knowledge};
+pub use owner::{NotAnOwner, Owner};
 pub use path_pattern::{PathPattern, PatternRefusal};
 pub use repository_path::{PathRefusal, RepositoryPath, Standpoint};
 pub use scope::Scope;
+pub use set_up::{
+    AGENTS_FILE, AGENTS_TEXT, DECISIONS_FOLDER, FIRST_SCOPE_FILE, Forge, ForgeOfOrigin,
+    GATES_FOLDER, Harness, HarnessSettings, HarnessSurvey, Item, KNOWLEDGE_FOLDERS, LeftOut,
+    Outcome, PULL_REQUEST_TEMPLATE_FILE, PULL_REQUEST_TEMPLATE_TEXT, Presence, SCOPES_FOLDER,
+    SOROE_INSTALL, SetUpPlan, SetUpRefusal, SetUpRequest, Step, Survey, TICKETS_FOLDER,
+    UnknownForge, WORKFLOW_FILE, WORKFLOW_TEXT, first_scope_text, forge_of, plan_set_up,
+};
 pub use text_line::{NotOneLine, TextLine};
 pub use ticket::{Ticket, TicketStatus, TicketText, UnknownStatus};
 pub use ticket_writing::{

@@ -3,7 +3,7 @@ use std::path::Path;
 
 use super::{FIRST_LINE, finding};
 use crate::application::{Finding, Location};
-use crate::domain::{AtLeastOne, Day, DecisionId, PathPattern, ScopeId, TicketId};
+use crate::domain::{AtLeastOne, Day, DecisionId, Owner, PathPattern, ScopeId, TicketId};
 use crate::infrastructure::frontmatter::{Document, Value};
 use crate::infrastructure::markdown_sections::{headings_of, sections_of};
 
@@ -165,6 +165,16 @@ impl<'a> Fields<'a> {
             Ok(pattern) => Some(pattern),
             Err(refusal) => {
                 self.report_at(key, format!("`{text}` is not a path pattern: {refusal}"));
+                None
+            }
+        }
+    }
+
+    pub(super) fn owner(&mut self, key: &'static str, text: &str) -> Option<Owner> {
+        match Owner::parse(text) {
+            Ok(owner) => Some(owner),
+            Err(refusal) => {
+                self.report_at(key, refusal.to_string());
                 None
             }
         }

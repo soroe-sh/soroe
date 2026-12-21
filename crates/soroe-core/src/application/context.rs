@@ -44,7 +44,8 @@ mod tests {
             .add_scope(Scope {
                 id: ScopeId::parse("docs").unwrap(),
                 title: "Docs".to_string(),
-                owners: AtLeastOne::from_vec(vec!["ana".to_string()]).unwrap(),
+                owners: AtLeastOne::from_vec(vec![crate::domain::Owner::parse("ana").unwrap()])
+                    .unwrap(),
                 paths: AtLeastOne::from_vec(vec![PathPattern::parse("docs/**").unwrap()]).unwrap(),
                 inherits: None,
             })

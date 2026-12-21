@@ -1,0 +1,35 @@
+name: soroe
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  soroe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: install-soroe
+        run: cargo install --locked --git https://github.com/soroe-sh/soroe soroe-cli
+        working-directory: ${{ runner.temp }}
+      - name: knowledge-check
+        run: soroe check
+      - name: intent-record
+        run: printf '%s' "$PULL_REQUEST_DESCRIPTION" | soroe intent
+        if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
+        env:
+          PULL_REQUEST_DESCRIPTION: ${{ github.event.pull_request.body }}
+      - name: amended-decisions
+        run: printf '%s' "$PULL_REQUEST_DESCRIPTION" | soroe amendments --base "$BASE_REVISION" --main "origin/$DEFAULT_BRANCH"
+        if: github.event_name == 'pull_request'
+        env:
+          PULL_REQUEST_DESCRIPTION: ${{ github.event.pull_request.body }}
+          BASE_REVISION: ${{ github.event.pull_request.base.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}

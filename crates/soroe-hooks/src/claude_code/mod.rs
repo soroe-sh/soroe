@@ -241,7 +241,10 @@ mod tests {
                 .add_scope(Scope {
                     id: ScopeId::parse("cross-cutting").unwrap(),
                     title: "Everything".to_string(),
-                    owners: AtLeastOne::from_vec(vec!["ana".to_string()]).unwrap(),
+                    owners: AtLeastOne::from_vec(vec![
+                        soroe_core::domain::Owner::parse("ana").unwrap(),
+                    ])
+                    .unwrap(),
                     paths: AtLeastOne::from_vec(vec![PathPattern::parse("**").unwrap()]).unwrap(),
                     inherits: None,
                 })

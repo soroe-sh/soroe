@@ -515,7 +515,8 @@ mod tests {
         Scope {
             id: ScopeId::parse(id).unwrap(),
             title: title.to_string(),
-            owners: AtLeastOne::from_vec(vec!["ana".to_string()]).unwrap(),
+            owners: AtLeastOne::from_vec(vec![soroe_core::domain::Owner::parse("ana").unwrap()])
+                .unwrap(),
             paths: AtLeastOne::from_vec(vec![PathPattern::parse("**").unwrap()]).unwrap(),
             inherits: None,
         }
