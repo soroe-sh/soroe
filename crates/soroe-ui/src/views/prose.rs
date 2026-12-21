@@ -139,42 +139,87 @@ pub fn inline(text: &str) -> Html {
     html
 }
 
-fn without_link_targets(text: &str) -> String {
-    let mut kept = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(open) = rest.find('[') {
-        let after_open = &rest[open + 1..];
-        let target = after_open.find("](").and_then(|close| {
-            let after_close = &after_open[close + 2..];
-            length_of_a_link_target(after_close).map(|end| (close, close + 2 + end + 1))
-        });
-        match target {
-            Some((label_end, consumed)) if !after_open[..label_end].contains('[') => {
-                kept.push_str(&rest[..open]);
-                kept.push_str(&after_open[..label_end]);
-                rest = &after_open[consumed..];
-            }
-            _ => {
-                kept.push_str(&rest[..=open]);
-                rest = after_open;
-            }
-        }
-    }
-    kept.push_str(rest);
-    kept
+struct LinkScan {
+    next_open: Vec<usize>,
+    next_close: Vec<usize>,
+    next_drop: Vec<usize>,
 }
 
-fn length_of_a_link_target(after_opening_parenthesis: &str) -> Option<usize> {
-    let mut depth = 0_usize;
-    for (index, character) in after_opening_parenthesis.char_indices() {
-        match character {
-            '(' => depth += 1,
-            ')' if depth == 0 => return Some(index),
-            ')' => depth -= 1,
-            _ => {}
+impl LinkScan {
+    fn of(text: &str) -> Self {
+        let bytes = text.as_bytes();
+        let length = bytes.len();
+        let mut next_open = vec![length; length + 2];
+        let mut next_close = vec![length; length + 2];
+        for index in (0..length).rev() {
+            next_open[index] = if bytes[index] == b'[' {
+                index
+            } else {
+                next_open[index + 1]
+            };
+            next_close[index] = if bytes[index] == b']' && bytes.get(index + 1) == Some(&b'(') {
+                index
+            } else {
+                next_close[index + 1]
+            };
+        }
+        let mut balance = Vec::with_capacity(length + 1);
+        balance.push(0_i64);
+        for byte in bytes {
+            let step = match byte {
+                b'(' => 1,
+                b')' => -1,
+                _ => 0,
+            };
+            balance.push(balance[balance.len() - 1] + step);
+        }
+        let mut next_drop = vec![length; length + 2];
+        let mut smaller_later: Vec<usize> = Vec::new();
+        for index in (0..=length).rev() {
+            while smaller_later
+                .last()
+                .is_some_and(|later| balance[*later] >= balance[index])
+            {
+                smaller_later.pop();
+            }
+            next_drop[index] = smaller_later.last().copied().unwrap_or(length + 1);
+            smaller_later.push(index);
+        }
+        Self {
+            next_open,
+            next_close,
+            next_drop,
         }
     }
-    None
+}
+
+fn without_link_targets(text: &str) -> String {
+    if !text.contains('[') {
+        return text.to_string();
+    }
+    let scan = LinkScan::of(text);
+    let length = text.len();
+    let mut kept = String::with_capacity(length);
+    let mut position = 0;
+    while let Some(open) = Some(scan.next_open[position]).filter(|open| *open < length) {
+        let label_end = scan.next_close[open + 1];
+        let after_target = if label_end < length {
+            scan.next_drop[label_end + 2]
+        } else {
+            length + 1
+        };
+        let is_a_link = after_target <= length && scan.next_open[open + 1] > label_end;
+        if is_a_link {
+            kept.push_str(&text[position..open]);
+            kept.push_str(&text[open + 1..label_end]);
+            position = after_target;
+        } else {
+            kept.push_str(&text[position..=open]);
+            position = open + 1;
+        }
+    }
+    kept.push_str(&text[position..]);
+    kept
 }
 
 fn words(text: &str) -> Html {
@@ -291,6 +336,26 @@ mod tests {
                 .into_string()
                 .contains("<a")
         );
+    }
+
+    #[test]
+    fn hostile_link_lookalikes_render_in_linear_time() {
+        let inputs = [
+            "[x](".repeat(40_000),
+            "[](".repeat(40_000),
+            "[".repeat(40_000) + "](x",
+        ];
+        for input in inputs {
+            let started = std::time::Instant::now();
+            let html = inline(&input).into_string();
+            let elapsed = started.elapsed();
+            assert!(!html.is_empty());
+            assert!(
+                elapsed < std::time::Duration::from_secs(2),
+                "{} bytes took {elapsed:?}",
+                input.len()
+            );
+        }
     }
 
     #[test]

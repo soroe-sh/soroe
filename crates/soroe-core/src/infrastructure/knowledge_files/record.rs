@@ -248,6 +248,7 @@ impl Record for Ticket {
             .lines_under(WHY_ABANDONED)
             .into_iter()
             .map(without_a_bullet)
+            .filter(|line| !line.is_empty())
             .filter_map(TextLine::parse)
             .collect();
         id?;
@@ -280,6 +281,13 @@ fn after_a_bullet(line: &str) -> Option<&str> {
 }
 
 fn without_a_bullet(line: &str) -> &str {
+    let trimmed = line.trim();
+    if BULLET_MARKERS
+        .iter()
+        .any(|marker| trimmed == marker.trim_end())
+    {
+        return "";
+    }
     after_a_bullet(line).map_or(line, str::trim)
 }
 

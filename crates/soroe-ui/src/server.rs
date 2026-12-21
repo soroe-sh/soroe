@@ -123,12 +123,13 @@ pub fn answer<S: KnowledgeSource>(
     site: &Site<'_, S>,
     port: u16,
 ) -> (Response, bool) {
+    let with_body = request.method != Method::Head;
     match request.host_check(port) {
         HostCheck::Loopback => {}
         HostCheck::Missing => {
             return (
                 Response::plain(Status::BadRequest, "A request must name its host."),
-                true,
+                with_body,
             );
         }
         HostCheck::Foreign => {
@@ -137,7 +138,7 @@ pub fn answer<S: KnowledgeSource>(
                     Status::MisdirectedRequest,
                     "This server answers only requests addressed to 127.0.0.1 or localhost with its own port.",
                 ),
-                true,
+                with_body,
             );
         }
     }
@@ -145,21 +146,20 @@ pub fn answer<S: KnowledgeSource>(
         return (
             Response::plain(
                 Status::Forbidden,
-                "This page does not answer a request that a browser sent from another website.",
+                "This page does not answer a request that a browser sent from another website. Reloading repeats the refusal: type the address in the address bar or open it from a bookmark.",
             ),
-            true,
+            with_body,
         );
     }
     match &request.method {
-        Method::Get => (site.answer(request.path()), true),
-        Method::Head => (site.answer(request.path()), false),
+        Method::Get | Method::Head => (site.answer(request.path()), with_body),
         Method::Other(_) => (
             Response::plain(
                 Status::MethodNotAllowed,
                 "This page is read-only: it answers GET and HEAD only.",
             )
             .with_header("Allow", ALLOWED_METHODS),
-            true,
+            with_body,
         ),
     }
 }
@@ -267,6 +267,48 @@ mod tests {
         let mut posted = request(Method::Other("POST".to_string()), Some("localhost:9"));
         posted.from_another_site = true;
         assert_eq!(answer(&posted, &site, 9).0.status, Status::Forbidden);
+    }
+
+    #[test]
+    fn a_refusal_that_answers_head_carries_no_body() {
+        let source = InMemory(sound_reading());
+        let site = Site::over(&source);
+        let mut cross_site = request(Method::Head, Some("localhost:9"));
+        cross_site.from_another_site = true;
+        let cases = [
+            (
+                request(Method::Head, Some("evil.example:9")),
+                Status::MisdirectedRequest,
+            ),
+            (request(Method::Head, None), Status::BadRequest),
+            (cross_site, Status::Forbidden),
+        ];
+        for (head, status) in cases {
+            let (response, with_body) = answer(&head, &site, 9);
+            assert_eq!(response.status, status);
+            assert!(!with_body, "{status:?}");
+        }
+        let (refused, with_body) = answer(&request(Method::Get, None), &site, 9);
+        assert_eq!(refused.status, Status::BadRequest);
+        assert!(with_body);
+        let (_, with_body) = answer(
+            &request(Method::Other("POST".to_string()), Some("localhost:9")),
+            &site,
+            9,
+        );
+        assert!(with_body);
+    }
+
+    #[test]
+    fn a_cross_site_refusal_says_how_to_recover() {
+        let source = InMemory(sound_reading());
+        let site = Site::over(&source);
+        let mut from_elsewhere = request(Method::Get, Some("localhost:9"));
+        from_elsewhere.from_another_site = true;
+        let (refused, _) = answer(&from_elsewhere, &site, 9);
+        let body = String::from_utf8_lossy(&refused.body).into_owned();
+        assert!(body.contains("type the address"));
+        assert!(body.contains("bookmark"));
     }
 
     #[test]

@@ -27,6 +27,10 @@ const DOMAIN: Layer = Layer {
         "std::env",
         "std::process",
         "std::net",
+        "std::os",
+        "r#",
+        "include!",
+        "#[path",
     ],
 };
 
@@ -44,6 +48,10 @@ const APPLICATION: Layer = Layer {
         "std::env",
         "std::process",
         "std::net",
+        "std::os",
+        "r#",
+        "include!",
+        "#[path",
     ],
 };
 
@@ -59,6 +67,10 @@ const SURFACE_OUTSIDE_ITS_COMPOSITION_ROOT: Layer = Layer {
         "extern crate",
         "std::fs",
         "std::net",
+        "std::os",
+        "r#",
+        "include!",
+        "#[path",
     ],
 };
 
@@ -78,6 +90,12 @@ const SURFACE_WITHOUT_A_COMPOSITION_ROOT: Layer = Layer {
         "std::net",
         "std::env",
         "std::process",
+        "std::os",
+        "::r#",
+        "r#std",
+        "r#soroe_core",
+        "include!",
+        "#[path",
     ],
 };
 
@@ -96,6 +114,10 @@ const LOCAL_PAGE: Layer = Layer {
         "std::env",
         "std::process",
         "File::",
+        "std::os",
+        "r#",
+        "include!",
+        "#[path",
     ],
 };
 
@@ -275,4 +297,85 @@ fn an_allowed_import_is_left_alone() {
         names_it_must_not("use std::collections::{BTreeMap, BTreeSet};\n", &DOMAIN),
         Vec::<String>::new()
     );
+}
+
+#[test]
+fn the_operating_system_extensions_of_the_standard_library_are_refused() {
+    for layer in [
+        &DOMAIN,
+        &APPLICATION,
+        &SURFACE_OUTSIDE_ITS_COMPOSITION_ROOT,
+        &SURFACE_WITHOUT_A_COMPOSITION_ROOT,
+        &LOCAL_PAGE,
+    ] {
+        assert_eq!(
+            names_it_must_not(
+                "fn f() { std::os::unix::fs::symlink(\"a\", \"b\").ok(); }\n",
+                layer
+            ),
+            ["line 1: std::os"],
+            "{}",
+            layer.directory
+        );
+    }
+}
+
+#[test]
+fn a_raw_identifier_cannot_hide_a_forbidden_name() {
+    for layer in [
+        &DOMAIN,
+        &APPLICATION,
+        &SURFACE_OUTSIDE_ITS_COMPOSITION_ROOT,
+        &LOCAL_PAGE,
+    ] {
+        assert_eq!(
+            names_it_must_not("fn f() { std::r#fs::read(\"x\"); }\n", layer),
+            ["line 1: r#"],
+            "{}",
+            layer.directory
+        );
+    }
+    assert_eq!(
+        names_it_must_not(
+            "fn f() { std::r#fs::read(\"x\"); r#std::io::stdin(); }\n",
+            &SURFACE_WITHOUT_A_COMPOSITION_ROOT
+        ),
+        ["line 1: ::r#", "line 1: r#std"]
+    );
+}
+
+#[test]
+fn an_included_file_cannot_hide_a_forbidden_name() {
+    for layer in [
+        &DOMAIN,
+        &APPLICATION,
+        &SURFACE_OUTSIDE_ITS_COMPOSITION_ROOT,
+        &SURFACE_WITHOUT_A_COMPOSITION_ROOT,
+        &LOCAL_PAGE,
+    ] {
+        assert_eq!(
+            names_it_must_not("include!(\"hidden.rs\");\n", layer),
+            ["line 1: include!"],
+            "{}",
+            layer.directory
+        );
+    }
+}
+
+#[test]
+fn a_module_loaded_from_another_path_is_refused() {
+    for layer in [
+        &DOMAIN,
+        &APPLICATION,
+        &SURFACE_OUTSIDE_ITS_COMPOSITION_ROOT,
+        &SURFACE_WITHOUT_A_COMPOSITION_ROOT,
+        &LOCAL_PAGE,
+    ] {
+        assert_eq!(
+            names_it_must_not("#[path = \"hidden.rs\"]\nmod hidden;\n", layer),
+            ["line 1: #[path"],
+            "{}",
+            layer.directory
+        );
+    }
 }

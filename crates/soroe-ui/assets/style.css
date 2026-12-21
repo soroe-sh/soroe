@@ -505,7 +505,7 @@ td {
   margin-top: 0.4rem;
 }
 
-@media (min-width: 50rem) {
+@media (width >= 50rem) {
   .frame {
     display: grid;
     grid-template-columns: 14rem minmax(0, 1fr);
@@ -532,7 +532,10 @@ td {
     background: linear-gradient(to right, var(--surface) calc(4.25rem - 1px), var(--border) calc(4.25rem - 1px), var(--border) 4.25rem, transparent 4.25rem);
   }
 
-  .collapse-navigation:checked ~ .frame .brand,
+  .collapse-navigation:checked ~ .frame .brand {
+    display: none;
+  }
+
   .collapse-navigation:checked ~ .frame nav .label {
     position: absolute;
     width: 1px;
@@ -556,7 +559,7 @@ td {
   }
 }
 
-@media (max-width: 49.99rem) {
+@media (width < 50rem) {
   .rail {
     position: sticky;
     top: 0;
