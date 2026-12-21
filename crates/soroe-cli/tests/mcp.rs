@@ -183,13 +183,22 @@ fn a_modern_session_is_answered_request_by_request() {
             "context_of_paths",
             "read_decision",
             "list_tickets",
-            "check_knowledge"
+            "check_knowledge",
+            "open_ticket",
+            "change_ticket_status"
         ]
     );
     for tool in list["tools"].as_array().unwrap() {
         assert_eq!(tool["inputSchema"]["type"], "object");
         assert!(!tool["description"].as_str().unwrap().is_empty());
-        assert_eq!(tool["annotations"]["readOnlyHint"], json!(true));
+        let writes = matches!(
+            tool["name"].as_str().unwrap(),
+            "open_ticket" | "change_ticket_status"
+        );
+        assert_eq!(tool["annotations"]["readOnlyHint"], json!(!writes));
+        assert_eq!(tool["annotations"]["openWorldHint"], json!(false));
+        assert_eq!(tool["annotations"].get("destructiveHint").is_some(), writes);
+        assert_eq!(tool["annotations"].get("idempotentHint").is_some(), writes);
     }
 
     let context = &session.answer_to(3)["result"];
@@ -296,7 +305,7 @@ fn a_legacy_session_opens_with_a_handshake() {
     assert_eq!(session.answer_to(2)["result"], json!({}));
 
     let list = &session.answer_to(3)["result"];
-    assert_eq!(list["tools"].as_array().unwrap().len(), 4);
+    assert_eq!(list["tools"].as_array().unwrap().len(), 6);
     assert_eq!(list.get("resultType"), None);
     assert_eq!(list.get("ttlMs"), None);
 
@@ -410,4 +419,316 @@ fn an_answer_arrives_before_standard_input_closes_and_each_call_reads_the_files_
     assert_eq!(second["id"], json!(2));
     assert_eq!(second["result"]["isError"], json!(false));
     assert!(text_of(&second["result"]).contains("Every surface goes through the changed core."));
+}
+
+#[derive(Clone, Copy)]
+enum Era {
+    Modern,
+    Legacy,
+}
+
+struct Client {
+    session: OpenSession,
+    era: Era,
+    next_id: u64,
+}
+
+impl Client {
+    fn connect(scratch: &Scratch, era: Era) -> Self {
+        let mut client = Self {
+            session: OpenSession::start(scratch),
+            era,
+            next_id: 1,
+        };
+        if let Era::Legacy = era {
+            let initialized = client.session.ask(
+                &json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": { "name": "test", "version": "1" }
+                }})
+                .to_string(),
+            );
+            assert_eq!(initialized["result"]["protocolVersion"], "2025-11-25");
+            writeln!(
+                client.session.input,
+                "{}",
+                json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })
+            )
+            .unwrap();
+        }
+        client
+    }
+
+    fn tool(&mut self, name: &str, arguments: Value) -> Value {
+        let id = self.next_id;
+        self.next_id += 1;
+        let line = match self.era {
+            Era::Modern => call(id, name, arguments),
+            Era::Legacy => json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
+                "name": name, "arguments": arguments
+            }})
+            .to_string(),
+        };
+        let answer = self.session.ask(&line);
+        assert_eq!(answer["id"], json!(id));
+        answer["result"].clone()
+    }
+}
+
+const NEW_TICKET: [(&str, &str); 4] = [
+    ("--title", "Export the ledger"),
+    ("--scope", "billing"),
+    ("--goal", "Export it every night."),
+    ("--done-when", "The export runs."),
+];
+
+fn new_ticket_arguments() -> Value {
+    json!({
+        "title": "Export the ledger",
+        "scope": "billing",
+        "goal": "Export it every night.",
+        "done_when": ["The export runs.", "It is checked."],
+        "decisions": ["D-0002"],
+        "after": ["T-0001"]
+    })
+}
+
+fn the_command_line(scratch: &Scratch, words: &[&str]) {
+    let output = Command::new(env!("CARGO_BIN_EXE_soroe"))
+        .args(words)
+        .args(["--root", scratch.root.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn tickets_on_disk(scratch: &Scratch) -> Files {
+    let mut files: Files = fs::read_dir(scratch.root.join("docs/tickets"))
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            (
+                path.file_name().unwrap().to_string_lossy().to_string(),
+                fs::read_to_string(&path).unwrap(),
+            )
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+type Files = Vec<(String, String)>;
+
+fn an_agent_works_on_a_ticket(era: Era, name: &str) -> (Files, Files) {
+    let scratch = Scratch::new(name);
+    let mut client = Client::connect(&scratch, era);
+
+    let opened = client.tool("open_ticket", new_ticket_arguments());
+    assert_eq!(opened["isError"], json!(false), "{opened}");
+    assert!(text_of(&opened).starts_with("T-0002 created in "));
+    assert_eq!(opened["structuredContent"]["id"], "T-0002");
+    assert_eq!(opened["structuredContent"]["status"], "todo");
+
+    let check = client.tool("check_knowledge", json!({}));
+    assert_eq!(check["isError"], json!(false), "{}", text_of(&check));
+    assert!(text_of(&check).starts_with("No problem: 2 decisions, 2 scopes, 0 gates, 2 tickets."));
+
+    let listed = client.tool("list_tickets", json!({ "status": "todo" }));
+    assert!(text_of(&listed).contains("T-0002  Export the ledger"));
+
+    let started = client.tool(
+        "change_ticket_status",
+        json!({ "ticket": "T-0002", "status": "in-progress" }),
+    );
+    assert_eq!(started["isError"], json!(false), "{started}");
+    assert!(text_of(&started).starts_with("T-0002 is now in-progress in "));
+    assert_eq!(started["structuredContent"]["changed"], json!(true));
+
+    let again = client.tool(
+        "change_ticket_status",
+        json!({ "ticket": "T-0002", "status": "in-progress" }),
+    );
+    assert_eq!(again["isError"], json!(false));
+    assert_eq!(
+        text_of(&again),
+        "T-0002 is already in-progress, nothing was written"
+    );
+
+    let before = tickets_on_disk(&scratch);
+    let refused = client.tool(
+        "change_ticket_status",
+        json!({ "ticket": "T-0002", "status": "abandoned" }),
+    );
+    assert_eq!(refused["isError"], json!(true));
+    assert_eq!(
+        text_of(&refused),
+        "Refused, nothing was written: a ticket is abandoned with its reason, so that the discarded option is kept"
+    );
+    assert_eq!(tickets_on_disk(&scratch), before);
+
+    let abandoned = client.tool(
+        "change_ticket_status",
+        json!({ "ticket": "T-0002", "status": "abandoned", "reason": "The export is not needed." }),
+    );
+    assert_eq!(abandoned["isError"], json!(false), "{abandoned}");
+    let after_abandoning = tickets_on_disk(&scratch);
+    assert!(
+        after_abandoning
+            .iter()
+            .any(|(_, text)| text.contains("## Why abandoned\n\nThe export is not needed."))
+    );
+
+    let leaving = client.tool(
+        "change_ticket_status",
+        json!({ "ticket": "T-0002", "status": "todo" }),
+    );
+    assert_eq!(leaving["isError"], json!(true));
+    assert!(text_of(&leaving).contains("an abandoned ticket stays abandoned"));
+    assert_eq!(tickets_on_disk(&scratch), after_abandoning);
+
+    let refusals = [
+        (
+            "open_ticket",
+            json!({ "title": "T", "scope": "billing", "goal": "# Heading", "done_when": ["C."] }),
+            "starts with `#`",
+        ),
+        (
+            "open_ticket",
+            json!({ "title": "Storage: \"one\" repository", "scope": "billing", "goal": "G.", "done_when": ["C."] }),
+            "Refused, nothing was written: ",
+        ),
+        (
+            "open_ticket",
+            json!({ "title": "T", "scope": "nowhere", "goal": "G.", "done_when": ["C."] }),
+            "`nowhere` is not a scope",
+        ),
+        (
+            "open_ticket",
+            json!({ "title": "T", "scope": "billing", "goal": "G.", "done_when": ["C."], "decisions": ["D-0404"] }),
+            "D-0404",
+        ),
+        (
+            "open_ticket",
+            json!({ "title": "T", "scope": "billing", "goal": "G.", "done_when": ["C."], "after": ["T-0404"] }),
+            "T-0404",
+        ),
+        (
+            "change_ticket_status",
+            json!({ "ticket": "T-0404", "status": "done" }),
+            "there is no ticket T-0404",
+        ),
+        (
+            "change_ticket_status",
+            json!({ "ticket": "T-0001", "status": "done", "reason": "Because." }),
+            "a reason is kept only when a ticket is abandoned, not when it is done",
+        ),
+        (
+            "change_ticket_status",
+            json!({ "ticket": "T-0001", "status": "doing" }),
+            "unknown status `doing`: use todo, in-progress, needs-human, done or abandoned",
+        ),
+        (
+            "change_ticket_status",
+            json!({ "ticket": "1", "status": "done" }),
+            "`1` is not a ticket id: write `T-0000`",
+        ),
+        (
+            "change_ticket_status",
+            json!({ "ticket": "T-0001" }),
+            "The argument `status` is missing.",
+        ),
+        (
+            "open_ticket",
+            json!({ "title": 4, "scope": "billing", "goal": "G.", "done_when": ["C."] }),
+            "The argument `title` must be a string.",
+        ),
+        (
+            "open_ticket",
+            json!({ "title": "T", "scope": "billing", "goal": "G.", "done_when": [] }),
+            "The argument `done_when` must be a list of at least one string.",
+        ),
+    ];
+    for (tool, arguments, expected) in refusals {
+        let result = client.tool(tool, arguments);
+        assert_eq!(result["isError"], json!(true), "{tool}: {result}");
+        assert!(
+            text_of(&result).contains(expected),
+            "{expected} not in {}",
+            text_of(&result)
+        );
+        assert_eq!(tickets_on_disk(&scratch), after_abandoning, "{expected}");
+    }
+
+    let other = Scratch::new(&format!("{name}-command-line"));
+    let mut new = vec!["ticket", "new"];
+    for (option, value) in NEW_TICKET {
+        new.extend([option, value]);
+    }
+    new.extend([
+        "--done-when",
+        "It is checked.",
+        "--decisions",
+        "D-0002",
+        "--after",
+        "T-0001",
+    ]);
+    the_command_line(&other, &new);
+    the_command_line(&other, &["ticket", "status", "T-0002", "in-progress"]);
+    the_command_line(
+        &other,
+        &[
+            "ticket",
+            "status",
+            "T-0002",
+            "abandoned",
+            "--reason",
+            "The export is not needed.",
+        ],
+    );
+    (after_abandoning, tickets_on_disk(&other))
+}
+
+fn the_files_are_the_same_unless_midnight_came_between(era: Era, name: &str) {
+    let (by_tools, by_the_command_line) = an_agent_works_on_a_ticket(era, name);
+    if by_tools == by_the_command_line {
+        return;
+    }
+    let (by_tools, by_the_command_line) = an_agent_works_on_a_ticket(era, name);
+    assert_eq!(by_tools, by_the_command_line);
+}
+
+#[test]
+fn a_modern_agent_opens_and_moves_a_ticket_and_writes_what_the_command_line_writes() {
+    the_files_are_the_same_unless_midnight_came_between(Era::Modern, "writes-modern");
+}
+
+#[test]
+fn a_legacy_agent_opens_and_moves_a_ticket_and_writes_what_the_command_line_writes() {
+    the_files_are_the_same_unless_midnight_came_between(Era::Legacy, "writes-legacy");
+}
+
+#[test]
+fn a_broken_repository_stops_the_tools_that_write_and_nothing_is_written() {
+    let scratch = Scratch::new("writes-broken");
+    scratch.write("docs/decisions/notes.txt", "not a decision\n");
+    let before = tickets_on_disk(&scratch);
+    let mut client = Client::connect(&scratch, Era::Modern);
+    let opened = client.tool("open_ticket", new_ticket_arguments());
+    assert_eq!(opened["isError"], json!(true));
+    assert!(text_of(&opened).starts_with(
+        "Refused: nothing was written, because soroe writes only into knowledge that holds together."
+    ));
+    assert!(text_of(&opened).contains("docs/decisions/notes.txt:1:"));
+    let moved = client.tool(
+        "change_ticket_status",
+        json!({ "ticket": "T-0001", "status": "done" }),
+    );
+    assert_eq!(moved["isError"], json!(true));
+    assert_eq!(tickets_on_disk(&scratch), before);
 }

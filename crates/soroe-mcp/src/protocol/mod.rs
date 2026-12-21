@@ -5,7 +5,7 @@ use serde_json::Value;
 use serde_json::json;
 
 use crate::framing::{INVALID_PARAMS, METHOD_NOT_FOUND, Outgoing, Request, RpcError};
-use crate::tools::{ToolDefinition, ToolResult, Toolbox};
+use crate::tools::{Effect, ToolDefinition, ToolResult, Toolbox};
 
 pub use revision::{Era, Revision};
 
@@ -253,16 +253,25 @@ fn finished(mut result: Map<String, Value>, revision: Revision) -> Value {
 }
 
 fn definition_as_json(definition: &ToolDefinition) -> Value {
+    let mut annotations = json!({
+        "title": definition.title,
+        "readOnlyHint": definition.effect == Effect::Reads,
+        "openWorldHint": false,
+    });
+    if let Effect::Writes {
+        destructive,
+        idempotent,
+    } = definition.effect
+    {
+        annotations["destructiveHint"] = Value::from(destructive);
+        annotations["idempotentHint"] = Value::from(idempotent);
+    }
     json!({
         "name": definition.name,
         "title": definition.title,
         "description": definition.description,
         "inputSchema": definition.input_schema,
-        "annotations": {
-            "title": definition.title,
-            "readOnlyHint": definition.read_only,
-            "openWorldHint": false,
-        },
+        "annotations": annotations,
     })
 }
 
@@ -294,7 +303,7 @@ mod tests {
                 title: "Echo",
                 description: "Says what it is given.",
                 input_schema: json!({ "type": "object" }),
-                read_only: true,
+                effect: Effect::Reads,
             }
         }
 
@@ -304,6 +313,30 @@ mod tests {
                 json!({ "given": arguments }),
             )
         }
+    }
+
+    #[test]
+    fn a_tool_that_writes_says_so_with_every_hint() {
+        let definition = ToolDefinition {
+            name: "note",
+            title: "Note",
+            description: "Writes a note.",
+            input_schema: json!({ "type": "object" }),
+            effect: Effect::Writes {
+                destructive: true,
+                idempotent: false,
+            },
+        };
+        assert_eq!(
+            definition_as_json(&definition)["annotations"],
+            json!({
+                "title": "Note",
+                "readOnlyHint": false,
+                "destructiveHint": true,
+                "idempotentHint": false,
+                "openWorldHint": false
+            })
+        );
     }
 
     fn toolbox() -> Toolbox<'static> {

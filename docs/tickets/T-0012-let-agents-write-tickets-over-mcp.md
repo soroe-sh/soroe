@@ -1,7 +1,7 @@
 ---
 id: T-0012
 title: Let agents write tickets over MCP
-status: todo
+status: done
 scope: cross-cutting
 date: 2026-12-21
 decisions: [D-0009, D-0029, D-0034]

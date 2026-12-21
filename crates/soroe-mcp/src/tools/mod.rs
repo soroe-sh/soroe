@@ -1,21 +1,28 @@
 mod answers;
 mod arguments;
+mod change_ticket_status;
 mod check;
 mod context;
 mod decision;
+mod open_ticket;
 mod tickets;
+mod writing;
 
 #[cfg(test)]
 pub(crate) mod in_memory;
 
 use serde_json::Map;
 use serde_json::Value;
+use soroe_core::application::Clock;
 use soroe_core::application::KnowledgeSource;
+use soroe_core::application::TicketWriter;
 
 use arguments::Arguments;
+pub use change_ticket_status::ChangeTicketStatus;
 pub use check::CheckKnowledge;
 pub use context::ContextOfPaths;
 pub use decision::ReadDecision;
+pub use open_ticket::OpenTicket;
 pub use tickets::ListTickets;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -24,7 +31,13 @@ pub struct ToolDefinition {
     pub title: &'static str,
     pub description: &'static str,
     pub input_schema: Value,
-    pub read_only: bool,
+    pub effect: Effect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    Reads,
+    Writes { destructive: bool, idempotent: bool },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -88,6 +101,16 @@ impl<'a> Toolbox<'a> {
             .with(CheckKnowledge::reading(source))
     }
 
+    pub fn working(
+        source: &'a impl KnowledgeSource,
+        clock: &'a impl Clock,
+        writer: &'a impl TicketWriter,
+    ) -> Self {
+        Self::reading(source)
+            .with(OpenTicket::writing(source, clock, writer))
+            .with(ChangeTicketStatus::writing(source, writer))
+    }
+
     pub fn definitions(&self) -> Vec<ToolDefinition> {
         self.tools.iter().map(|tool| tool.definition()).collect()
     }
@@ -103,7 +126,7 @@ impl<'a> Toolbox<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use in_memory::InMemory;
+    use in_memory::{FixedDay, InMemory, Recorder};
 
     #[test]
     fn the_reading_toolbox_offers_four_read_only_tools_in_a_fixed_order() {
@@ -120,12 +143,38 @@ mod tests {
                 "check_knowledge"
             ]
         );
-        assert!(definitions.iter().all(|tool| tool.read_only));
+        assert!(definitions.iter().all(|tool| tool.effect == Effect::Reads));
         assert!(
             definitions
                 .iter()
                 .all(|tool| tool.input_schema["type"] == "object")
         );
+    }
+
+    #[test]
+    fn the_working_toolbox_adds_the_two_tools_that_write_after_the_four_that_read() {
+        let source = InMemory::sound();
+        let writer = Recorder::default();
+        let toolbox = Toolbox::working(&source, &FixedDay, &writer);
+        let definitions = toolbox.definitions();
+        let names: Vec<&str> = definitions.iter().map(|tool| tool.name).collect();
+        assert_eq!(
+            names,
+            [
+                "context_of_paths",
+                "read_decision",
+                "list_tickets",
+                "check_knowledge",
+                "open_ticket",
+                "change_ticket_status"
+            ]
+        );
+        let writing: Vec<&str> = definitions
+            .iter()
+            .filter(|tool| tool.effect != Effect::Reads)
+            .map(|tool| tool.name)
+            .collect();
+        assert_eq!(writing, ["open_ticket", "change_ticket_status"]);
     }
 
     #[test]

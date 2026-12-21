@@ -74,7 +74,7 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
 
 fn serve_over_mcp(root: &Path) -> Result<Outcome, SourceUnavailable> {
     let files = KnowledgeFiles::at(root);
-    let toolbox = soroe_mcp::Toolbox::reading(&files);
+    let toolbox = soroe_mcp::Toolbox::working(&files, &SystemClock, &files);
     soroe_mcp::serve(
         &toolbox,
         io::stdin().lock(),

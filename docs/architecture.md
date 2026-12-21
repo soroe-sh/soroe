@@ -118,7 +118,7 @@ One Rust library, six surfaces, one write path ([D-0013](decisions/D-0013-a-rust
 | Surface | Audience | Role | Needs a server |
 | --- | --- | --- | --- |
 | CLI | Developers, scripts, CI | Queries, history, state diff, blame, integrity checks | No |
-| MCP | Agents, in every harness | Read the context of the scope, propose a candidate, write in a thread | No |
+| MCP | Agents, in every harness | Read the context of the scope, open a ticket and change its status, propose a candidate, write in a thread | No |
 | Hooks | Harnesses | Push context at the start of a session, capture its end | No |
 | Desktop app | Developers | Board, thread view, decision graph. Read-only first | No |
 | Project conversation | The whole team | A thread with several authors and an LLM, from which tickets and merge requests come | Yes, a real-time relay |
@@ -164,7 +164,7 @@ The context of each reply is assembled from the decisions of the scope, the stat
 | Part | State |
 | --- | --- |
 | `crates/soroe-core` | Reads decisions, scopes, gates and tickets from files, with the text of each decision, and checks that they hold together. Says which scopes a path belongs to and which decisions are in force there, gives one decision and lists the tickets by status. Creates a ticket and changes its status |
-| `crates/soroe-mcp` | The MCP server: four read-only tools that say which decisions apply to paths, give one decision in full, list the tickets and run the check. It speaks the protocol revision `2026-07-28` and the two revisions with a handshake before it, on standard input and output |
+| `crates/soroe-mcp` | The MCP server: four read-only tools that say which decisions apply to paths, give one decision in full, list the tickets and run the check, and two that write: open a ticket and change its status, through the same use cases as the command line. It speaks the protocol revision `2026-07-28` and the two revisions with a handshake before it, on standard input and output |
 | `crates/soroe-cli` | `soroe check`, `soroe gates`, `soroe board`, `soroe context`, `soroe intent`, `soroe ticket new`, `soroe ticket status` and `soroe mcp`, which starts the MCP server |
 | Everything else on this page | Not built |
 

@@ -39,6 +39,19 @@ impl<'a> Arguments<'a> {
         }
     }
 
+    pub fn optional_texts(&self, name: &str) -> Result<Vec<&'a str>, ToolResult> {
+        let not_a_list =
+            || ToolResult::refusal(format!("The argument `{name}` must be a list of strings."));
+        match self.given.get(name) {
+            None => Ok(Vec::new()),
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(|item| item.as_str().ok_or_else(not_a_list))
+                .collect(),
+            Some(_) => Err(not_a_list()),
+        }
+    }
+
     pub fn texts(&self, name: &str) -> Result<Vec<&'a str>, ToolResult> {
         let not_a_list = || {
             ToolResult::refusal(format!(

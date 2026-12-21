@@ -223,22 +223,20 @@ pub fn ticket_status(
 }
 
 fn not_written_because(not_written: TicketNotWritten) -> Result<Outcome, SourceUnavailable> {
-    let reason = match not_written {
+    match &not_written {
         TicketNotWritten::KnowledgeHasProblems(findings) => {
-            let mut outcome = problems_in(&findings);
-            outcome.text.push_str(
-                "soroe ticket: nothing was written, because soroe writes only into knowledge that holds together\n",
-            );
-            return Ok(outcome);
+            let mut outcome = problems_in(findings);
+            outcome
+                .text
+                .push_str(&format!("soroe ticket: {not_written}\n"));
+            Ok(outcome)
         }
-        TicketNotWritten::Refused(refusal) => refusal.to_string(),
-        TicketNotWritten::NotStorable(reason) => reason,
-        TicketNotWritten::Unavailable(reason) => return Err(SourceUnavailable(reason)),
-    };
-    Ok(Outcome {
-        text: format!("soroe ticket: refused, nothing was written: {reason}\n"),
-        ok: false,
-    })
+        TicketNotWritten::Unavailable(reason) => Err(SourceUnavailable(reason.clone())),
+        TicketNotWritten::Refused(_) | TicketNotWritten::NotStorable(_) => Ok(Outcome {
+            text: format!("soroe ticket: refused, nothing was written: {not_written}\n"),
+            ok: false,
+        }),
+    }
 }
 
 fn problems(report: &Report) -> Option<Outcome> {

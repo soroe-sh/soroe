@@ -9,7 +9,7 @@ use soroe_core::domain::Context;
 use soroe_core::domain::RepositoryPath;
 
 use super::answers::no_answer;
-use super::{Arguments, Tool, ToolDefinition, ToolResult};
+use super::{Arguments, Effect, Tool, ToolDefinition, ToolResult};
 
 const PATHS: &str = "paths";
 
@@ -42,7 +42,7 @@ impl<S: KnowledgeSource> Tool for ContextOfPaths<'_, S> {
                 "required": [PATHS],
                 "additionalProperties": false
             }),
-            read_only: true,
+            effect: Effect::Reads,
         }
     }
 

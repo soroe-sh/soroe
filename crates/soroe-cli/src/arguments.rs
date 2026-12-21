@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use soroe_core::domain::ticket_input;
 use soroe_core::domain::{
     AtLeastOne, DecisionId, RepositoryPath, ScopeId, TextLine, TicketDraft, TicketId, TicketStatus,
 };
@@ -200,8 +201,7 @@ fn ticket_status<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Comman
             TicketStatus::CHOICES
         )
     })?;
-    let status = TicketStatus::parse(status)
-        .ok_or_else(|| format!("unknown status `{status}`: use {}", TicketStatus::CHOICES))?;
+    let status = ticket_input::status(status).map_err(|refusal| refusal.to_string())?;
     let mut root = None;
     let mut reason = None;
     while let Some(option) = words.next() {
@@ -248,21 +248,19 @@ fn needs(option: &str) -> String {
 }
 
 fn text_line(option: &str, text: &str) -> Result<TextLine, String> {
-    TextLine::parse(text).ok_or_else(|| format!("`{option}` needs one line of text"))
+    ticket_input::one_line(option, text).map_err(|refusal| refusal.to_string())
 }
 
 fn scope_id(text: &str) -> Result<ScopeId, String> {
-    ScopeId::parse(text).ok_or_else(|| {
-        format!("`{text}` is not a scope id: use lowercase letters, digits and hyphens")
-    })
+    ticket_input::scope_id(text).map_err(|refusal| refusal.to_string())
 }
 
 fn decision_id(text: &str) -> Result<DecisionId, String> {
-    DecisionId::parse(text).ok_or_else(|| format!("`{text}` is not a decision id: write `D-0000`"))
+    ticket_input::decision_id(text).map_err(|refusal| refusal.to_string())
 }
 
 fn ticket_id(text: &str) -> Result<TicketId, String> {
-    TicketId::parse(text).ok_or_else(|| format!("`{text}` is not a ticket id: write `T-0000`"))
+    ticket_input::ticket_id(text).map_err(|refusal| refusal.to_string())
 }
 
 fn repository_path(text: &str) -> Result<RepositoryPath, String> {

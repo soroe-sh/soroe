@@ -32,4 +32,4 @@ Events and conversations stay on dedicated refs because they are appended contin
 
 ## Check
 
-The gate `knowledge-check` checks the format of every ticket and its links. `soroe ticket new` and `soroe ticket status` write tickets through `soroe-core`, and their tests show that what they write passes the check. No gate shows that an agent used them rather than editing a ticket by hand.
+The gate `knowledge-check` checks the format of every ticket and its links. `soroe ticket new` and `soroe ticket status` write tickets through `soroe-core`, and their tests show that what they write passes the check. The MCP tools `open_ticket` and `change_ticket_status` call the same use cases (D-0038), and their sessions show that they write the same bytes. No gate shows that an agent used them rather than editing a ticket by hand.

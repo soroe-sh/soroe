@@ -1,3 +1,4 @@
+use std::fmt;
 use std::path::PathBuf;
 
 use super::{Finding, KnowledgeSource, SourceUnavailable, check};
@@ -28,6 +29,18 @@ pub enum TicketNotWritten {
     Refused(TicketRefusal),
     NotStorable(String),
     Unavailable(String),
+}
+
+impl fmt::Display for TicketNotWritten {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::KnowledgeHasProblems(_) => f.write_str(
+                "nothing was written, because soroe writes only into knowledge that holds together",
+            ),
+            Self::Refused(refusal) => refusal.fmt(f),
+            Self::NotStorable(reason) | Self::Unavailable(reason) => f.write_str(reason),
+        }
+    }
 }
 
 impl From<SourceUnavailable> for TicketNotWritten {

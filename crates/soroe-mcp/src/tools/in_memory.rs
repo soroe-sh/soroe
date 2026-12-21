@@ -1,21 +1,27 @@
+use std::cell::RefCell;
 use std::path::PathBuf;
 
 use serde_json::Map;
 use serde_json::Value;
+use soroe_core::application::Clock;
 use soroe_core::application::Finding;
 use soroe_core::application::KnowledgeSource;
 use soroe_core::application::Reading;
 use soroe_core::application::SourceUnavailable;
+use soroe_core::application::TicketWriter;
+use soroe_core::application::WriteFailure;
 use soroe_core::domain::AtLeastOne;
 use soroe_core::domain::Day;
 use soroe_core::domain::Decision;
 use soroe_core::domain::DecisionId;
 use soroe_core::domain::DecisionText;
+use soroe_core::domain::NewTicket;
 use soroe_core::domain::Origin;
 use soroe_core::domain::PathPattern;
 use soroe_core::domain::Scope;
 use soroe_core::domain::ScopeId;
 use soroe_core::domain::Status;
+use soroe_core::domain::StatusEdit;
 use soroe_core::domain::Ticket;
 use soroe_core::domain::TicketId;
 use soroe_core::domain::TicketStatus;
@@ -97,6 +103,48 @@ impl InMemory {
             message: "only Markdown knowledge files belong in this directory".to_string(),
         });
         Self::Holding(reading)
+    }
+}
+
+pub struct FixedDay;
+
+impl Clock for FixedDay {
+    fn today(&self) -> Result<Day, SourceUnavailable> {
+        Ok(Day::parse("2026-12-21").unwrap())
+    }
+}
+
+#[derive(Default)]
+pub struct Recorder {
+    pub created: RefCell<Vec<NewTicket>>,
+    pub changed: RefCell<Vec<(TicketId, StatusEdit)>>,
+}
+
+impl Recorder {
+    pub fn wrote_nothing(&self) -> bool {
+        self.created.borrow().is_empty() && self.changed.borrow().is_empty()
+    }
+}
+
+impl TicketWriter for Recorder {
+    fn create(&self, ticket: &NewTicket) -> Result<PathBuf, WriteFailure> {
+        if ticket.ticket.title.starts_with('~') {
+            return Err(WriteFailure::NotStorable(
+                "the title cannot be stored".to_string(),
+            ));
+        }
+        self.created.borrow_mut().push(ticket.clone());
+        Ok(PathBuf::from(format!(
+            "docs/tickets/{}.md",
+            ticket.ticket.id
+        )))
+    }
+
+    fn change_status(&self, ticket: &TicketId, edit: &StatusEdit) -> Result<PathBuf, WriteFailure> {
+        self.changed
+            .borrow_mut()
+            .push((ticket.clone(), edit.clone()));
+        Ok(PathBuf::from(format!("docs/tickets/{ticket}.md")))
     }
 }
 

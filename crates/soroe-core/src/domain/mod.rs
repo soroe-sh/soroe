@@ -12,6 +12,7 @@ mod repository_path;
 mod scope;
 mod text_line;
 mod ticket;
+pub mod ticket_input;
 mod ticket_writing;
 
 pub use at_least_one::AtLeastOne;
@@ -27,6 +28,7 @@ pub use repository_path::{PathRefusal, RepositoryPath};
 pub use scope::Scope;
 pub use text_line::TextLine;
 pub use ticket::{Ticket, TicketStatus};
+pub use ticket_input::InputRefusal;
 pub use ticket_writing::{
     NewTicket, StatusChange, StatusEdit, StatusUpdate, TicketDraft, TicketRefusal,
 };
