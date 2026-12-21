@@ -4,15 +4,17 @@ use std::fmt;
 pub enum IntentSection {
     Intent,
     DecisionsApplied,
+    DecisionsAmended,
     OptionsDiscarded,
     ChoicesMadeAlone,
     Gates,
 }
 
 impl IntentSection {
-    pub const IN_ORDER: [Self; 5] = [
+    pub const IN_ORDER: [Self; 6] = [
         Self::Intent,
         Self::DecisionsApplied,
+        Self::DecisionsAmended,
         Self::OptionsDiscarded,
         Self::ChoicesMadeAlone,
         Self::Gates,
@@ -22,6 +24,7 @@ impl IntentSection {
         match self {
             Self::Intent => "Intent",
             Self::DecisionsApplied => "Decisions applied",
+            Self::DecisionsAmended => "Decisions amended",
             Self::OptionsDiscarded => "Options discarded",
             Self::ChoicesMadeAlone => "Choices made alone",
             Self::Gates => "Gates",
@@ -117,13 +120,14 @@ mod tests {
     }
 
     #[test]
-    fn the_five_sections_come_in_the_order_of_the_template() {
+    fn the_six_sections_come_in_the_order_of_the_template() {
         let titles: Vec<&str> = IntentSection::IN_ORDER.map(IntentSection::title).to_vec();
         assert_eq!(
             titles,
             [
                 "Intent",
                 "Decisions applied",
+                "Decisions amended",
                 "Options discarded",
                 "Choices made alone",
                 "Gates"
@@ -132,7 +136,7 @@ mod tests {
     }
 
     #[test]
-    fn a_description_with_the_five_sections_filled_has_no_shortfall() {
+    fn a_description_with_the_six_sections_filled_has_no_shortfall() {
         assert!(Description::new(complete()).shortfalls().is_empty());
     }
 
@@ -144,7 +148,7 @@ mod tests {
     }
 
     #[test]
-    fn a_description_with_no_section_lacks_all_five_in_order() {
+    fn a_description_with_no_section_lacks_all_six_in_order() {
         assert_eq!(
             Description::default().shortfalls(),
             IntentSection::IN_ORDER.map(Shortfall::Missing)
@@ -180,6 +184,7 @@ mod tests {
             [
                 Shortfall::Empty(IntentSection::Intent),
                 Shortfall::Missing(IntentSection::DecisionsApplied),
+                Shortfall::Missing(IntentSection::DecisionsAmended),
                 Shortfall::Missing(IntentSection::OptionsDiscarded),
                 Shortfall::Missing(IntentSection::ChoicesMadeAlone),
                 Shortfall::Empty(IntentSection::Gates),

@@ -49,7 +49,7 @@ mod tests {
 
         let shortfalls = description.shortfalls();
 
-        assert_eq!(shortfalls.len(), 4);
+        assert_eq!(shortfalls.len(), 5);
         assert!(!shortfalls.contains(&Shortfall::Missing(IntentSection::Intent)));
     }
 

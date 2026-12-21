@@ -44,6 +44,7 @@ mod tests {
             check_intent_record(&InMemory(description)),
             Ok(vec![
                 Shortfall::Missing(IntentSection::DecisionsApplied),
+                Shortfall::Missing(IntentSection::DecisionsAmended),
                 Shortfall::Missing(IntentSection::OptionsDiscarded),
                 Shortfall::Missing(IntentSection::ChoicesMadeAlone),
                 Shortfall::Empty(IntentSection::Gates),

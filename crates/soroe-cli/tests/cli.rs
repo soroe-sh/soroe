@@ -98,6 +98,10 @@ Refuse a pull request with no record.
 
 D-0021
 
+## Decisions amended
+
+None.
+
 ## Options discarded
 
 None.
@@ -189,6 +193,7 @@ fn refuses_an_empty_description_for_each_section_in_order() {
         "\
 soroe intent: section `Intent` is missing
 soroe intent: section `Decisions applied` is missing
+soroe intent: section `Decisions amended` is missing
 soroe intent: section `Options discarded` is missing
 soroe intent: section `Choices made alone` is missing
 soroe intent: section `Gates` is missing
