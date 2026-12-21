@@ -81,10 +81,11 @@ pub fn read(input: &str) -> HookCall {
 }
 
 fn recipient_of(value: &Value) -> Result<Recipient, String> {
-    let text = value
-        .get("session_id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "the input carries no `session_id`".to_string())?;
+    let text = match value.get("session_id") {
+        None | Some(Value::Null) => return Err("the input carries no `session_id`".to_string()),
+        Some(Value::String(text)) => text,
+        Some(_) => return Err("the `session_id` of the input is not a string".to_string()),
+    };
     let session = SessionId::parse(text).map_err(|refusal| refusal.to_string())?;
     match value.get("agent_id") {
         None | Some(Value::Null) => Ok(Recipient::main_agent_of(session)),
@@ -147,6 +148,18 @@ mod tests {
                 ..
             }
         ));
+        for (session, reason) in [
+            ("1", "the `session_id` of the input is not a string"),
+            ("null", "the input carries no `session_id`"),
+        ] {
+            let input = format!(
+                r#"{{"session_id":{session},"hook_event_name":"PostToolUse","tool_input":{{"file_path":"/r/a.rs"}}}}"#
+            );
+            let HookCall::FileEdited { recipient, .. } = read(&input) else {
+                panic!("not an edit");
+            };
+            assert_eq!(recipient.unwrap_err(), reason, "{session}");
+        }
     }
 
     #[test]

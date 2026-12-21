@@ -696,3 +696,85 @@ fn install_refuses_a_file_whose_values_would_change_and_one_with_a_byte_order_ma
         );
     }
 }
+
+#[cfg(unix)]
+fn hook_with_runtime_directory(runtime: &Path, input: &str) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_soroe"))
+        .args(["hook", "claude-code"])
+        .env_remove("SOROE_SESSION_MEMORY")
+        .env("XDG_RUNTIME_DIR", runtime)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_planted_link_in_the_memory_never_writes_through_and_the_decisions_still_come() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, chown, symlink};
+
+    let scratch = Scratch::new("planted");
+    let victim = scratch.root.join("victim");
+    fs::write(&victim, "the victim's own bytes\n").unwrap();
+    context_of(&scratch.edit("session-1", "src/a.rs"));
+    let session = scratch.memory().join("session-1");
+    let record = session.join(&names_in(&session)[0]);
+    fs::remove_file(&record).unwrap();
+    symlink(&victim, &record).unwrap();
+    for _ in 0..2 {
+        let output = scratch.edit("session-1", "src/a.rs");
+        assert!(context_of(&output).contains("D-0001"));
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("symbolic link"),
+            "{output:?}"
+        );
+    }
+    let forgetting = scratch.hook(&session_start("session-1", "compact"));
+    silent(&forgetting);
+    assert!(
+        String::from_utf8_lossy(&forgetting.stderr).contains("cannot forget"),
+        "{forgetting:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&victim).unwrap(),
+        "the victim's own bytes\n"
+    );
+    if fs::metadata(&victim).unwrap().uid() != 0 {
+        return;
+    }
+    let runtime = scratch.root.join("runtime");
+    let foreign = runtime.join("soroe-sessions").join("session-2");
+    fs::create_dir_all(&foreign).unwrap();
+    let planted = foreign.join(record.file_name().unwrap());
+    symlink(&victim, &planted).unwrap();
+    for directory in [foreign.parent().unwrap(), foreign.as_path()] {
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
+        chown(directory, Some(65_534), Some(65_534)).unwrap();
+    }
+    let output = hook_with_runtime_directory(
+        &runtime,
+        &edit_input("session-2", &scratch.file("src/a.rs")),
+    );
+    assert!(context_of(&output).contains("D-0001"));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("another user owns it"),
+        "{output:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&victim).unwrap(),
+        "the victim's own bytes\n"
+    );
+    assert_eq!(
+        names_in(&foreign),
+        [planted.file_name().unwrap().to_string_lossy().into_owned()]
+    );
+}

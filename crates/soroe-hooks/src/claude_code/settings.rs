@@ -60,6 +60,8 @@ pub struct Installation {
     pub replaced_handlers: usize,
 }
 
+const NUMBER_OUT_OF_RANGE: &str = "number out of range";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsRefusal {
     ByteOrderMark,
@@ -116,8 +118,15 @@ pub fn install(existing: Option<&str>) -> Result<Installation, SettingsRefusal> 
     if existing.starts_with(BYTE_ORDER_MARK) {
         return Err(SettingsRefusal::ByteOrderMark);
     }
-    let mut value: Value = serde_json::from_str(existing)
-        .map_err(|error| SettingsRefusal::NotJson(error.to_string()))?;
+    let mut value: Value = serde_json::from_str(existing).map_err(|error| {
+        let error = error.to_string();
+        match numbers::first_that_would_change(existing) {
+            Some((key, number)) if error.starts_with(NUMBER_OUT_OF_RANGE) => {
+                SettingsRefusal::NumberWouldChange { key, number }
+            }
+            _ => SettingsRefusal::NotJson(error),
+        }
+    })?;
     let settings = value.as_object_mut().ok_or(SettingsRefusal::NotAnObject)?;
     check_shape(settings)?;
     if let Some((key, number)) = numbers::first_that_would_change(existing) {
@@ -449,6 +458,21 @@ mod tests {
                 number: "0.10000000000000000000001".to_string()
             })
         );
+        assert_eq!(
+            install(Some(r#"{"model": "x", "env": {"a": [1, 1e400]}}"#)),
+            Err(SettingsRefusal::NumberWouldChange {
+                key: "env.a[1]".to_string(),
+                number: "1e400".to_string()
+            })
+        );
+        assert!(matches!(
+            install(Some(r#"{"a": 1e400, }"#)),
+            Err(SettingsRefusal::NumberWouldChange { .. })
+        ));
+        assert!(matches!(
+            install(Some(r#"{"a": 1, }"#)),
+            Err(SettingsRefusal::NotJson(_))
+        ));
         for kept in [
             r#"{"n": 18446744073709551615}"#,
             r#"{"n": -9223372036854775808}"#,

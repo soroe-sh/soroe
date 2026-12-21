@@ -26,7 +26,7 @@ impl RepositoryRoot {
         Self(root.into())
     }
 
-    pub fn as_path(&self) -> &Path {
+    pub(crate) fn as_path(&self) -> &Path {
         &self.0
     }
 }

@@ -1,4 +1,4 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -42,23 +42,20 @@ impl SessionFiles {
         }
     }
 
-    pub fn directory(&self) -> &Path {
-        &self.directory
-    }
-
     fn session_directory(&self, recipient: &Recipient) -> PathBuf {
         self.directory.join(recipient.session.as_str())
     }
 
-    fn prepared_session_directory(&self, recipient: &Recipient) -> io::Result<PathBuf> {
+    fn prepared_session_directory(&self, recipient: &Recipient) -> io::Result<(PathBuf, Owner)> {
         if self.system {
-            create_private(&self.directory)?;
+            guarded::own_private_directory(&self.directory, true)
+                .map_err(about(&self.directory))?;
         } else {
             create_all_private(&self.directory)?;
         }
         let session = self.session_directory(recipient);
-        create_private(&session)?;
-        Ok(session)
+        let owner = guarded::own_private_directory(&session, true).map_err(about(&session))?;
+        Ok((session, owner))
     }
 
     fn unavailable(&self) -> impl Fn(io::Error) -> MemoryUnavailable + '_ {
@@ -84,11 +81,12 @@ impl SessionMemory for SessionFiles {
         recipient: &Recipient,
         repository: &RepositoryRoot,
     ) -> Result<HeldFile, MemoryUnavailable> {
-        let directory = self
+        let (directory, owner) = self
             .prepared_session_directory(recipient)
             .map_err(self.unavailable())?;
-        let file = private_file_options()
-            .open(directory.join(record_name(recipient, repository.as_path())))
+        let record = directory.join(record_name(recipient, repository.as_path()));
+        let file = guarded::record(&record, owner, true)
+            .map_err(about(&record))
             .map_err(self.unavailable())?;
         lock_within(&file, File::try_lock, PATIENCE, BUSY).map_err(self.unavailable())?;
         Ok(HeldFile {
@@ -99,18 +97,25 @@ impl SessionMemory for SessionFiles {
 
     fn forget(&self, recipient: &Recipient) -> Result<(), MemoryUnavailable> {
         let directory = self.session_directory(recipient);
-        let metadata = match fs::symlink_metadata(&directory) {
-            Ok(metadata) => metadata,
+        match fs::symlink_metadata(&directory) {
+            Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(self.unavailable()(error)),
-        };
-        if !metadata.file_type().is_dir() {
-            return Err(self.unavailable()(not_private()));
         }
+        let owner = guarded::own_private_directory(&directory, false)
+            .map_err(about(&directory))
+            .map_err(self.unavailable())?;
         let prefix = format!("{}.", agent_tag(recipient));
         let entries = fs::read_dir(&directory).map_err(self.unavailable())?;
+        let mut failures = Vec::new();
         for entry in entries {
-            let entry = entry.map_err(self.unavailable())?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    failures.push(error.to_string());
+                    continue;
+                }
+            };
             let name = entry.file_name();
             let Some(name) = name.to_str() else {
                 continue;
@@ -118,14 +123,25 @@ impl SessionMemory for SessionFiles {
             if !(name.starts_with(&prefix) && name.ends_with(SUFFIX)) {
                 continue;
             }
-            let file = OpenOptions::new()
-                .write(true)
-                .open(entry.path())
-                .map_err(self.unavailable())?;
-            lock_within(&file, File::try_lock, PATIENCE, BUSY).map_err(self.unavailable())?;
-            file.set_len(0).map_err(self.unavailable())?;
+            let emptied = guarded::record(&entry.path(), owner, false)
+                .and_then(|file| {
+                    lock_within(&file, File::try_lock, PATIENCE, BUSY)?;
+                    Ok(file)
+                })
+                .and_then(|file| file.set_len(0));
+            if let Err(error) = emptied {
+                failures.push(format!("{name}: {error}"));
+            }
         }
-        Ok(())
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(MemoryUnavailable(format!(
+                "cannot forget every record of this session in {}: {}",
+                directory.display(),
+                failures.join("; ")
+            )))
+        }
     }
 }
 
@@ -213,34 +229,6 @@ fn written(record: &DeliveryRecord, repository: &str) -> String {
     text
 }
 
-fn not_private() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::PermissionDenied,
-        "the directory is not a private directory: soroe uses it only when it is a real directory that only its owner can open",
-    )
-}
-
-#[cfg(unix)]
-fn private_file_options() -> OpenOptions {
-    use std::os::unix::fs::OpenOptionsExt;
-
-    let mut options = OpenOptions::new();
-    options
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600);
-    options
-}
-
-#[cfg(not(unix))]
-fn private_file_options() -> OpenOptions {
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create(true).truncate(false);
-    options
-}
-
 #[cfg(unix)]
 fn create_all_private(directory: &Path) -> io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
@@ -256,31 +244,199 @@ fn create_all_private(directory: &Path) -> io::Result<()> {
     fs::create_dir_all(directory)
 }
 
-#[cfg(unix)]
-fn create_private(directory: &Path) -> io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+fn about(path: &Path) -> impl Fn(io::Error) -> io::Error + '_ {
+    move |error| io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
 
-    match fs::DirBuilder::new().mode(0o700).create(directory) {
-        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
-        _ => {}
+fn refused(reason: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, reason.to_string())
+}
+
+#[cfg(unix)]
+type Owner = u32;
+
+#[cfg(not(unix))]
+type Owner = ();
+
+#[cfg(unix)]
+mod guarded {
+    use std::fs::{self, File, Metadata, OpenOptions};
+    use std::io;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+    use std::path::Path;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::{Owner, refused};
+
+    const PROBE_ATTEMPTS: u32 = 100;
+    static PROBES: AtomicU64 = AtomicU64::new(0);
+
+    pub(super) fn own_private_directory(directory: &Path, create: bool) -> io::Result<Owner> {
+        if create {
+            match fs::DirBuilder::new().mode(0o700).create(directory) {
+                Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+                _ => {}
+            }
+        }
+        let before = fs::symlink_metadata(directory)?;
+        if before.file_type().is_symlink() {
+            return Err(refused(
+                "it is a symbolic link, and soroe keeps its memory only in a real directory",
+            ));
+        }
+        if !before.file_type().is_dir() {
+            return Err(refused("it is not a directory"));
+        }
+        if before.mode() & 0o077 != 0 {
+            return Err(refused(
+                "others can open it, and soroe keeps its memory only in a directory that only its owner can open",
+            ));
+        }
+        let running_user = running_user_in(directory)?;
+        let after = fs::symlink_metadata(directory)?;
+        if !same_file(&before, &after) {
+            return Err(refused("it was replaced while soroe checked it"));
+        }
+        if before.uid() != running_user {
+            return Err(refused(
+                "another user owns it, and soroe keeps its memory only in a directory of the user it runs as",
+            ));
+        }
+        Ok(running_user)
     }
-    let metadata = fs::symlink_metadata(directory)?;
-    if !metadata.file_type().is_dir() || metadata.mode() & 0o077 != 0 {
-        return Err(not_private());
+
+    fn running_user_in(directory: &Path) -> io::Result<Owner> {
+        for _ in 0..PROBE_ATTEMPTS {
+            let probe = directory.join(format!(
+                ".soroe-owner-probe-{}-{}",
+                std::process::id(),
+                PROBES.fetch_add(1, Ordering::Relaxed)
+            ));
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&probe)
+            {
+                Ok(file) => {
+                    let owner = file.metadata().map(|metadata| metadata.uid());
+                    drop(file);
+                    let removed = fs::remove_file(&probe);
+                    let owner = owner?;
+                    removed?;
+                    return Ok(owner);
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => {
+                    return Err(io::Error::new(
+                        error.kind(),
+                        format!(
+                            "soroe cannot create a file in it to tell that the user it runs as owns it: {error}"
+                        ),
+                    ));
+                }
+            }
+        }
+        Err(refused(
+            "soroe could not create a file in it to tell that the user it runs as owns it",
+        ))
     }
-    Ok(())
+
+    pub(super) fn record(path: &Path, owner: Owner, create: bool) -> io::Result<File> {
+        if create {
+            match OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)
+            {
+                Ok(file) => {
+                    let named = fs::symlink_metadata(path)?;
+                    return verified(file, &named, owner);
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let named = fs::symlink_metadata(path)?;
+        if !named.file_type().is_file() {
+            return Err(refused(
+                "the record is a symbolic link or not a regular file, so soroe neither reads nor writes it",
+            ));
+        }
+        let file = OpenOptions::new().read(true).write(true).open(path)?;
+        verified(file, &named, owner)
+    }
+
+    fn verified(file: File, named: &Metadata, owner: Owner) -> io::Result<File> {
+        let opened = file.metadata()?;
+        if !opened.file_type().is_file() || !same_file(&opened, named) {
+            return Err(refused(
+                "the record was replaced while soroe opened it, so soroe neither reads nor writes it",
+            ));
+        }
+        if opened.nlink() != 1 {
+            return Err(refused(
+                "the record has more than one name, a hard link, so soroe neither reads nor writes it",
+            ));
+        }
+        if opened.uid() != owner {
+            return Err(refused(
+                "another user owns the record, so soroe neither reads nor writes it",
+            ));
+        }
+        Ok(file)
+    }
+
+    fn same_file(one: &Metadata, other: &Metadata) -> bool {
+        one.dev() == other.dev() && one.ino() == other.ino()
+    }
 }
 
 #[cfg(not(unix))]
-fn create_private(directory: &Path) -> io::Result<()> {
-    match fs::create_dir(directory) {
-        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
-        _ => {}
+mod guarded {
+    use std::fs::{self, File};
+    use std::io;
+    use std::path::Path;
+
+    use super::{Owner, refused};
+
+    pub(super) fn own_private_directory(directory: &Path, create: bool) -> io::Result<Owner> {
+        if create {
+            match fs::create_dir(directory) {
+                Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+                _ => {}
+            }
+        }
+        if !fs::symlink_metadata(directory)?.file_type().is_dir() {
+            return Err(refused(
+                "it is not a directory, and soroe keeps its memory only in a real directory",
+            ));
+        }
+        Ok(())
     }
-    if !fs::symlink_metadata(directory)?.file_type().is_dir() {
-        return Err(not_private());
+
+    pub(super) fn record(path: &Path, (): Owner, create: bool) -> io::Result<File> {
+        if create {
+            match OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(path)
+            {
+                Ok(file) => return Ok(file),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+        if !fs::symlink_metadata(path)?.file_type().is_file() {
+            return Err(refused(
+                "the record is a symbolic link or not a regular file, so soroe neither reads nor writes it",
+            ));
+        }
+        OpenOptions::new().read(true).write(true).open(path)
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -572,18 +728,11 @@ mod tests {
         fs::create_dir_all(&scratch.0).unwrap();
         let files = SessionFiles::in_system_directory(Some(scratch.0.clone()));
         files.hold(&main_agent("s1"), &root("/r")).unwrap();
-        let mode = fs::metadata(files.directory())
-            .unwrap()
-            .permissions()
-            .mode();
+        let mode = fs::metadata(&files.directory).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
-        fs::set_permissions(files.directory(), fs::Permissions::from_mode(0o777)).unwrap();
+        fs::set_permissions(&files.directory, fs::Permissions::from_mode(0o777)).unwrap();
         let refusal = files.hold(&main_agent("s1"), &root("/r")).err().unwrap();
-        assert!(
-            refusal.0.contains("not a private directory"),
-            "{}",
-            refusal.0
-        );
+        assert!(refusal.0.contains("others can open it"), "{}", refusal.0);
     }
 
     #[cfg(unix)]
@@ -606,11 +755,191 @@ mod tests {
     }
 
     #[test]
+    fn forgetting_goes_on_past_a_record_it_cannot_take_and_reports_it() {
+        let scratch = Scratch::new("forget-busy");
+        let files = SessionFiles::at(&scratch.0);
+        let record = DeliveryRecord::recalled([id("D-0001")], false);
+        for repository in ["/work/one", "/work/two", "/work/three"] {
+            files
+                .hold(&main_agent("s1"), &root(repository))
+                .unwrap()
+                .keep(&record)
+                .unwrap();
+        }
+        let busy = files.hold(&main_agent("s1"), &root("/work/two")).unwrap();
+        let refusal = files.forget(&main_agent("s1")).err().unwrap();
+        drop(busy);
+        assert!(refusal.0.contains("more than 2 seconds"), "{}", refusal.0);
+        let name = record_name(&main_agent("s1"), Path::new("/work/two"));
+        assert!(refusal.0.contains(&name), "{}", refusal.0);
+        let recalled: Vec<bool> = ["/work/one", "/work/two", "/work/three"]
+            .iter()
+            .map(|repository| {
+                files
+                    .hold(&main_agent("s1"), &root(repository))
+                    .unwrap()
+                    .recall()
+                    == record
+            })
+            .collect();
+        assert_eq!(recalled, [false, true, false]);
+    }
+
+    #[cfg(unix)]
+    struct Planted {
+        scratch: Scratch,
+        files: SessionFiles,
+        record: PathBuf,
+        victim: PathBuf,
+    }
+
+    #[cfg(unix)]
+    const VICTIM_TEXT: &str = "the victim's own bytes\n";
+
+    #[cfg(unix)]
+    impl Planted {
+        fn new(name: &str) -> Self {
+            let scratch = Scratch::new(name);
+            let files = SessionFiles::at(scratch.0.join("memory"));
+            files.hold(&main_agent("s1"), &root("/r")).unwrap();
+            let record = scratch
+                .0
+                .join("memory/s1")
+                .join(record_name(&main_agent("s1"), Path::new("/r")));
+            fs::remove_file(&record).unwrap();
+            let victim = scratch.0.join("victim");
+            fs::write(&victim, VICTIM_TEXT).unwrap();
+            Self {
+                scratch,
+                files,
+                record,
+                victim,
+            }
+        }
+
+        fn assert_refused_and_untouched(&self) {
+            let refusal = self.files.hold(&main_agent("s1"), &root("/r")).err();
+            assert!(refusal.is_some(), "the hold was not refused");
+            assert!(self.files.forget(&main_agent("s1")).is_err());
+            assert_eq!(fs::read_to_string(&self.victim).unwrap(), VICTIM_TEXT);
+        }
+    }
+
+    #[cfg(unix)]
+    fn running_as_root(scratch: &Scratch) -> bool {
+        use std::os::unix::fs::MetadataExt;
+
+        fs::create_dir_all(&scratch.0).unwrap();
+        let probe = scratch.0.join("whoami");
+        fs::write(&probe, "").unwrap();
+        let root = fs::metadata(&probe).unwrap().uid() == 0;
+        fs::remove_file(&probe).unwrap();
+        root
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_record_that_is_a_symbolic_link_is_never_followed() {
+        let planted = Planted::new("record-link");
+        std::os::unix::fs::symlink(&planted.victim, &planted.record).unwrap();
+        planted.assert_refused_and_untouched();
+        let dangling = planted.scratch.0.join("not-yet");
+        fs::remove_file(&planted.record).unwrap();
+        std::os::unix::fs::symlink(&dangling, &planted.record).unwrap();
+        planted.assert_refused_and_untouched();
+        assert!(fs::symlink_metadata(&dangling).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_record_with_a_second_name_is_never_written() {
+        let planted = Planted::new("record-hard-link");
+        fs::hard_link(&planted.victim, &planted.record).unwrap();
+        planted.assert_refused_and_untouched();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_record_that_is_not_a_regular_file_is_refused() {
+        let planted = Planted::new("record-special");
+        fs::create_dir(&planted.record).unwrap();
+        planted.assert_refused_and_untouched();
+        fs::remove_dir(&planted.record).unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(&planted.record).unwrap();
+        planted.assert_refused_and_untouched();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_session_directory_that_others_can_open_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let planted = Planted::new("session-open");
+        let session = planted.record.parent().unwrap().to_path_buf();
+        fs::set_permissions(&session, fs::Permissions::from_mode(0o777)).unwrap();
+        std::os::unix::fs::symlink(&planted.victim, &planted.record).unwrap();
+        planted.assert_refused_and_untouched();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_session_directory_that_is_a_symbolic_link_is_refused() {
+        let planted = Planted::new("session-link");
+        let session = planted.record.parent().unwrap().to_path_buf();
+        let elsewhere = planted.scratch.0.join("elsewhere");
+        fs::rename(&session, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &session).unwrap();
+        std::os::unix::fs::symlink(
+            &planted.victim,
+            elsewhere.join(planted.record.file_name().unwrap()),
+        )
+        .unwrap();
+        planted.assert_refused_and_untouched();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_session_directory_or_system_directory_of_another_user_is_refused() {
+        let planted = Planted::new("session-foreign");
+        if !running_as_root(&planted.scratch) {
+            return;
+        }
+        let session = planted.record.parent().unwrap().to_path_buf();
+        std::os::unix::fs::symlink(&planted.victim, &planted.record).unwrap();
+        std::os::unix::fs::chown(&session, Some(65_534), Some(65_534)).unwrap();
+        let refusal = planted
+            .files
+            .hold(&main_agent("s1"), &root("/r"))
+            .err()
+            .unwrap();
+        assert!(refusal.0.contains("another user owns it"), "{}", refusal.0);
+        planted.assert_refused_and_untouched();
+        assert_eq!(
+            names_in(&session),
+            [planted
+                .record
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()]
+        );
+        let runtime = planted.scratch.0.join("runtime");
+        let foreign = runtime.join(SYSTEM_DIRECTORY);
+        fs::create_dir_all(&foreign).unwrap();
+        std::os::unix::fs::chown(&foreign, Some(65_534), Some(65_534)).unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&foreign, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let system = SessionFiles::in_system_directory(Some(runtime));
+        let refusal = system.hold(&main_agent("s1"), &root("/r")).err().unwrap();
+        assert!(refusal.0.contains("another user owns it"), "{}", refusal.0);
+        assert!(names_in(&foreign).is_empty());
+    }
+
+    #[test]
     fn a_relative_runtime_directory_is_not_used() {
         let files = SessionFiles::in_system_directory(Some(PathBuf::from("relative")));
-        assert_eq!(
-            files.directory(),
-            std::env::temp_dir().join(SYSTEM_DIRECTORY)
-        );
+        assert_eq!(files.directory, std::env::temp_dir().join(SYSTEM_DIRECTORY));
     }
 }

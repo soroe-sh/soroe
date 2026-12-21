@@ -169,18 +169,8 @@ impl Shown {
         self.forms.push((decision.clone(), form));
     }
 
-    pub fn form_of(&self, decision: &DecisionId) -> Option<Form> {
-        self.forms
-            .iter()
-            .find(|(shown, _)| shown == decision)
-            .map(|(_, form)| *form)
-    }
-
-    pub fn in_form(&self, form: Form) -> impl Iterator<Item = &DecisionId> {
-        self.forms
-            .iter()
-            .filter(move |(_, shown)| *shown == form)
-            .map(|(decision, _)| decision)
+    pub fn forms(&self) -> impl Iterator<Item = (&DecisionId, Form)> {
+        self.forms.iter().map(|(decision, form)| (decision, *form))
     }
 }
 
@@ -244,8 +234,7 @@ impl DeliveryRecord {
 
     pub fn receive(&mut self, delivery: &Delivery, shown: &Shown) {
         let given: BTreeSet<&DecisionId> = shown
-            .forms
-            .iter()
+            .forms()
             .filter(|(_, form)| form.counts_as_given())
             .map(|(decision, _)| decision)
             .collect();

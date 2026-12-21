@@ -11,6 +11,7 @@ const CLOSING_TAG: &str = "</system-reminder";
 const ESCAPED_ANGLE: &str = "&lt;";
 const REPLACEMENT_CHARACTER: char = '\u{FFFD}';
 const ELLIPSIS: char = '\u{2026}';
+const WIDEST_CHARACTER: char = '\u{1F600}';
 const CUT_ENDING: &str = "\n[cut to stay within the size limit]";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,11 +51,26 @@ impl Piece {
     }
 }
 
+fn header_text(path: &str) -> String {
+    format!(
+        "soroe: these decisions of this repository are in force for `{path}`. soroe lists each decision once per session and agent, so a later edit lists only the decisions not listed yet. A proposed decision applies until an owner of its scope rules on it, and an accepted one was validated by that owner.\n"
+    )
+}
+
+fn worst_case_around_a_decision() -> usize {
+    let longest_path = shortened(
+        &WIDEST_CHARACTER.to_string().repeat(LONGEST_PATH),
+        LONGEST_PATH,
+    );
+    Piece::of(header_text(&longest_path)).length
+        + Piece::of(later_counted(usize::MAX)).length
+        + Piece::of(earlier_counted(usize::MAX)).length
+}
+
 fn of_delivery(delivery: &Delivery, budget: usize) -> Worded {
     let path = shortened(&delivery.path.to_string(), LONGEST_PATH);
-    let header = Piece::of(format!(
-        "soroe: these decisions of this repository are in force for `{path}`. soroe lists each decision once per session and agent, so a later edit lists only the decisions not listed yet. A proposed decision applies until an owner of its scope rules on it, and an accepted one was validated by that owner.\n"
-    ));
+    let header = Piece::of(header_text(&path));
+    let room_for_any_text = budget.saturating_sub(worst_case_around_a_decision());
     let pending = delivery.decisions.len();
     let reserved_for_later = Piece::of(later_counted(pending)).length;
     let reserved_for_earlier = if delivery.given_earlier.is_empty() {
@@ -69,7 +85,7 @@ fn of_delivery(delivery: &Delivery, budget: usize) -> Worded {
     let mut later: Vec<&DeliveredDecision> = Vec::new();
     for delivered in &delivery.decisions {
         let in_full = Piece::of(in_full_text(delivered));
-        let (piece, form) = if header.length + in_full.length + reserved <= budget {
+        let (piece, form) = if in_full.length <= room_for_any_text {
             (in_full, Form::InFull)
         } else {
             (
@@ -380,8 +396,9 @@ mod tests {
     fn in_form(worded: &Worded, form: Form) -> Vec<String> {
         worded
             .shown
-            .in_form(form)
-            .map(DecisionId::to_string)
+            .forms()
+            .filter(|(_, shown)| *shown == form)
+            .map(|(decision, _)| decision.to_string())
             .collect()
     }
 
@@ -494,6 +511,55 @@ mod tests {
         assert!(worded.text.contains("> Short text."));
         assert!(worded.text.contains("D-0001 (proposed, scope `cross-cutting`): Huge\nIts text is too long to quote within the size limit of this note. It is in `docs/decisions/D-0001-*.md`, `soroe context src/lib.rs` lists it, and the MCP tool `read_decision` gives it in full.\n"));
         assert!(!worded.text.contains("word word"));
+    }
+
+    fn at_path(path: &str, decisions: Vec<DeliveredDecision>, earlier: &[&str]) -> Worded {
+        of_news(
+            &News::Decisions(Delivery {
+                path: RepositoryPath::parse(path).unwrap(),
+                decisions,
+                given_earlier: earlier
+                    .iter()
+                    .map(|id| DecisionId::parse(id).unwrap())
+                    .collect(),
+            }),
+            9_000,
+        )
+    }
+
+    #[test]
+    fn whether_a_text_can_ever_fit_depends_on_the_decision_alone() {
+        let long_path = format!("{}/a.rs", "d".repeat(475));
+        let near_the_limit = delivered("D-0001", "Near the limit", &"w".repeat(8_200));
+        for (path, earlier) in [("a.rs", &[][..]), (long_path.as_str(), &["D-0009"][..])] {
+            let worded = at_path(path, vec![near_the_limit.clone()], earlier);
+            assert_eq!(
+                in_form(&worded, Form::ReferenceOnlyAsItNeverFits),
+                ["D-0001"],
+                "{path}"
+            );
+            assert!(length(&worded.text) <= 9_000);
+        }
+        let fits_alone = delivered("D-0002", "Fits alone", &"w".repeat(7_000));
+        for (path, earlier) in [("a.rs", &[][..]), (long_path.as_str(), &["D-0009"][..])] {
+            let worded = at_path(path, vec![fits_alone.clone()], earlier);
+            assert_eq!(in_form(&worded, Form::InFull), ["D-0002"], "{path}");
+            assert!(length(&worded.text) <= 9_000);
+            let behind = at_path(
+                path,
+                vec![
+                    delivered("D-0001", "First", &"v".repeat(2_000)),
+                    fits_alone.clone(),
+                ],
+                earlier,
+            );
+            assert_eq!(in_form(&behind, Form::InFull), ["D-0001"], "{path}");
+            assert_eq!(
+                in_form(&behind, Form::AnnouncedForLater),
+                ["D-0002"],
+                "{path}"
+            );
+        }
     }
 
     #[test]

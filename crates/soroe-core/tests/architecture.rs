@@ -9,10 +9,7 @@ struct Layer {
     decisions: &'static str,
     must_not_name: &'static [&'static str],
     must_not_use: &'static [&'static str],
-    must_not_call: &'static [&'static str],
 }
-
-const PRINTING_MACROS: &[&str] = &["print", "println", "eprint", "eprintln", "dbg"];
 
 const DOMAIN: Layer = Layer {
     directory: "crates/soroe-core/src/domain",
@@ -39,7 +36,6 @@ const DOMAIN: Layer = Layer {
         "#[path",
     ],
     must_not_use: &[],
-    must_not_call: &[],
 };
 
 const APPLICATION: Layer = Layer {
@@ -64,7 +60,6 @@ const APPLICATION: Layer = Layer {
         "#[path",
     ],
     must_not_use: &[],
-    must_not_call: &[],
 };
 
 const SURFACE_OUTSIDE_ITS_COMPOSITION_ROOT: Layer = Layer {
@@ -87,7 +82,6 @@ const SURFACE_OUTSIDE_ITS_COMPOSITION_ROOT: Layer = Layer {
         "#[path",
     ],
     must_not_use: &[],
-    must_not_call: &[],
 };
 
 const COMPOSITION_ROOT: &str = "crates/soroe-cli/src/main.rs";
@@ -116,7 +110,6 @@ const SURFACE_WITHOUT_A_COMPOSITION_ROOT: Layer = Layer {
         "#[path",
     ],
     must_not_use: &[],
-    must_not_call: &[],
 };
 
 const LOCAL_PAGE: Layer = Layer {
@@ -142,7 +135,6 @@ const LOCAL_PAGE: Layer = Layer {
         "#[path",
     ],
     must_not_use: &[],
-    must_not_call: &[],
 };
 
 const HARNESS_HOOKS: Layer = Layer {
@@ -171,8 +163,14 @@ const HARNESS_HOOKS: Layer = Layer {
         "include!",
         "#[path",
     ],
-    must_not_use: &["infrastructure"],
-    must_not_call: PRINTING_MACROS,
+    must_not_use: &[
+        "infrastructure",
+        "print",
+        "println",
+        "eprint",
+        "eprintln",
+        "dbg",
+    ],
 };
 
 fn repository() -> PathBuf {
@@ -208,10 +206,8 @@ fn names_it_must_not(source: &str, layer: &Layer) -> Vec<String> {
         .collect();
     for word in identifiers_outside_literals(source) {
         if layer.must_not_use.contains(&word.name.as_str()) {
-            breaches.push(format!("line {}: {}", word.line, word.name));
-        }
-        if word.called && layer.must_not_call.contains(&word.name.as_str()) {
-            breaches.push(format!("line {}: {}!", word.line, word.name));
+            let bang = if word.called { "!" } else { "" };
+            breaches.push(format!("line {}: {}{bang}", word.line, word.name));
         }
     }
     breaches
@@ -619,6 +615,21 @@ fn the_harness_hooks_do_no_input_or_output_and_name_no_infrastructure_at_all() {
             "line 9: dbg!",
             "line 10: print!",
             "line 11: eprintln!",
+        ]
+    );
+}
+
+#[test]
+fn a_printing_macro_is_refused_in_the_harness_hooks_even_renamed_or_uncalled() {
+    let source = "use std::println as say;\nuse std::{eprint as quiet};\nfn f() { say!(\"x\"); }\nconst P: fn() = || { let print = 1; let _ = print; };\n";
+    assert_eq!(
+        names_it_must_not(source, &HARNESS_HOOKS),
+        [
+            "line 2: std::{",
+            "line 1: println",
+            "line 2: eprint",
+            "line 4: print",
+            "line 4: print",
         ]
     );
 }

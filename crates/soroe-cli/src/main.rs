@@ -29,10 +29,6 @@ fn main() -> ExitCode {
             return ExitCode::from(EXIT_COULD_NOT_RUN);
         }
     };
-    if let Command::ClaudeCodeHook { unexpected } = &command {
-        answer_the_claude_code_hook(unexpected);
-        return ExitCode::SUCCESS;
-    }
     match run(&command) {
         Ok(outcome) => {
             print!("{}", outcome.text);
@@ -78,7 +74,10 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
         Command::Mcp(root) => serve_over_mcp(root)?,
         Command::Ui { root, port } => serve_the_page(root, *port)?,
         Command::InstallHook(root) => install_the_claude_code_hook(root)?,
-        Command::ClaudeCodeHook { .. } => presentation::served(),
+        Command::ClaudeCodeHook { unexpected } => {
+            answer_the_claude_code_hook(unexpected);
+            presentation::served()
+        }
         Command::Version => presentation::version(soroe_core::VERSION),
         Command::Help => presentation::help(arguments::USAGE),
     })
