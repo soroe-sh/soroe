@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::fmt;
 
-use super::{Day, Decision, DecisionId, Description, Knowledge};
+use super::{Day, Decision, DecisionId, Description, Gate, GateId, Knowledge, Proof};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Revision(String);
@@ -42,9 +42,13 @@ impl RecordedDecision {
     }
 
     fn states_the_rule_of(&self, other: &Self) -> bool {
-        let words = |rule: &str| rule.split_whitespace().collect::<Vec<&str>>().join(" ");
-        words(&self.rule) == words(&other.rule)
+        same_words(&self.rule, &other.rule)
     }
+}
+
+fn same_words(one: &str, other: &str) -> bool {
+    let words = |text: &str| text.split_whitespace().collect::<Vec<&str>>().join(" ");
+    words(one) == words(other)
 }
 
 impl From<&Decision> for RecordedDecision {
@@ -81,21 +85,86 @@ impl RecordedDecisions {
     }
 }
 
-impl From<&Knowledge> for RecordedDecisions {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedGate {
+    pub id: GateId,
+    pub enforces: Vec<DecisionId>,
+    pub proven: Proof,
+    pub written_proof: String,
+}
+
+impl RecordedGate {
+    fn states_the_proof_of(&self, other: &Self) -> bool {
+        self.proven == other.proven && same_words(&self.written_proof, &other.written_proof)
+    }
+}
+
+impl From<&Gate> for RecordedGate {
+    fn from(gate: &Gate) -> Self {
+        Self {
+            id: gate.id.clone(),
+            enforces: gate.enforces.as_slice().to_vec(),
+            proven: gate.proven.clone(),
+            written_proof: gate.written_proof.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RecordedGates(BTreeMap<GateId, RecordedGate>);
+
+impl RecordedGates {
+    pub fn add(&mut self, gate: RecordedGate) -> Result<(), GateId> {
+        match self.0.entry(gate.id.clone()) {
+            Entry::Occupied(known) => Err(known.key().clone()),
+            Entry::Vacant(free) => {
+                free.insert(gate);
+                Ok(())
+            }
+        }
+    }
+
+    pub fn of(&self, id: &GateId) -> Option<&RecordedGate> {
+        self.0.get(id)
+    }
+
+    fn enforcing(&self, id: &DecisionId) -> impl Iterator<Item = &RecordedGate> + use<'_> {
+        let id = id.clone();
+        self.0
+            .values()
+            .filter(move |gate| gate.enforces.contains(&id))
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RecordedKnowledge {
+    pub decisions: RecordedDecisions,
+    pub gates: RecordedGates,
+}
+
+impl From<&Knowledge> for RecordedKnowledge {
     fn from(knowledge: &Knowledge) -> Self {
-        Self(
-            knowledge
-                .decisions()
-                .map(|decision| (decision.id.clone(), RecordedDecision::from(decision)))
-                .collect(),
-        )
+        Self {
+            decisions: RecordedDecisions(
+                knowledge
+                    .decisions()
+                    .map(|decision| (decision.id.clone(), RecordedDecision::from(decision)))
+                    .collect(),
+            ),
+            gates: RecordedGates(
+                knowledge
+                    .gates()
+                    .map(|gate| (gate.id.clone(), RecordedGate::from(gate)))
+                    .collect(),
+            ),
+        }
     }
 }
 
 pub struct Change<'a> {
-    pub main: &'a RecordedDecisions,
-    pub base: &'a RecordedDecisions,
-    pub head: &'a RecordedDecisions,
+    pub main: &'a RecordedKnowledge,
+    pub base: &'a RecordedKnowledge,
+    pub head: &'a RecordedKnowledge,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,20 +182,73 @@ pub enum AmendmentRefusal {
     Unnamed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProofKeptFrom {
+    Main,
+    Base,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProofNotRenewed<'a> {
+    pub gate: &'a RecordedGate,
+    pub kept_from: ProofKeptFrom,
+}
+
 impl<'a> Change<'a> {
     pub fn amendments(&self) -> Vec<Amendment<'a>> {
         self.head
+            .decisions
             .iter()
             .filter_map(|after| {
-                let on_main = self.main.of(&after.id)?;
-                let before = self.base.of(&after.id).unwrap_or(on_main);
-                (!after.states_the_rule_of(before)).then_some(Amendment {
+                let on_main = self.main.decisions.of(&after.id)?;
+                let before = self.base.decisions.of(&after.id).unwrap_or(on_main);
+                let changes_the_rule =
+                    !after.states_the_rule_of(on_main) && !after.states_the_rule_of(before);
+                changes_the_rule.then_some(Amendment {
                     on_main,
                     before,
                     after,
                 })
             })
             .collect()
+    }
+
+    pub fn removed_from_main(&self) -> Vec<&'a RecordedDecision> {
+        self.main
+            .decisions
+            .iter()
+            .filter(|on_main| {
+                self.base.decisions.of(&on_main.id).is_some()
+                    && self.head.decisions.of(&on_main.id).is_none()
+            })
+            .collect()
+    }
+
+    pub fn proofs_not_renewed(&self, amendment: &Amendment<'_>) -> Vec<ProofNotRenewed<'a>> {
+        self.head
+            .gates
+            .enforcing(amendment.id())
+            .filter_map(|gate| {
+                let kept_from = self.proof_kept_from(gate)?;
+                Some(ProofNotRenewed { gate, kept_from })
+            })
+            .collect()
+    }
+
+    fn proof_kept_from(&self, gate: &RecordedGate) -> Option<ProofKeptFrom> {
+        let kept_at = |knowledge: &RecordedKnowledge| {
+            knowledge
+                .gates
+                .of(&gate.id)
+                .is_some_and(|earlier| gate.states_the_proof_of(earlier))
+        };
+        if kept_at(self.main) {
+            Some(ProofKeptFrom::Main)
+        } else if kept_at(self.base) {
+            Some(ProofKeptFrom::Base)
+        } else {
+            None
+        }
     }
 }
 
@@ -179,6 +301,24 @@ impl AmendmentRefusal {
     }
 }
 
+impl ProofNotRenewed<'_> {
+    pub fn message(&self, id: &DecisionId, base: &Revision) -> String {
+        let source = match self.kept_from {
+            ProofKeptFrom::Main => "the one of the main branch".to_string(),
+            ProofKeptFrom::Base => format!("the one at {base}"),
+        };
+        format!(
+            "it enforces {id}, which this change amends, but its `proven` day and its `## Proof` section are those it had before, so its proof is {source}: inject a violation of the amended rule, watch the gate fail, and record that day in `proven` and the violation under `## Proof` (D-0005, D-0042)"
+        )
+    }
+}
+
+pub fn removal_message(id: &DecisionId) -> String {
+    format!(
+        "{id} is on the main branch, but no decision file at the head has this id: a decision that reached the main branch is never deleted or given another id; amend it in place and keep its id, or keep its file with `status: replaced` and list {id} under `replaces` in the decision that takes over its subject (D-0042)"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,12 +341,28 @@ mod tests {
         }
     }
 
-    fn decisions(list: &[RecordedDecision]) -> RecordedDecisions {
-        let mut decisions = RecordedDecisions::default();
-        for decision in list {
-            decisions.add(decision.clone()).unwrap();
+    fn decisions(list: &[RecordedDecision]) -> RecordedKnowledge {
+        knowledge(list, &[])
+    }
+
+    fn knowledge(decisions: &[RecordedDecision], gates: &[RecordedGate]) -> RecordedKnowledge {
+        let mut knowledge = RecordedKnowledge::default();
+        for decision in decisions {
+            knowledge.decisions.add(decision.clone()).unwrap();
         }
-        decisions
+        for gate in gates {
+            knowledge.gates.add(gate.clone()).unwrap();
+        }
+        knowledge
+    }
+
+    fn gate(proven: &str, written_proof: &str) -> RecordedGate {
+        RecordedGate {
+            id: GateId::parse("no-float-money").unwrap(),
+            enforces: vec![id("D-0001")],
+            proven: Proof::parse(proven).unwrap(),
+            written_proof: written_proof.to_string(),
+        }
     }
 
     fn naming(text: &str) -> Description {
@@ -410,6 +566,167 @@ mod tests {
         assert_eq!(
             AmendmentRefusal::Unnamed.message(&d, &base),
             "D-0001 is on the main branch and its `## Decision` section differs from the one at origin/main, so this change amends it, but the pull request description does not name D-0001 under `## Decisions amended` (D-0042)"
+        );
+    }
+
+    #[test]
+    fn a_decision_whose_rule_is_the_one_on_main_is_not_amended_whatever_the_base_says() {
+        let main = decisions(&[recorded("D-0001", Some("2026-12-21"), "Mills.")]);
+        let stale_base = decisions(&[recorded("D-0001", None, "Cents.")]);
+        let head = decisions(&[recorded("D-0001", Some("2026-12-21"), "Mills.")]);
+        let change = Change {
+            main: &main,
+            base: &stale_base,
+            head: &head,
+        };
+        assert!(change.amendments().is_empty());
+    }
+
+    #[test]
+    fn a_change_stacked_on_an_amendment_amends_only_what_it_changes_again() {
+        let main = decisions(&[recorded("D-0001", None, "Cents.")]);
+        let lower = decisions(&[recorded("D-0001", Some("2026-12-21"), "Mills.")]);
+        let untouched = Change {
+            main: &main,
+            base: &lower,
+            head: &lower,
+        };
+        assert!(untouched.amendments().is_empty());
+        let again = decisions(&[recorded("D-0001", Some("2026-12-21"), "Tenths of mills.")]);
+        let amended_again = Change {
+            main: &main,
+            base: &lower,
+            head: &again,
+        };
+        assert_eq!(amended_ids(&amended_again), ["D-0001"]);
+    }
+
+    #[test]
+    fn a_decision_of_main_that_the_change_takes_away_is_removed() {
+        let main = decisions(&[
+            recorded("D-0001", None, "Cents."),
+            recorded("D-0002", None, "Cursor."),
+        ]);
+        let renumbered = decisions(&[
+            recorded("D-0002", None, "Cursor."),
+            recorded("D-0099", None, "Mills."),
+        ]);
+        let change = Change {
+            main: &main,
+            base: &main,
+            head: &renumbered,
+        };
+        let removed: Vec<String> = change
+            .removed_from_main()
+            .iter()
+            .map(|decision| decision.id.to_string())
+            .collect();
+        assert_eq!(removed, ["D-0001"]);
+    }
+
+    #[test]
+    fn a_decision_of_main_that_the_base_never_had_is_not_removed_by_the_change() {
+        let main = decisions(&[recorded("D-0001", None, "Cents.")]);
+        let old_base = decisions(&[]);
+        let change = Change {
+            main: &main,
+            base: &old_base,
+            head: &old_base,
+        };
+        assert!(change.removed_from_main().is_empty());
+    }
+
+    fn kept_from(
+        main_gate: Option<RecordedGate>,
+        base_gate: Option<RecordedGate>,
+        head_gate: RecordedGate,
+    ) -> Vec<ProofKeptFrom> {
+        let cents = recorded("D-0001", None, "Cents.");
+        let mills = recorded("D-0001", Some("2026-12-21"), "Mills.");
+        let main = knowledge(std::slice::from_ref(&cents), main_gate.as_slice());
+        let base = knowledge(std::slice::from_ref(&cents), base_gate.as_slice());
+        let head = knowledge(&[mills], &[head_gate]);
+        let change = Change {
+            main: &main,
+            base: &base,
+            head: &head,
+        };
+        let amendments = change.amendments();
+        assert_eq!(amendments.len(), 1);
+        change
+            .proofs_not_renewed(&amendments[0])
+            .iter()
+            .map(|stale| stale.kept_from)
+            .collect()
+    }
+
+    #[test]
+    fn a_gate_is_proven_again_only_when_this_change_renews_its_day_or_its_proof() {
+        let on_main = gate("2026-12-20", "Floats were refused.");
+        assert_eq!(
+            kept_from(
+                Some(on_main.clone()),
+                Some(on_main.clone()),
+                on_main.clone()
+            ),
+            [ProofKeptFrom::Main]
+        );
+        assert_eq!(
+            kept_from(
+                Some(on_main.clone()),
+                Some(on_main.clone()),
+                gate("2026-12-20", "Floats   were\nrefused.")
+            ),
+            [ProofKeptFrom::Main]
+        );
+        assert!(
+            kept_from(
+                Some(on_main.clone()),
+                Some(on_main.clone()),
+                gate("2026-12-21", "Floats were refused.")
+            )
+            .is_empty()
+        );
+        assert!(
+            kept_from(
+                Some(on_main.clone()),
+                Some(on_main.clone()),
+                gate("2026-12-20", "Mills as floats were refused.")
+            )
+            .is_empty()
+        );
+        assert!(kept_from(None, None, on_main).is_empty());
+    }
+
+    #[test]
+    fn a_proof_renewed_below_in_a_stack_is_not_renewed_by_the_change_above() {
+        let on_main = gate("2026-12-20", "Floats were refused.");
+        let renewed_below = gate("2026-12-21", "Mills as floats were refused.");
+        assert_eq!(
+            kept_from(Some(on_main), Some(renewed_below.clone()), renewed_below),
+            [ProofKeptFrom::Base]
+        );
+    }
+
+    #[test]
+    fn a_proof_kept_says_where_it_comes_from() {
+        let stale = gate("2026-12-20", "Floats were refused.");
+        let base = Revision::parse("abc123").unwrap();
+        assert_eq!(
+            ProofNotRenewed {
+                gate: &stale,
+                kept_from: ProofKeptFrom::Main
+            }
+            .message(&id("D-0001"), &base),
+            "it enforces D-0001, which this change amends, but its `proven` day and its `## Proof` section are those it had before, so its proof is the one of the main branch: inject a violation of the amended rule, watch the gate fail, and record that day in `proven` and the violation under `## Proof` (D-0005, D-0042)"
+        );
+        assert!(
+            ProofNotRenewed {
+                gate: &stale,
+                kept_from: ProofKeptFrom::Base
+            }
+            .message(&id("D-0001"), &base)
+            .contains("so its proof is the one at abc123:")
         );
     }
 }

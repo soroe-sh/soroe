@@ -295,9 +295,11 @@ pub fn amendments(review: Result<AmendmentReview, NoAnswer>) -> Result<Outcome, 
     let amended: Vec<&str> = review.amended.iter().map(|id| id.as_str()).collect();
     let text = match amended.as_slice() {
         [] => "soroe amendments: this change amends no decision of the main branch\n".to_string(),
-        [one] => format!("soroe amendments: {one} is amended, dated and named\n"),
+        [one] => format!(
+            "soroe amendments: {one} is amended, dated and named, and its gates are proven again\n"
+        ),
         many => format!(
-            "soroe amendments: {} are amended, dated and named\n",
+            "soroe amendments: {} are amended, dated and named, and their gates are proven again\n",
             many.join(", ")
         ),
     };

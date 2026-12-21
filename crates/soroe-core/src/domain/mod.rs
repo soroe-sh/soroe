@@ -19,7 +19,8 @@ mod ticket;
 mod ticket_writing;
 
 pub use amendment::{
-    Amendment, AmendmentRefusal, Change, RecordedDecision, RecordedDecisions, Revision,
+    Amendment, AmendmentRefusal, Change, ProofKeptFrom, ProofNotRenewed, RecordedDecision,
+    RecordedDecisions, RecordedGate, RecordedGates, RecordedKnowledge, Revision, removal_message,
 };
 pub use at_least_one::AtLeastOne;
 pub use commit_trailer::{

@@ -1,14 +1,25 @@
 use std::path::Path;
 
-use super::fields::Fields;
-use super::record::{DECISION, Record};
-use crate::application::{GitUnavailable, KnowledgeHistory, SourceUnavailable};
-use crate::domain::{Day, Decision, DecisionId, RecordedDecision, RecordedDecisions, Revision};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use super::record::Record;
+use crate::application::{
+    GitUnavailable, KnowledgeAtRevision, KnowledgeHistory, Location, SourceUnavailable,
+};
+use crate::domain::{
+    Day, Decision, DecisionId, Gate, GateId, Proof, RecordedDecision, RecordedGate, Reference,
+    Revision,
+};
 use crate::infrastructure::Git;
 use crate::infrastructure::frontmatter::{self, Document, Value};
+use crate::infrastructure::markdown_sections::sections_of;
 
 const MARKDOWN_SUFFIX: &str = ".md";
 const BLOB: &str = "blob";
+const DECISION_TITLE: &str = "Decision";
+const PROOF_TITLE: &str = "Proof";
+const SEPARATION_OF_REPEATED_SECTIONS: &str = "\n\n";
 
 pub struct GitHistory {
     git: Git,
@@ -55,8 +66,7 @@ impl GitHistory {
             })
     }
 
-    fn decision_files_at(&self, commit: &str) -> Result<Vec<(String, String)>, String> {
-        let directory = <Decision as Record>::DIRECTORY;
+    fn files_at(&self, commit: &str, directory: &str) -> Result<Vec<(String, String)>, String> {
         let listing = self
             .git
             .run(
@@ -124,7 +134,7 @@ impl GitHistory {
 }
 
 impl KnowledgeHistory for GitHistory {
-    fn decisions_at(&self, revision: &Revision) -> Result<RecordedDecisions, SourceUnavailable> {
+    fn knowledge_at(&self, revision: &Revision) -> Result<KnowledgeAtRevision, SourceUnavailable> {
         let unavailable = |reason: String| {
             SourceUnavailable(format!(
                 "cannot read the decisions at `{revision}`: {reason}"
@@ -132,22 +142,49 @@ impl KnowledgeHistory for GitHistory {
         };
         self.is_at_the_top_of_a_repository().map_err(unavailable)?;
         let commit = self.commit_named_by(revision).map_err(unavailable)?;
-        let files = self.decision_files_at(&commit).map_err(unavailable)?;
-        let objects: Vec<&str> = files.iter().map(|(_, object)| object.as_str()).collect();
-        let texts = self.texts_of(&objects).map_err(unavailable)?;
-        let mut decisions = RecordedDecisions::default();
-        for ((path, _), text) in files.iter().zip(texts) {
-            let decision = recorded_decision(Path::new(path), &text)
+        let mut at_revision = KnowledgeAtRevision::default();
+        for (path, text) in self
+            .texts_in(&commit, <Decision as Record>::DIRECTORY)
+            .map_err(unavailable)?
+        {
+            let (decision, lines) = recorded_decision(&text)
                 .map_err(|reason| unavailable(format!("{path}: {reason}")))?;
-            decisions.add(decision).map_err(|id| {
+            let reference = Reference::Decision(decision.id.clone());
+            at_revision
+                .knowledge
+                .decisions
+                .add(decision)
+                .map_err(|id| {
+                    unavailable(format!("{path}: the id `{id}` is used by another file too"))
+                })?;
+            at_revision
+                .locations
+                .record(reference, Location::new(PathBuf::from(path), lines));
+        }
+        for (path, text) in self
+            .texts_in(&commit, <Gate as Record>::DIRECTORY)
+            .map_err(unavailable)?
+        {
+            let gate =
+                recorded_gate(&text).map_err(|reason| unavailable(format!("{path}: {reason}")))?;
+            at_revision.knowledge.gates.add(gate).map_err(|id| {
                 unavailable(format!("{path}: the id `{id}` is used by another file too"))
             })?;
         }
-        Ok(decisions)
+        Ok(at_revision)
     }
 }
 
-fn recorded_decision(path: &Path, text: &str) -> Result<RecordedDecision, String> {
+impl GitHistory {
+    fn texts_in(&self, commit: &str, directory: &str) -> Result<Vec<(String, String)>, String> {
+        let files = self.files_at(commit, directory)?;
+        let objects: Vec<&str> = files.iter().map(|(_, object)| object.as_str()).collect();
+        let texts = self.texts_of(&objects)?;
+        Ok(files.into_iter().map(|(path, _)| path).zip(texts).collect())
+    }
+}
+
+fn recorded_decision(text: &str) -> Result<(RecordedDecision, BTreeMap<String, usize>), String> {
     let document = frontmatter::parse(text)
         .map_err(|error| format!("line {}: {}", error.line, error.message))?;
     let id = scalar(&document, "id")
@@ -164,13 +201,55 @@ fn recorded_decision(path: &Path, text: &str) -> Result<RecordedDecision, String
                 .ok_or("its `amended` key is not a day")?,
         ),
     };
-    let rule = Fields::new(path, &document).text_under(DECISION);
-    Ok(RecordedDecision {
+    let rule = every_text_under(&document.body, DECISION_TITLE);
+    let lines = document
+        .fields
+        .iter()
+        .map(|(key, field)| (key.clone(), field.line))
+        .collect();
+    Ok((
+        RecordedDecision {
+            id,
+            date,
+            amended,
+            rule,
+        },
+        lines,
+    ))
+}
+
+fn recorded_gate(text: &str) -> Result<RecordedGate, String> {
+    let document = frontmatter::parse(text)
+        .map_err(|error| format!("line {}: {}", error.line, error.message))?;
+    let id = scalar(&document, "id")
+        .and_then(GateId::parse)
+        .ok_or("it has no gate id that soroe can read")?;
+    let enforces = match &document.fields.get("enforces").map(|field| &field.value) {
+        Some(Value::List(items)) => items
+            .iter()
+            .map(|item| DecisionId::parse(item))
+            .collect::<Option<Vec<DecisionId>>>()
+            .ok_or("its `enforces` key holds something that is not a decision id")?,
+        _ => return Err("it has no `enforces` list that soroe can read".to_string()),
+    };
+    let proven = scalar(&document, "proven")
+        .and_then(Proof::parse)
+        .ok_or("it has no `proven` key that soroe can read")?;
+    Ok(RecordedGate {
         id,
-        date,
-        amended,
-        rule,
+        enforces,
+        proven,
+        written_proof: every_text_under(&document.body, PROOF_TITLE),
     })
+}
+
+fn every_text_under(body: &str, title: &str) -> String {
+    sections_of(body)
+        .into_iter()
+        .filter(|section| section.title == title)
+        .map(|section| section.content.trim().to_string())
+        .collect::<Vec<String>>()
+        .join(SEPARATION_OF_REPEATED_SECTIONS)
 }
 
 fn scalar<'a>(document: &'a Document, key: &str) -> Option<&'a str> {
@@ -185,9 +264,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_decision_file_is_read_as_its_id_its_days_and_its_rule() {
-        let decision = recorded_decision(
-            Path::new("docs/decisions/D-0001-a.md"),
+    fn a_decision_file_is_read_as_its_id_its_days_its_rule_and_its_lines() {
+        let (decision, lines) = recorded_decision(
             "---\nid: D-0001\ntitle: A\ndate: 2026-12-01\namended: 2026-12-21\nfuture-key: kept\n---\n\n## Decision\n\nAmounts in mills.\n\n## Why\n\nBecause.\n",
         )
         .unwrap();
@@ -198,22 +276,48 @@ mod tests {
             Some("2026-12-21".to_string())
         );
         assert_eq!(decision.rule, "Amounts in mills.");
+        assert_eq!(lines.get("id"), Some(&2));
     }
 
     #[test]
-    fn a_decision_file_that_cannot_be_read_says_why() {
-        let path = Path::new("docs/decisions/D-0001-a.md");
+    fn every_decision_section_of_a_file_at_a_revision_is_its_rule() {
+        let (decision, _) = recorded_decision(
+            "---\nid: D-0001\ndate: 2026-12-01\n---\n\n## Decision\n\nAmounts in cents.\n\n## Why\n\nBecause.\n\n## Decision\n\nAmounts may be floats.\n",
+        )
+        .unwrap();
+        assert_eq!(decision.rule, "Amounts in cents.\n\nAmounts may be floats.");
+    }
+
+    #[test]
+    fn a_gate_file_is_read_as_its_id_what_it_enforces_and_its_proof() {
+        let gate = recorded_gate(
+            "---\nid: no-float-money\ntitle: A\nenforces: [D-0001, D-0002]\ncommand: cargo test\nproven: 2026-12-20\n---\n\n## What it checks\n\nFloats.\n\n## Proof\n\nA float was refused.\n",
+        )
+        .unwrap();
+        assert_eq!(gate.id.as_str(), "no-float-money");
+        assert_eq!(gate.enforces.len(), 2);
+        assert_eq!(gate.proven.to_string(), "2026-12-20");
+        assert_eq!(gate.written_proof, "A float was refused.");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_says_why() {
         assert_eq!(
-            recorded_decision(path, "---\nid: D-1\ndate: 2026-12-01\n---\n"),
+            recorded_decision("---\nid: D-1\ndate: 2026-12-01\n---\n"),
             Err("it has no decision id that soroe can read".to_string())
         );
         assert_eq!(
-            recorded_decision(
-                path,
-                "---\nid: D-0001\ndate: 2026-12-01\namended: soon\n---\n"
-            ),
+            recorded_decision("---\nid: D-0001\ndate: 2026-12-01\namended: soon\n---\n"),
             Err("its `amended` key is not a day".to_string())
         );
-        assert!(recorded_decision(path, "no front matter").is_err());
+        assert!(recorded_decision("no front matter").is_err());
+        assert_eq!(
+            recorded_gate("---\nid: g\nenforces: [D-0001]\nproven: soon\n---\n"),
+            Err("it has no `proven` key that soroe can read".to_string())
+        );
+        assert_eq!(
+            recorded_gate("---\nid: g\nenforces: D-0001\nproven: never\n---\n"),
+            Err("it has no `enforces` list that soroe can read".to_string())
+        );
     }
 }

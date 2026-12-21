@@ -35,6 +35,7 @@ pub struct Gate {
     pub enforces: AtLeastOne<DecisionId>,
     pub command: String,
     pub proven: Proof,
+    pub written_proof: String,
 }
 
 impl Gate {
@@ -61,6 +62,7 @@ mod tests {
             enforces: AtLeastOne::from_vec(vec![DecisionId::parse("D-0001").unwrap()]).unwrap(),
             command: "cargo test".to_string(),
             proven: Proof::parse(proof).unwrap(),
+            written_proof: String::new(),
         }
     }
 

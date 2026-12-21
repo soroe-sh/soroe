@@ -197,6 +197,7 @@ mod tests {
             .unwrap(),
             command: "cargo test".to_string(),
             proven: Proof::Never,
+            written_proof: String::new(),
         }
     }
 

@@ -8,6 +8,7 @@ use crate::domain::{
 
 pub(super) const DECISION: &str = "## Decision";
 const WHY: &str = "## Why";
+pub(super) const PROOF: &str = "## Proof";
 const CHECK: &str = "## Check";
 const DECISION_SECTIONS: [&str; 3] = [DECISION, WHY, CHECK];
 const GOAL: &str = "## Goal";
@@ -189,6 +190,7 @@ impl Record for Gate {
             enforces: enforces?,
             command: command?,
             proven: proven?,
+            written_proof: fields.text_under(PROOF),
         })
     }
 

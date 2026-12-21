@@ -9,7 +9,9 @@ mod intent_record;
 mod ticket_writing;
 mod tickets;
 
-pub use amendments::{AmendmentReview, KnowledgeHistory, Revisions, review_amendments};
+pub use amendments::{
+    AmendmentReview, KnowledgeAtRevision, KnowledgeHistory, Revisions, review_amendments,
+};
 pub use check::{
     Finding, KnowledgeSource, Location, Locations, NoAnswer, Reading, Report, SourceUnavailable,
     check,

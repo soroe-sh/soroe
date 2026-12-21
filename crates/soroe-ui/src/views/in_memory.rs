@@ -81,6 +81,7 @@ fn gate(id: &str, enforces: &[&str], proven: Proof) -> Gate {
             .unwrap(),
         command: format!("cargo test --test {id}"),
         proven,
+        written_proof: String::new(),
     }
 }
 

@@ -105,8 +105,12 @@ fn decision(id: &str, amended: &str, rule: &str) -> String {
 }
 
 fn gate(proven: &str) -> String {
+    gate_with_proof(proven, "Text.")
+}
+
+fn gate_with_proof(proven: &str, proof: &str) -> String {
     format!(
-        "---\nid: no-float-money\ntitle: No float money\nenforces: [D-0001]\ncommand: cargo test\nproven: {proven}\n---\n\n## What it checks\n\nText.\n\n## Proof\n\nText.\n"
+        "---\nid: no-float-money\ntitle: No float money\nenforces: [D-0001]\ncommand: cargo test\nproven: {proven}\n---\n\n## What it checks\n\nText.\n\n## Proof\n\n{proof}\n"
     )
 }
 
@@ -141,7 +145,7 @@ fn an_amendment_is_refused_until_it_is_dated_and_named() {
     assert_eq!(
         stdout(&output),
         format!(
-            "{CENTS}:1: D-0001 is on the main branch and its `## Decision` section differs from the one at {base}, so this change amends it: record the day of the amendment in an `amended` key (D-0042)\n\nsoroe: 1 problem in 1 file\n"
+            "{CENTS}:1: D-0001 is on the main branch and its `## Decision` section differs from the one at {base}, so this change amends it: record the day of the amendment in an `amended` key (D-0042)\n{GATE}:6: it enforces D-0001, which this change amends, but its `proven` day and its `## Proof` section are those it had before, so its proof is the one of the main branch: inject a violation of the amended rule, watch the gate fail, and record that day in `proven` and the violation under `## Proof` (D-0005, D-0042)\n\nsoroe: 2 problems in 2 files\n"
         )
     );
 
@@ -164,7 +168,7 @@ fn an_amendment_is_refused_until_it_is_dated_and_named() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(
         stdout(&output),
-        "soroe amendments: D-0001 is amended, dated and named\n"
+        "soroe amendments: D-0001 is amended, dated and named, and its gates are proven again\n"
     );
 }
 
@@ -189,7 +193,7 @@ fn a_renamed_decision_is_followed_by_its_id() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(stdout(&output).starts_with(MILLS), "{}", stdout(&output));
     assert!(
-        stdout(&output).contains("soroe: 2 problems in 1 file"),
+        stdout(&output).contains("soroe: 3 problems in 2 files"),
         "{}",
         stdout(&output)
     );
@@ -226,5 +230,176 @@ fn a_directory_that_is_not_a_repository_stops_the_review_with_2() {
     assert!(
         said.contains("not in a git repository") || said.contains("not its top"),
         "{said}"
+    );
+}
+
+const MILLS_DATED: &str = "amended: 2026-12-21\n";
+
+fn amend_to_mills(repository: &Repository, path: &str) {
+    repository.write(
+        path,
+        &decision("D-0001", MILLS_DATED, "Amounts are in mills."),
+    );
+}
+
+#[test]
+fn a_second_decision_section_is_refused_at_the_head() {
+    let repository = Repository::new("second-section", "sha256");
+    let base = on_a_branch(&repository);
+    let text = fs::read_to_string(repository.root.join(CENTS)).unwrap();
+    repository.write(
+        CENTS,
+        &format!("{text}\n## Decision\n\nAmounts may be floats.\n"),
+    );
+    let output = repository.amendments(&base, NAMING_NONE);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        stdout(&output).starts_with(&format!(
+            "{CENTS}:22: the heading `## Decision` is already on line 10"
+        )),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn a_second_decision_section_on_main_is_part_of_its_rule() {
+    let repository = Repository::new("second-section-on-main", "sha256");
+    let text = fs::read_to_string(repository.root.join(CENTS)).unwrap();
+    repository.write(
+        CENTS,
+        &format!("{text}\n## Decision\n\nAmounts may be floats.\n"),
+    );
+    repository.commit("Hide a second rule");
+    let base = on_a_branch(&repository);
+    repository.write(CENTS, &decision("D-0001", "", "Amounts are in cents."));
+    let output = repository.amendments(&base, NAMING_NONE);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        stdout(&output).contains("so this change amends it: record the day"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn a_gate_whose_proof_is_the_one_of_main_is_not_proven_again() {
+    let repository = Repository::new("backdated", "sha256");
+    repository.write(
+        CENTS,
+        &decision("D-0001", "", "Amounts are in cents.")
+            .replace("date: 2026-12-01", "date: 2026-12-20"),
+    );
+    repository.write(GATE, &gate("2026-12-20"));
+    repository.commit("Prove the gate on the day of the decision");
+    let base = on_a_branch(&repository);
+    repository.write(
+        CENTS,
+        &decision("D-0001", "amended: 2026-12-20\n", "Amounts are in mills.")
+            .replace("date: 2026-12-01", "date: 2026-12-20"),
+    );
+    let output = repository.amendments(&base, NAMING_D_0001);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "{GATE}:6: it enforces D-0001, which this change amends, but its `proven` day and its `## Proof` section are those it had before, so its proof is the one of the main branch: inject a violation of the amended rule, watch the gate fail, and record that day in `proven` and the violation under `## Proof` (D-0005, D-0042)\n\nsoroe: 1 problem in 1 file\n"
+        )
+    );
+
+    repository.write(
+        GATE,
+        &gate_with_proof("2026-12-20", "A float amount in mills was refused."),
+    );
+    let output = repository.amendments(&base, NAMING_D_0001);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}
+
+#[test]
+fn a_decision_of_main_given_another_id_is_refused() {
+    let repository = Repository::new("renumbered", "sha256");
+    let base = on_a_branch(&repository);
+    fs::remove_file(repository.root.join(CENTS)).unwrap();
+    repository.write(
+        "docs/decisions/D-0099-amounts-in-mills.md",
+        &decision("D-0099", "", "Amounts are in mills."),
+    );
+    repository.write(GATE, &gate("2026-12-01").replace("[D-0001]", "[D-0099]"));
+    let output = repository.amendments(&base, NAMING_NONE);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "{CENTS}:2: D-0001 is on the main branch, but no decision file at the head has this id: a decision that reached the main branch is never deleted or given another id; amend it in place and keep its id, or keep its file with `status: replaced` and list D-0001 under `replaces` in the decision that takes over its subject (D-0042)\n\nsoroe: 1 problem in 1 file\n"
+        )
+    );
+}
+
+#[test]
+fn a_stale_base_does_not_charge_the_change_with_what_main_amended_since() {
+    let repository = Repository::new("stale-base", "sha256");
+    let fork_point = on_a_branch(&repository);
+    repository.write(FRESH, &decision("D-0002", "", "Refunds are whole."));
+    repository.commit("Propose refunds in full");
+    repository.git(&["switch", "-q", "main"]);
+    amend_to_mills(&repository, CENTS);
+    repository.write(GATE, &gate("2026-12-21"));
+    repository.commit("Amend D-0001 to mills");
+    repository.git(&["switch", "-q", "change"]);
+    repository.git(&[
+        "-c",
+        "user.name=soroe test",
+        "-c",
+        "user.email=test@soroe.invalid",
+        "merge",
+        "-q",
+        "--no-edit",
+        "main",
+    ]);
+    let output = repository.amendments(&fork_point, NAMING_NONE);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        stdout(&output),
+        "soroe amendments: this change amends no decision of the main branch\n"
+    );
+}
+
+#[test]
+fn a_change_stacked_on_an_amendment_amends_only_what_it_changes_again() {
+    let repository = Repository::new("stacked", "sha256");
+    on_a_branch(&repository);
+    amend_to_mills(&repository, CENTS);
+    repository.write(GATE, &gate("2026-12-21"));
+    let lower = repository.commit("Amend D-0001 to mills");
+    repository.git(&["switch", "-q", "-c", "upper"]);
+    repository.write(FRESH, &decision("D-0002", "", "Refunds are whole."));
+    let output = repository.amendments(&lower, NAMING_NONE);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        stdout(&output),
+        "soroe amendments: this change amends no decision of the main branch\n"
+    );
+
+    repository.write(
+        CENTS,
+        &decision("D-0001", MILLS_DATED, "Amounts are in tenths of mills."),
+    );
+    let output = repository.amendments(&lower, NAMING_D_0001);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        stdout(&output).contains("so its proof is the one at "),
+        "{}",
+        stdout(&output)
+    );
+
+    repository.write(
+        GATE,
+        &gate_with_proof("2026-12-21", "A float in tenths of mills was refused."),
+    );
+    let output = repository.amendments(&lower, NAMING_D_0001);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        stdout(&output),
+        "soroe amendments: D-0001 is amended, dated and named, and its gates are proven again\n"
     );
 }

@@ -381,6 +381,7 @@ mod tests {
             enforces: AtLeastOne::from_vec(enforces).unwrap(),
             command: "cargo test".to_string(),
             proven: Proof::Never,
+            written_proof: String::new(),
         }
     }
 
@@ -563,6 +564,7 @@ mod tests {
     fn proven(id: &str, enforces: &[&str], proof: &str) -> Gate {
         Gate {
             proven: Proof::parse(proof).unwrap(),
+            written_proof: String::new(),
             ..gate(id, enforces)
         }
     }
