@@ -8,7 +8,7 @@ use soroe_core::application::contexts_of;
 use soroe_core::domain::Context;
 use soroe_core::domain::RepositoryPath;
 
-use super::no_answer::no_answer;
+use super::answers::no_answer;
 use super::{Arguments, Tool, ToolDefinition, ToolResult};
 
 const PATHS: &str = "paths";
@@ -76,7 +76,7 @@ fn paths_in(arguments: &Map<String, Value>) -> Result<Vec<RepositoryPath>, ToolR
         .map(|text| {
             RepositoryPath::parse(text).map_err(|refusal| {
                 ToolResult::refusal(format!(
-                    "`{text}` is not a path in the repository: {refusal}. Give paths relative to the repository root, such as `crates/soroe-core/src/lib.rs`."
+                    "`{text}` is not a path in the repository: {refusal}. An example of a path is `crates/soroe-core/src/lib.rs`."
                 ))
             })
         })
@@ -166,7 +166,7 @@ A decision listed here is in force: follow it. Read one in full with `read_decis
         assert!(result.is_error);
         assert_eq!(
             result.text,
-            "`../secrets` is not a path in the repository: it leaves the repository through `..`. Give paths relative to the repository root, such as `crates/soroe-core/src/lib.rs`."
+            "`../secrets` is not a path in the repository: it leaves the repository through `..`. An example of a path is `crates/soroe-core/src/lib.rs`."
         );
     }
 

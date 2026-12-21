@@ -5,7 +5,7 @@ use soroe_core::application::KnowledgeSource;
 use soroe_core::application::Report;
 use soroe_core::application::check;
 
-use super::no_answer::{counted, findings_as_json, listed, unavailable};
+use super::answers::{counted, findings_as_json, listed, unavailable};
 use super::{Arguments, Tool, ToolDefinition, ToolResult};
 
 pub struct CheckKnowledge<'a, S> {

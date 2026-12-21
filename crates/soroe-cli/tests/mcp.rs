@@ -1,14 +1,17 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::thread;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 const MODERN: &str = "2026-07-28";
+const PATIENCE: Duration = Duration::from_secs(20);
 
 struct Scratch {
     root: PathBuf,
@@ -332,4 +335,79 @@ fn nothing_but_protocol_messages_reaches_standard_output() {
     assert_eq!(session.exit_code, Some(0));
     assert_eq!(session.answers.len(), 1);
     assert_eq!(session.answers[0]["error"]["code"], json!(-32700));
+}
+
+struct OpenSession {
+    child: Child,
+    input: ChildStdin,
+    lines: Receiver<String>,
+}
+
+impl OpenSession {
+    fn start(scratch: &Scratch) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_soroe"))
+            .args(["mcp", "--root", scratch.root.to_str().unwrap()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take().unwrap();
+        let output = child.stdout.take().unwrap();
+        let (sender, lines) = channel();
+        thread::spawn(move || {
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            child,
+            input,
+            lines,
+        }
+    }
+
+    fn ask(&mut self, line: &str) -> Value {
+        writeln!(self.input, "{line}").unwrap();
+        self.input.flush().unwrap();
+        match self.lines.recv_timeout(PATIENCE) {
+            Ok(answer) => serde_json::from_str(&answer).unwrap(),
+            Err(RecvTimeoutError::Timeout) => {
+                panic!("no answer within {PATIENCE:?} while standard input was open")
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                panic!("the server closed standard output without an answer")
+            }
+        }
+    }
+}
+
+impl Drop for OpenSession {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn an_answer_arrives_before_standard_input_closes_and_each_call_reads_the_files_again() {
+    let scratch = Scratch::new("open");
+    let mut session = OpenSession::start(&scratch);
+
+    let first = session.ask(&call(1, "read_decision", json!({ "id": "D-0001" })));
+    assert_eq!(first["id"], json!(1));
+    assert_eq!(first["result"]["isError"], json!(false));
+    assert!(text_of(&first["result"]).contains("Every surface goes through the core."));
+
+    scratch.write(
+        "docs/decisions/D-0001-one-write-path.md",
+        "---\nid: D-0001\ntitle: One write path\nstatus: accepted\nscope: cross-cutting\norigin: stated\ndate: 2026-12-20\n---\n\n# D-0001: One write path\n\n## Decision\n\nEvery surface goes through the changed core.\n\n## Why\n\nThe rules live in one place.\n\n## Check\n\nThe gate `layering`.\n",
+    );
+
+    let second = session.ask(&call(2, "read_decision", json!({ "id": "D-0001" })));
+    assert_eq!(second["id"], json!(2));
+    assert_eq!(second["result"]["isError"], json!(false));
+    assert!(text_of(&second["result"]).contains("Every surface goes through the changed core."));
 }

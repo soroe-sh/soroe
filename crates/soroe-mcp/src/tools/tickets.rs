@@ -9,7 +9,7 @@ use soroe_core::application::tickets_by_status;
 use soroe_core::domain::Ticket;
 use soroe_core::domain::TicketStatus;
 
-use super::no_answer::no_answer;
+use super::answers::no_answer;
 use super::{Arguments, Tool, ToolDefinition, ToolResult};
 
 const STATUS: &str = "status";

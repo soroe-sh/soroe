@@ -161,18 +161,51 @@ fn the_mcp_server_reaches_knowledge_only_through_the_application() {
     assert_respected(&SURFACE_WITHOUT_A_COMPOSITION_ROOT, None);
 }
 
+fn key_segments(key: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    for character in key.chars() {
+        match (quote, character) {
+            (Some(open), _) if character == open => quote = None,
+            (Some(_), _) => current.push(character),
+            (None, '\'' | '"') => quote = Some(character),
+            (None, '.') => segments.push(std::mem::take(&mut current).trim().to_string()),
+            (None, _) => current.push(character),
+        }
+    }
+    segments.push(current.trim().to_string());
+    segments
+}
+
+fn is_dependency_path(segments: &[String]) -> bool {
+    let is_kind = |segment: Option<&String>| {
+        segment.is_some_and(|name| DEPENDENCY_TABLES.contains(&name.as_str()))
+    };
+    is_kind(segments.first())
+        || (segments.first().map(String::as_str) == Some("target") && is_kind(segments.get(2)))
+}
+
 fn dependency_tables_in(manifest: &str) -> Vec<String> {
-    manifest
-        .lines()
-        .map(str::trim)
-        .filter_map(|line| line.strip_prefix('[')?.strip_suffix(']'))
-        .filter(|table| {
-            DEPENDENCY_TABLES
-                .iter()
-                .any(|kind| *table == *kind || table.ends_with(&format!(".{kind}")))
-        })
-        .map(str::to_string)
-        .collect()
+    let mut found = Vec::new();
+    let mut table: Vec<String> = Vec::new();
+    for line in manifest.lines().map(str::trim) {
+        if let Some(header) = line.strip_prefix('[') {
+            let header = header.trim_start_matches('[');
+            let header = header.split(']').next().unwrap_or_default();
+            table = key_segments(header);
+            if is_dependency_path(&table) {
+                found.push(header.trim().to_string());
+            }
+        } else if let Some((key, _)) = line.split_once('=') {
+            let mut path = table.clone();
+            path.extend(key_segments(key));
+            if !is_dependency_path(&table) && is_dependency_path(&path) {
+                found.push(key.trim().to_string());
+            }
+        }
+    }
+    found
 }
 
 #[test]
@@ -194,6 +227,36 @@ fn a_dependency_table_is_found_in_a_manifest() {
         ["dependencies", "target.'cfg(unix)'.dev-dependencies"]
     );
     assert!(dependency_tables_in("[package]\n[lints]\n").is_empty());
+}
+
+#[test]
+fn every_form_of_a_dependency_table_is_found() {
+    let forms = [
+        "[dependencies]\n",
+        "[dev-dependencies]\n",
+        "[build-dependencies]\n",
+        "[dependencies.serde_json]\nversion = \"1\"\n",
+        "[dev-dependencies.serde_json]\n",
+        "[build-dependencies.cc]\n",
+        "[target.'cfg(unix)'.dependencies]\n",
+        "[target.'cfg(unix)'.dependencies.foo]\n",
+        "[target.x86_64-unknown-linux-gnu.build-dependencies.foo]\n",
+        "[target.\"cfg(any(unix, windows))\".dev-dependencies]\n",
+        "[ dependencies . serde_json ]\n",
+        "dependencies.serde_json = \"1\"\n",
+        "dependencies = { serde_json = \"1\" }\n",
+        "[target.'cfg(unix)']\ndependencies.foo = \"1\"\n",
+        "[target.'cfg(unix)']\ndev-dependencies = {}\n",
+    ];
+    for form in forms {
+        assert_eq!(dependency_tables_in(form).len(), 1, "{form}");
+    }
+}
+
+#[test]
+fn a_manifest_without_a_dependency_table_is_clean() {
+    let manifest = "[package]\nname = \"dependencies\"\ndescription = \"[dependencies]\"\n[lints.rust]\nunsafe_code = \"forbid\"\n[target.'cfg(unix)'.lints]\n[features]\ndependencies = []\n";
+    assert!(dependency_tables_in(manifest).is_empty());
 }
 
 #[test]
