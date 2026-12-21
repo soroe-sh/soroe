@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use soroe_core::application::{self, Report, SourceUnavailable};
-use soroe_core::infrastructure::{KnowledgeFiles, StandardInput};
+use soroe_core::infrastructure::{KnowledgeFiles, StandardInput, SystemClock};
 
 use arguments::Command;
 use presentation::Outcome;
@@ -45,6 +45,22 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
         Command::Gates(root) => presentation::gates(&report_on(root)?),
         Command::Board(root) => presentation::board(&report_on(root)?),
         Command::Intent => presentation::intent(&application::check_intent_record(&StandardInput)?),
+        Command::NewTicket { root, draft } => {
+            let files = KnowledgeFiles::at(root);
+            let created = application::open_ticket(&files, &SystemClock, &files, draft.clone());
+            presentation::ticket_created(created)?
+        }
+        Command::TicketStatus {
+            root,
+            ticket,
+            status,
+            reason,
+        } => {
+            let files = KnowledgeFiles::at(root);
+            let recorded =
+                application::change_ticket_status(&files, &files, ticket, *status, reason.clone());
+            presentation::ticket_status(recorded)?
+        }
         Command::Version => presentation::version(soroe_core::VERSION),
         Command::Help => presentation::help(arguments::USAGE),
     })

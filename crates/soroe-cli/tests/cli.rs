@@ -201,3 +201,326 @@ fn exits_with_2_when_intent_is_given_a_root() {
     let output = soroe(&["intent", "--root", "."]);
     assert_eq!(output.status.code(), Some(2));
 }
+
+struct Scratch {
+    root: std::path::PathBuf,
+}
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("soroe-cli-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let scratch = Self { root };
+        scratch.write(
+            "docs/scopes/cross-cutting.md",
+            "---\nid: cross-cutting\ntitle: Cross-cutting\nowners: [ana]\npaths: [\"**\"]\n---\n",
+        );
+        scratch.write(
+            "docs/decisions/D-0001-one-write-path.md",
+            "---\nid: D-0001\ntitle: One write path\nstatus: accepted\nscope: cross-cutting\norigin: stated\ndate: 2026-12-20\n---\n\n## Decision\n\nText.\n\n## Why\n\nText.\n\n## Check\n\nText.\n",
+        );
+        std::fs::create_dir_all(scratch.root.join("docs/gates")).unwrap();
+        scratch.write(
+            "docs/tickets/T-0001-first.md",
+            &ticket_file("T-0001", "First", "done"),
+        );
+        scratch.write(
+            "docs/tickets/T-0005-fifth.md",
+            &ticket_file("T-0005", "Fifth", "todo"),
+        );
+        scratch
+    }
+
+    fn root(&self) -> &str {
+        self.root.to_str().unwrap()
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let path = self.root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn read(&self, path: &str) -> String {
+        std::fs::read_to_string(self.root.join(path)).unwrap()
+    }
+
+    fn ticket_files(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(self.root.join("docs/tickets"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn soroe(&self, arguments: &[&str]) -> Output {
+        let mut all = arguments.to_vec();
+        all.extend(["--root", self.root()]);
+        soroe(&all)
+    }
+
+    fn new_ticket(&self, extra: &[&str]) -> Output {
+        let mut arguments = vec![
+            "ticket",
+            "new",
+            "--title",
+            "Write tickets: through the core",
+            "--scope",
+            "cross-cutting",
+            "--goal",
+            "Let soroe write tickets.",
+            "--done-when",
+            "One command creates a ticket.",
+            "--done-when",
+            "What it writes passes `soroe check`.",
+        ];
+        arguments.extend(extra);
+        self.soroe(&arguments)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn ticket_file(id: &str, title: &str, status: &str) -> String {
+    format!(
+        "---\nid: {id}\ntitle: {title}\nstatus: {status}\nscope: cross-cutting\ndate: 2026-12-20\n---\n\n# {id}: {title}\n\n## Goal\n\nText.\n\n## Done when\n\n- Text.\n"
+    )
+}
+
+fn assert_clean(scratch: &Scratch) {
+    let check = scratch.soroe(&["check"]);
+    assert_eq!(check.status.code(), Some(0), "{}", stdout(&check));
+}
+
+#[test]
+fn a_new_ticket_takes_the_number_after_the_highest_and_passes_the_check() {
+    let scratch = Scratch::new("ticket-new");
+
+    let output = scratch.new_ticket(&["--decisions", "D-0001", "--after", "T-0001,T-0005"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    assert_eq!(
+        stdout(&output),
+        "soroe ticket: T-0006 created in docs/tickets/T-0006-write-tickets-through-the-core.md\n"
+    );
+    let text = scratch.read("docs/tickets/T-0006-write-tickets-through-the-core.md");
+    assert!(
+        text.starts_with("---\nid: T-0006\ntitle: \"Write tickets: through the core\"\nstatus: todo\nscope: cross-cutting\ndate: "),
+        "{text}"
+    );
+    assert!(
+        text.contains("decisions: [D-0001]\nafter: [T-0001, T-0005]\n---\n"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("## Done when\n\n- One command creates a ticket.\n- What it writes passes `soroe check`.\n"),
+        "{text}"
+    );
+    assert_clean(&scratch);
+    let board = scratch.soroe(&["board"]);
+    assert!(
+        stdout(&board)
+            .contains("To do (2)\n  T-0005  Fifth\n  T-0006  Write tickets: through the core\n"),
+        "{}",
+        stdout(&board)
+    );
+}
+
+#[test]
+fn a_new_ticket_pointing_at_what_does_not_exist_is_refused_and_not_written() {
+    for (name, extra, message) in [
+        (
+            "unknown-scope",
+            &["--scope", "invoicing"][..],
+            "T-0006: `invoicing` is not a scope",
+        ),
+        (
+            "unknown-decision",
+            &["--decisions", "D-0042"],
+            "T-0006: it names `D-0042`, which does not exist",
+        ),
+        (
+            "unknown-after",
+            &["--after", "T-0042"],
+            "T-0006: it comes after `T-0042`, which does not exist",
+        ),
+    ] {
+        let scratch = Scratch::new(name);
+        let mut arguments = vec![
+            "ticket",
+            "new",
+            "--title",
+            "Refused",
+            "--goal",
+            "Nothing.",
+            "--done-when",
+            "Never.",
+        ];
+        if !extra.contains(&"--scope") {
+            arguments.extend(["--scope", "cross-cutting"]);
+        }
+        arguments.extend(extra);
+
+        let output = scratch.soroe(&arguments);
+
+        assert_eq!(output.status.code(), Some(1), "{name}: {}", stdout(&output));
+        assert!(
+            stdout(&output).contains(message),
+            "{name}: {}",
+            stdout(&output)
+        );
+        assert_eq!(
+            scratch.ticket_files(),
+            ["T-0001-first.md", "T-0005-fifth.md"],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_ticket_is_not_written_into_knowledge_that_has_problems() {
+    let scratch = Scratch::new("unsound");
+    scratch.write("docs/decisions/notes.txt", "notes");
+
+    let output = scratch.new_ticket(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stdout(&output).contains("only Markdown knowledge files belong in this directory"),
+        "{}",
+        stdout(&output)
+    );
+    assert_eq!(
+        scratch.ticket_files(),
+        ["T-0001-first.md", "T-0005-fifth.md"]
+    );
+}
+
+#[test]
+fn a_status_change_rewrites_only_the_status_line() {
+    let scratch = Scratch::new("ticket-status");
+    let before = scratch.read("docs/tickets/T-0005-fifth.md");
+
+    let output = scratch.soroe(&["ticket", "status", "T-0005", "in-progress"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    assert_eq!(
+        stdout(&output),
+        "soroe ticket: T-0005 is now in-progress in docs/tickets/T-0005-fifth.md\n"
+    );
+    assert_eq!(
+        scratch.read("docs/tickets/T-0005-fifth.md"),
+        before.replace("status: todo\n", "status: in-progress\n")
+    );
+    assert_clean(&scratch);
+    let board = scratch.soroe(&["board"]);
+    assert!(
+        stdout(&board).contains("In progress (1)\n  T-0005  Fifth\n"),
+        "{}",
+        stdout(&board)
+    );
+}
+
+#[test]
+fn abandoning_keeps_the_reason_and_passes_the_check() {
+    let scratch = Scratch::new("ticket-abandon");
+
+    let output = scratch.soroe(&[
+        "ticket",
+        "status",
+        "T-0005",
+        "abandoned",
+        "--reason",
+        "Superseded by T-0001.",
+    ]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    assert!(
+        scratch
+            .read("docs/tickets/T-0005-fifth.md")
+            .ends_with("- Text.\n\n## Why abandoned\n\nSuperseded by T-0001.\n")
+    );
+    assert_clean(&scratch);
+}
+
+#[test]
+fn abandoning_without_a_reason_is_refused() {
+    let scratch = Scratch::new("ticket-no-reason");
+    let before = scratch.read("docs/tickets/T-0005-fifth.md");
+
+    let output = scratch.soroe(&["ticket", "status", "T-0005", "abandoned"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stdout(&output).contains("a ticket is abandoned with its reason"),
+        "{}",
+        stdout(&output)
+    );
+    assert_eq!(scratch.read("docs/tickets/T-0005-fifth.md"), before);
+}
+
+#[test]
+fn an_abandoned_ticket_is_not_reopened() {
+    let scratch = Scratch::new("ticket-reopen");
+    scratch.soroe(&["ticket", "status", "T-0005", "abandoned", "--reason", "No."]);
+    let before = scratch.read("docs/tickets/T-0005-fifth.md");
+
+    let output = scratch.soroe(&["ticket", "status", "T-0005", "todo"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stdout(&output).contains("an abandoned ticket stays abandoned"),
+        "{}",
+        stdout(&output)
+    );
+    assert_eq!(scratch.read("docs/tickets/T-0005-fifth.md"), before);
+}
+
+#[test]
+fn an_unknown_ticket_is_refused() {
+    let scratch = Scratch::new("ticket-unknown");
+
+    let output = scratch.soroe(&["ticket", "status", "T-0042", "done"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stdout(&output).contains("there is no ticket T-0042"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn an_unknown_status_is_a_usage_error() {
+    let scratch = Scratch::new("ticket-bad-status");
+
+    let output = scratch.soroe(&["ticket", "status", "T-0005", "doing"]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("unknown status `doing`"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn a_ticket_cannot_be_written_into_a_repository_that_cannot_be_read() {
+    let missing = std::env::temp_dir().join(format!("soroe-cli-{}-nowhere", std::process::id()));
+
+    let output = soroe(&[
+        "ticket",
+        "status",
+        "T-0001",
+        "done",
+        "--root",
+        missing.to_str().unwrap(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(2));
+}

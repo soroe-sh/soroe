@@ -1,5 +1,9 @@
 use std::path::PathBuf;
 
+use soroe_core::domain::{
+    AtLeastOne, DecisionId, ScopeId, TextLine, TicketDraft, TicketId, TicketStatus,
+};
+
 pub const USAGE: &str = "\
 soroe keeps a team's decisions aligned with what its agents do.
 
@@ -9,13 +13,23 @@ Usage:
   soroe board [--root <dir>]   List the tickets by status
   soroe intent                 Check that a pull request description, read on standard
                                input, carries the intent record
+  soroe ticket new --title <text> --scope <scope id> --goal <text>
+                   --done-when <text> [--done-when <text> ...]
+                   [--decisions <ids>] [--after <ids>] [--root <dir>]
+                               Write a new ticket with the next free number. Each
+                               `--done-when` is one condition. `<ids>` are separated
+                               by commas, and the option can be repeated
+  soroe ticket status <ticket id> <status> [--reason <text>] [--root <dir>]
+                               Change the status of a ticket. `abandoned` needs a
+                               `--reason`, which is kept under `## Why abandoned`
   soroe --version
   soroe --help
 
 `--root` is the repository to read. It defaults to the current directory.
 
-Exit codes: 0 when everything holds, 1 when a problem was found, 2 when the command could
-not run: a usage error, an unreadable repository or unreadable standard input.";
+Exit codes: 0 when everything holds, 1 when a problem was found or a rule refused the
+change, 2 when the command could not run: a usage error, an unreadable or unwritable
+repository or unreadable standard input.";
 
 const CURRENT_DIRECTORY: &str = ".";
 
@@ -25,6 +39,16 @@ pub enum Command {
     Gates(PathBuf),
     Board(PathBuf),
     Intent,
+    NewTicket {
+        root: PathBuf,
+        draft: TicketDraft,
+    },
+    TicketStatus {
+        root: PathBuf,
+        ticket: TicketId,
+        status: TicketStatus,
+        reason: Option<TextLine>,
+    },
     Version,
     Help,
 }
@@ -40,6 +64,7 @@ pub fn parse(words: &[String]) -> Result<Command, String> {
                 Err(format!("unexpected argument `{other}` after `{name}`"))
             });
         }
+        "ticket" => return ticket(&mut words),
         "check" => Command::Check,
         "gates" => Command::Gates,
         "board" => Command::Board,
@@ -58,6 +83,132 @@ pub fn parse(words: &[String]) -> Result<Command, String> {
         }
     }
     Ok(command_on(root))
+}
+
+fn ticket<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, String> {
+    match words.next() {
+        Some("new") => new_ticket(words),
+        Some("status") => ticket_status(words),
+        Some(other) => Err(format!(
+            "unknown command `ticket {other}`: use `ticket new` or `ticket status`"
+        )),
+        None => Err("`ticket` needs `new` or `status`".into()),
+    }
+}
+
+#[derive(Default)]
+struct NewTicketOptions {
+    root: Option<PathBuf>,
+    title: Option<TextLine>,
+    scope: Option<ScopeId>,
+    goal: Option<TextLine>,
+    done_when: Vec<TextLine>,
+    decisions: Vec<DecisionId>,
+    after: Vec<TicketId>,
+}
+
+fn new_ticket<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, String> {
+    let mut options = NewTicketOptions::default();
+    while let Some(option) = words.next() {
+        let value = words
+            .next()
+            .ok_or_else(|| format!("`{option}` needs a value"))?;
+        match option {
+            "--root" => once(&mut options.root, option, PathBuf::from(value))?,
+            "--title" => once(&mut options.title, option, text_line(option, value)?)?,
+            "--scope" => once(&mut options.scope, option, scope_id(value)?)?,
+            "--goal" => once(&mut options.goal, option, text_line(option, value)?)?,
+            "--done-when" => options.done_when.push(text_line(option, value)?),
+            "--decisions" => options.decisions.extend(ids(value, decision_id)?),
+            "--after" => options.after.extend(ids(value, ticket_id)?),
+            other => return Err(format!("unexpected argument `{other}` after `ticket new`")),
+        }
+    }
+    let draft = TicketDraft {
+        title: options.title.ok_or_else(|| needs("--title"))?,
+        scope: options.scope.ok_or_else(|| needs("--scope"))?,
+        goal: options.goal.ok_or_else(|| needs("--goal"))?,
+        done_when: AtLeastOne::from_vec(options.done_when).ok_or_else(|| needs("--done-when"))?,
+        decisions: options.decisions,
+        after: options.after,
+    };
+    Ok(Command::NewTicket {
+        root: options
+            .root
+            .unwrap_or_else(|| PathBuf::from(CURRENT_DIRECTORY)),
+        draft,
+    })
+}
+
+fn ticket_status<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, String> {
+    let ticket = words
+        .next()
+        .ok_or_else(|| "`ticket status` needs a ticket id and a status".to_string())
+        .and_then(ticket_id)?;
+    let status = words.next().ok_or_else(|| {
+        format!(
+            "`ticket status` needs a status: use {}",
+            TicketStatus::CHOICES
+        )
+    })?;
+    let status = TicketStatus::parse(status)
+        .ok_or_else(|| format!("unknown status `{status}`: use {}", TicketStatus::CHOICES))?;
+    let mut root = None;
+    let mut reason = None;
+    while let Some(option) = words.next() {
+        let value = words
+            .next()
+            .ok_or_else(|| format!("`{option}` needs a value"))?;
+        match option {
+            "--root" => once(&mut root, option, PathBuf::from(value))?,
+            "--reason" => once(&mut reason, option, text_line(option, value)?)?,
+            other => {
+                return Err(format!(
+                    "unexpected argument `{other}` after `ticket status`"
+                ));
+            }
+        }
+    }
+    Ok(Command::TicketStatus {
+        root: root.unwrap_or_else(|| PathBuf::from(CURRENT_DIRECTORY)),
+        ticket,
+        status,
+        reason,
+    })
+}
+
+fn once<T>(slot: &mut Option<T>, option: &str, value: T) -> Result<(), String> {
+    if slot.is_some() {
+        return Err(format!("`{option}` is given twice"));
+    }
+    *slot = Some(value);
+    Ok(())
+}
+
+fn needs(option: &str) -> String {
+    format!("`ticket new` needs `{option}`")
+}
+
+fn text_line(option: &str, text: &str) -> Result<TextLine, String> {
+    TextLine::parse(text).ok_or_else(|| format!("`{option}` needs one line of text"))
+}
+
+fn scope_id(text: &str) -> Result<ScopeId, String> {
+    ScopeId::parse(text).ok_or_else(|| {
+        format!("`{text}` is not a scope id: use lowercase letters, digits and hyphens")
+    })
+}
+
+fn decision_id(text: &str) -> Result<DecisionId, String> {
+    DecisionId::parse(text).ok_or_else(|| format!("`{text}` is not a decision id: write `D-0000`"))
+}
+
+fn ticket_id(text: &str) -> Result<TicketId, String> {
+    TicketId::parse(text).ok_or_else(|| format!("`{text}` is not a ticket id: write `T-0000`"))
+}
+
+fn ids<T>(text: &str, parse: fn(&str) -> Result<T, String>) -> Result<Vec<T>, String> {
+    text.split(',').map(|id| parse(id.trim())).collect()
 }
 
 #[cfg(test)]
@@ -85,6 +236,158 @@ mod tests {
             Ok(Command::Board(PathBuf::from(".")))
         );
         assert_eq!(parse(&words(&["intent"])), Ok(Command::Intent));
+    }
+
+    #[test]
+    fn parses_a_new_ticket() {
+        let command = parse(&words(&[
+            "ticket",
+            "new",
+            "--title",
+            "Write tickets",
+            "--scope",
+            "cross-cutting",
+            "--goal",
+            "Let soroe write them.",
+            "--done-when",
+            "One.",
+            "--done-when",
+            "Two.",
+            "--decisions",
+            "D-0009, D-0029",
+            "--after",
+            "T-0008",
+            "--after",
+            "T-0007",
+            "--root",
+            "/repo",
+        ]));
+        let Ok(Command::NewTicket { root, draft }) = command else {
+            panic!("{command:?}");
+        };
+        assert_eq!(root, PathBuf::from("/repo"));
+        assert_eq!(draft.title.as_str(), "Write tickets");
+        assert_eq!(draft.done_when.as_slice().len(), 2);
+        assert_eq!(draft.decisions.len(), 2);
+        let after: Vec<&str> = draft.after.iter().map(|id| id.as_str()).collect();
+        assert_eq!(after, ["T-0008", "T-0007"]);
+    }
+
+    #[test]
+    fn parses_a_status_change() {
+        assert_eq!(
+            parse(&words(&[
+                "ticket",
+                "status",
+                "T-0009",
+                "abandoned",
+                "--reason",
+                "Superseded."
+            ])),
+            Ok(Command::TicketStatus {
+                root: PathBuf::from("."),
+                ticket: TicketId::parse("T-0009").unwrap(),
+                status: TicketStatus::Abandoned,
+                reason: TextLine::parse("Superseded."),
+            })
+        );
+    }
+
+    #[test]
+    fn refuses_a_ticket_command_that_is_incomplete_or_malformed() {
+        let complete = [
+            "ticket",
+            "new",
+            "--title",
+            "T",
+            "--scope",
+            "s",
+            "--goal",
+            "G",
+            "--done-when",
+            "D",
+        ];
+        assert!(parse(&words(&complete)).is_ok());
+        for wrong in [
+            &["ticket"][..],
+            &["ticket", "close"],
+            &[
+                "ticket", "new", "--title", "T", "--scope", "s", "--goal", "G",
+            ],
+            &[
+                "ticket",
+                "new",
+                "--title",
+                "T",
+                "--title",
+                "U",
+                "--scope",
+                "s",
+                "--goal",
+                "G",
+                "--done-when",
+                "D",
+            ],
+            &[
+                "ticket",
+                "new",
+                "--title",
+                " ",
+                "--scope",
+                "s",
+                "--goal",
+                "G",
+                "--done-when",
+                "D",
+            ],
+            &[
+                "ticket",
+                "new",
+                "--title",
+                "T",
+                "--scope",
+                "Billing",
+                "--goal",
+                "G",
+                "--done-when",
+                "D",
+            ],
+            &[
+                "ticket",
+                "new",
+                "--title",
+                "T",
+                "--scope",
+                "s",
+                "--goal",
+                "G",
+                "--done-when",
+                "D",
+                "--decisions",
+                "D-1",
+            ],
+            &[
+                "ticket",
+                "new",
+                "--title",
+                "T",
+                "--scope",
+                "s",
+                "--goal",
+                "G",
+                "--done-when",
+                "D",
+                "--after",
+            ],
+            &["ticket", "status"],
+            &["ticket", "status", "T-0009"],
+            &["ticket", "status", "T-9", "done"],
+            &["ticket", "status", "T-0009", "doing"],
+            &["ticket", "status", "T-0009", "done", "--fast", "x"],
+            &["ticket", "status", "T-0009", "abandoned", "--reason"],
+        ] {
+            assert!(parse(&words(wrong)).is_err(), "{wrong:?}");
+        }
     }
 
     #[test]

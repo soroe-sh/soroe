@@ -70,6 +70,22 @@ pub fn parse(text: &str) -> Result<Document, ParseError> {
     ))
 }
 
+pub fn written_value(text: &str) -> Option<String> {
+    if parse_scalar(text).as_deref() == Ok(text) {
+        return Some(text.to_string());
+    }
+    let quoted = format!("\"{text}\"");
+    (parse_scalar(&quoted).as_deref() == Ok(text)).then_some(quoted)
+}
+
+pub fn written_list(items: &[&str]) -> Option<String> {
+    let written = items
+        .iter()
+        .map(|item| written_value(item))
+        .collect::<Option<Vec<String>>>()?;
+    Some(format!("[{}]", written.join(", ")))
+}
+
 fn error(line: usize, message: impl Into<String>) -> ParseError {
     ParseError {
         line,
@@ -258,6 +274,42 @@ mod tests {
         let error = refusal("---\nid: a\nid: b\n---\n");
         assert_eq!(error.line, 3);
         assert!(error.message.contains("appears twice"), "{error}");
+    }
+
+    #[test]
+    fn writes_a_value_plain_when_it_can_and_quoted_when_it_must() {
+        assert_eq!(
+            written_value("Let soroe write tickets").as_deref(),
+            Some("Let soroe write tickets")
+        );
+        assert_eq!(
+            written_value("Storage: one repository").as_deref(),
+            Some("\"Storage: one repository\"")
+        );
+        assert_eq!(written_value("a, b").as_deref(), Some("\"a, b\""));
+        assert_eq!(written_value("Say \"hi\"").as_deref(), Some("Say \"hi\""));
+        assert_eq!(written_value("\"quoted\" first"), None);
+        assert_eq!(written_value("Storage: \"one\""), None);
+        assert_eq!(
+            written_list(&["D-0009", "D-0029"]).as_deref(),
+            Some("[D-0009, D-0029]")
+        );
+    }
+
+    #[test]
+    fn what_is_written_reads_back_as_it_was() {
+        for text in [
+            "Plain",
+            "Git: the source",
+            "ends with a colon:",
+            "*star",
+            "- dash",
+            "a #tag",
+        ] {
+            let written = written_value(text).unwrap();
+            let document = parse(&format!("---\ntitle: {written}\n---\n")).unwrap();
+            assert_eq!(scalar(&document, "title"), text);
+        }
     }
 
     #[test]

@@ -32,4 +32,4 @@ Events and conversations stay on dedicated refs because they are appended contin
 
 ## Check
 
-The gate `knowledge-check` checks the format of every ticket and its links. Nothing writes tickets yet: see T-0009.
+The gate `knowledge-check` checks the format of every ticket and its links. `soroe ticket new` and `soroe ticket status` write tickets through `soroe-core`, and their tests show that what they write passes the check. No gate shows that an agent used them rather than editing a ticket by hand.

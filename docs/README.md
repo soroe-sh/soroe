@@ -5,7 +5,7 @@ This directory holds two kinds of files, and they do not have the same weight.
 | Kind | Where | Weight |
 | --- | --- | --- |
 | Knowledge | [`decisions/`](decisions), [`scopes/`](scopes), [`gates/`](gates) | It rules. soroe reads it and checks it |
-| Tickets | [`tickets/`](tickets) | The work to do. soroe reads them and checks them, and will write them |
+| Tickets | [`tickets/`](tickets) | The work to do. soroe reads them, checks them and writes them |
 | Explanation | The other `.md` files here | It explains. It restates decisions in prose and adds what is not decided yet |
 
 ## Which source rules
@@ -146,6 +146,21 @@ The body has two sections: `## Goal` and `## Done when`. An abandoned ticket add
 
 The status changes in the same pull request as the work. `needs-human` means that an agent cannot go further without a person's ruling.
 
+soroe writes tickets, so that an agent never edits their front matter itself. A person can still edit a ticket by hand.
+
+```sh
+cargo run --package soroe-cli -- ticket new --title "Choose a licence" --scope cross-cutting \
+  --goal "Pick the licence of the project." \
+  --done-when "A licence file is at the root." --done-when "The choice is a decision." \
+  --decisions D-0001,D-0014 --after T-0001
+cargo run --package soroe-cli -- ticket status T-0002 abandoned --reason "Settled by T-0007."
+```
+
+- `ticket new` takes the number after the highest ticket number present, gaps included, so a number is never reused. It writes `docs/tickets/T-0000-short-title.md`, where the short title is the title in lowercase ASCII words joined by hyphens and cut between two words at 50 characters. The ticket starts as `todo`, dated today. Each `--done-when` is one bullet under `## Done when`. Before anything is written, the new ticket is checked with the integrity rules: its scope, its decisions and the tickets it comes after must exist.
+- Today is the day in UTC, read from the system clock. The standard library has no time zone database, so a ticket written late in the evening west of Greenwich, or early in the morning east of it, carries the UTC date.
+- `ticket status` rewrites the `status` line and nothing else, so every other byte of the file, its line endings included, stays as it was. `abandoned` needs `--reason`, and the reason is added under `## Why abandoned`, at the end of the file when the section does not exist yet. The same reason is never added twice. An abandoned ticket stays abandoned: to take the work up again, open a new ticket ([D-0032](decisions/D-0032-an-abandoned-ticket-stays-abandoned.md), proposed). Setting the status a ticket already has writes nothing.
+- Both commands write only into knowledge that holds together: when `soroe check` would report a problem, they print it and write nothing ([D-0033](decisions/D-0033-soroe-writes-only-into-knowledge-that-holds-together.md), proposed).
+
 ## Checking
 
 ```sh
@@ -153,9 +168,11 @@ cargo run --package soroe-cli -- check   # every problem, as path:line: message
 cargo run --package soroe-cli -- gates   # the gate registry and its proofs
 cargo run --package soroe-cli -- board   # the tickets, by status
 cargo run --package soroe-cli -- intent   # reads a pull request description on standard input
+cargo run --package soroe-cli -- ticket new --title <text> --scope <id> --goal <text> --done-when <text>
+cargo run --package soroe-cli -- ticket status <ticket id> <status> [--reason <text>]
 ```
 
-`check` exits with 0 when the knowledge holds together, 1 when it found problems, and 2 when it could not run, for instance because the repository cannot be read. `gates` and `board` exit with 0 when they list what they read, 1 when the knowledge has problems, which they print instead of the list, and 2 when they could not run. `intent` reads a pull request description on standard input and checks that it carries the five sections of the intent record. It exits with 0 when the record is complete, 1 when a section is missing or empty, and 2 when it could not run: a usage error, or standard input that cannot be read, such as text that is not valid UTF-8. Every command exits with 2 on a usage error.
+`check` exits with 0 when the knowledge holds together, 1 when it found problems, and 2 when it could not run, for instance because the repository cannot be read. `gates` and `board` exit with 0 when they list what they read, 1 when the knowledge has problems, which they print instead of the list, and 2 when they could not run. `intent` reads a pull request description on standard input and checks that it carries the five sections of the intent record. It exits with 0 when the record is complete, 1 when a section is missing or empty, and 2 when it could not run: a usage error, or standard input that cannot be read, such as text that is not valid UTF-8. `ticket new` and `ticket status` exit with 0 when the ticket is written, or already had the status asked for, 1 when a rule refused the change or the knowledge has problems, with nothing written, and 2 when they could not run: a usage error, such as an unknown status, or a repository that cannot be read or written. Every command exits with 2 on a usage error.
 
 ## What is not built yet
 

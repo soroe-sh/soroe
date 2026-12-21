@@ -2,7 +2,9 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use soroe_core::application::Report;
+use soroe_core::application::{
+    Created, Finding, Report, SourceUnavailable, StatusRecorded, TicketNotWritten,
+};
 use soroe_core::domain::{Shortfall, Ticket, TicketStatus};
 
 pub struct Outcome {
@@ -148,26 +150,73 @@ fn column(status: TicketStatus, tickets: &[&Ticket]) -> String {
     text
 }
 
-fn problems(report: &Report) -> Option<Outcome> {
-    if report.is_clean() {
-        return None;
+pub fn ticket_created(
+    created: Result<Created, TicketNotWritten>,
+) -> Result<Outcome, SourceUnavailable> {
+    match created {
+        Ok(Created { id, path }) => Ok(Outcome {
+            text: format!("soroe ticket: {id} created in {}\n", path.display()),
+            ok: true,
+        }),
+        Err(not_written) => not_written_because(not_written),
     }
+}
+
+pub fn ticket_status(
+    recorded: Result<StatusRecorded, TicketNotWritten>,
+) -> Result<Outcome, SourceUnavailable> {
+    match recorded {
+        Ok(StatusRecorded::Written { id, status, path }) => Ok(Outcome {
+            text: format!("soroe ticket: {id} is now {status} in {}\n", path.display()),
+            ok: true,
+        }),
+        Ok(StatusRecorded::AlreadySet { id, status }) => Ok(Outcome {
+            text: format!("soroe ticket: {id} is already {status}, nothing was written\n"),
+            ok: true,
+        }),
+        Err(not_written) => not_written_because(not_written),
+    }
+}
+
+fn not_written_because(not_written: TicketNotWritten) -> Result<Outcome, SourceUnavailable> {
+    let reason = match not_written {
+        TicketNotWritten::KnowledgeHasProblems(findings) => {
+            let mut outcome = problems_in(&findings);
+            outcome.text.push_str(
+                "soroe ticket: nothing was written, because soroe writes only into knowledge that holds together\n",
+            );
+            return Ok(outcome);
+        }
+        TicketNotWritten::Refused(refusal) => refusal.to_string(),
+        TicketNotWritten::NotStorable(reason) => reason,
+        TicketNotWritten::Unavailable(reason) => return Err(SourceUnavailable(reason)),
+    };
+    Ok(Outcome {
+        text: format!("soroe ticket: refused, nothing was written: {reason}\n"),
+        ok: false,
+    })
+}
+
+fn problems(report: &Report) -> Option<Outcome> {
+    (!report.is_clean()).then(|| problems_in(&report.findings))
+}
+
+fn problems_in(findings: &[Finding]) -> Outcome {
     let mut text = String::new();
-    for finding in &report.findings {
+    for finding in findings {
         let _ = writeln!(text, "{finding}");
     }
-    let files: BTreeSet<&Path> = report
-        .findings
+    let files: BTreeSet<&Path> = findings
         .iter()
         .map(|finding| finding.path.as_path())
         .collect();
     let _ = writeln!(
         text,
         "\nsoroe: {} in {}",
-        count(report.findings.len(), "problem"),
+        count(findings.len(), "problem"),
         count(files.len(), "file"),
     );
-    Some(Outcome { text, ok: false })
+    Outcome { text, ok: false }
 }
 
 fn count(n: usize, noun: &str) -> String {

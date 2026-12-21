@@ -78,6 +78,25 @@ impl Knowledge {
         self.scopes.get(id)
     }
 
+    pub fn ticket(&self, id: &TicketId) -> Option<&Ticket> {
+        self.tickets.get(id)
+    }
+
+    pub fn next_ticket_id(&self) -> Option<TicketId> {
+        let unreadable_tickets = self
+            .unreadable
+            .iter()
+            .filter_map(|reference| match reference {
+                Reference::Ticket(id) => Some(id),
+                _ => None,
+            });
+        let highest = self.tickets.keys().chain(unreadable_tickets).max();
+        match highest {
+            Some(highest) => highest.next(),
+            None => TicketId::numbered(1),
+        }
+    }
+
     pub fn decisions_without_gate(&self) -> Vec<&Decision> {
         let enforced: BTreeSet<&DecisionId> = self
             .gates()
