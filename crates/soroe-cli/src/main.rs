@@ -1,26 +1,36 @@
 mod arguments;
+mod grammar;
 mod presentation;
 
 use std::env;
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::{self, PathBuf};
 use std::process::ExitCode;
 
-use soroe_core::application::{self, Report, SourceUnavailable};
-use soroe_core::infrastructure::{KnowledgeFiles, StandardInput, SystemClock};
+use soroe_core::application::{self, FoundRoot, Report, RootRequest, SourceUnavailable};
+use soroe_core::infrastructure::{Checkouts, KnowledgeFiles, StandardInput, SystemClock};
 
-use arguments::Command;
+use arguments::{Command, NamedRoot, Parsed};
 use presentation::Outcome;
 
 const EXIT_PROBLEM_FOUND: u8 = 1;
 const EXIT_COULD_NOT_RUN: u8 = 2;
 
 fn main() -> ExitCode {
-    let words: Vec<String> = env::args().skip(1).collect();
+    let raw: Vec<OsString> = env::args_os().skip(1).collect();
+    let Ok(words) = raw
+        .iter()
+        .map(|word| word.to_str().map(str::to_string).ok_or(()))
+        .collect::<Result<Vec<String>, ()>>()
+    else {
+        eprintln!("soroe: an argument is not UTF-8, and soroe reads paths and words as UTF-8");
+        return ExitCode::from(EXIT_COULD_NOT_RUN);
+    };
     let command = match arguments::parse(&words) {
-        Ok(command) => command,
-        Err(message) => {
-            eprintln!("soroe: {message}\n\n{}", arguments::USAGE);
-            return ExitCode::from(EXIT_COULD_NOT_RUN);
+        Parsed::Run(command) => command,
+        Parsed::Print(printed) => {
+            printed.print();
+            return ExitCode::from(printed.exit_code());
         }
     };
     match run(&command) {
@@ -44,15 +54,21 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
         Command::Check(root) => presentation::check(&report_on(root)?),
         Command::Gates(root) => presentation::gates(&report_on(root)?),
         Command::Board(root) => presentation::board(&report_on(root)?),
-        Command::Context { root, paths } => presentation::contexts(application::contexts_of(
-            &KnowledgeFiles::at(root),
-            paths.as_slice(),
-        ))?,
+        Command::Context { root, paths } => {
+            let found = root_of(root)?;
+            let paths = application::paths_given(&checkouts(), &found, paths.as_slice())
+                .map_err(|refused| SourceUnavailable(refused.to_string()))?;
+            presentation::contexts(application::contexts_of(
+                &KnowledgeFiles::at(&found.directory),
+                &paths,
+            ))?
+        }
         Command::Intent => presentation::intent(&application::check_intent_record(&StandardInput)?),
         Command::NewTicket { root, draft } => {
-            let files = KnowledgeFiles::at(root);
+            let root = absolute(root_directory(root)?);
+            let files = KnowledgeFiles::at(&root);
             let created = application::open_ticket(&files, &SystemClock, &files, draft.clone());
-            presentation::ticket_created(created)?
+            presentation::ticket_created(&root, created)?
         }
         Command::TicketStatus {
             root,
@@ -60,16 +76,46 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
             status,
             reason,
         } => {
-            let files = KnowledgeFiles::at(root);
+            let root = absolute(root_directory(root)?);
+            let files = KnowledgeFiles::at(&root);
             let recorded =
                 application::change_ticket_status(&files, &files, ticket, *status, reason.clone());
-            presentation::ticket_status(recorded)?
+            presentation::ticket_status(&root, recorded)?
         }
-        Command::Version => presentation::version(soroe_core::VERSION),
-        Command::Help => presentation::help(arguments::USAGE),
     })
 }
 
-fn report_on(root: &Path) -> Result<Report, SourceUnavailable> {
-    application::check(&KnowledgeFiles::at(root))
+fn report_on(root: &NamedRoot) -> Result<Report, SourceUnavailable> {
+    application::check(&KnowledgeFiles::at(root_directory(root)?))
+}
+
+const CEILING_DIRECTORIES: &str = "GIT_CEILING_DIRECTORIES";
+
+fn checkouts() -> Checkouts {
+    Checkouts::bounded_by(
+        env::var_os(CEILING_DIRECTORIES)
+            .map(|ceilings| env::split_paths(&ceilings).collect::<Vec<_>>())
+            .unwrap_or_default(),
+    )
+}
+
+fn root_of(named: &NamedRoot) -> Result<FoundRoot, SourceUnavailable> {
+    let request = match named {
+        Some(directory) => RootRequest::Named(directory.clone()),
+        None => RootRequest::FromHere(env::current_dir().map_err(|error| {
+            SourceUnavailable(format!(
+                "cannot tell which directory soroe runs in, so it cannot find the repository: {error}. Name its root with `--root <dir>`"
+            ))
+        })?),
+    };
+    application::find_root(&checkouts(), request)
+        .map_err(|no_root| SourceUnavailable(no_root.to_string()))
+}
+
+fn absolute(directory: PathBuf) -> PathBuf {
+    path::absolute(&directory).unwrap_or(directory)
+}
+
+fn root_directory(named: &NamedRoot) -> Result<PathBuf, SourceUnavailable> {
+    root_of(named).map(|found| found.directory)
 }
