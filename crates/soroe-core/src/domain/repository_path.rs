@@ -13,6 +13,14 @@ pub enum PathRefusal {
     Absolute,
     Backslash,
     LeavesTheRepository,
+    OutsideTheRepository,
+    NotUtf8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standpoint {
+    Below(Vec<String>),
+    NotUtf8,
 }
 
 impl RepositoryPath {
@@ -48,6 +56,35 @@ impl RepositoryPath {
     }
 }
 
+impl Standpoint {
+    pub fn at_the_root() -> Self {
+        Self::Below(Vec::new())
+    }
+
+    pub fn below_the_root(segments: Vec<String>) -> Self {
+        Self::Below(segments)
+    }
+
+    pub fn is_the_root(&self) -> bool {
+        matches!(self, Self::Below(segments) if segments.is_empty())
+    }
+
+    pub fn path_to(&self, text: &str) -> Result<RepositoryPath, PathRefusal> {
+        if text.starts_with(SEPARATOR) {
+            return Err(PathRefusal::Absolute);
+        }
+        if text.is_empty() {
+            return Err(PathRefusal::NamesNothing);
+        }
+        let Self::Below(segments) = self else {
+            return Err(PathRefusal::NotUtf8);
+        };
+        let mut joined = segments.clone();
+        joined.push(text.to_string());
+        RepositoryPath::parse(&joined.join("/"))
+    }
+}
+
 impl fmt::Display for RepositoryPath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
@@ -61,6 +98,10 @@ impl fmt::Display for PathRefusal {
             Self::Absolute => "it starts with `/`: give it relative to the root of the repository",
             Self::Backslash => "it holds `\\`: separate the segments of a path with `/`",
             Self::LeavesTheRepository => "it leaves the repository through `..`",
+            Self::OutsideTheRepository => "it is outside the repository",
+            Self::NotUtf8 => {
+                "a name on its way, in the path or in the directory soroe runs in, is not UTF-8, and soroe reads paths as UTF-8"
+            }
         })
     }
 }
@@ -104,6 +145,70 @@ mod tests {
         for text in ["", ".", "./", "a/.."] {
             assert_eq!(normalised(text), Err(PathRefusal::NamesNothing), "{text}");
         }
+    }
+
+    fn seen_from(segments: &[&str], text: &str) -> Result<String, PathRefusal> {
+        Standpoint::below_the_root(segments.iter().map(|segment| segment.to_string()).collect())
+            .path_to(text)
+            .map(|path| path.to_string())
+    }
+
+    #[test]
+    fn a_path_is_read_from_the_standpoint_it_is_given_at() {
+        assert_eq!(
+            seen_from(&["crates", "soroe-core", "src"], "domain/day.rs"),
+            Ok("crates/soroe-core/src/domain/day.rs".to_string())
+        );
+        assert_eq!(
+            seen_from(&["crates", "soroe-core", "src"], "../../../docs/README.md"),
+            Ok("docs/README.md".to_string())
+        );
+        assert_eq!(
+            seen_from(&[], "./docs//README.md"),
+            Ok("docs/README.md".to_string())
+        );
+        assert!(Standpoint::at_the_root().is_the_root());
+        assert!(!Standpoint::below_the_root(vec!["crates".to_string()]).is_the_root());
+    }
+
+    #[test]
+    fn a_path_seen_from_a_standpoint_cannot_leave_the_repository() {
+        assert_eq!(
+            seen_from(&["crates", "soroe-core"], "../../../outside.rs"),
+            Err(PathRefusal::LeavesTheRepository)
+        );
+        assert_eq!(seen_from(&["crates"], ".."), Err(PathRefusal::NamesNothing));
+        assert_eq!(
+            seen_from(&["crates"], "/etc/passwd"),
+            Err(PathRefusal::Absolute)
+        );
+        assert_eq!(
+            seen_from(&["crates"], "a\\b.rs"),
+            Err(PathRefusal::Backslash)
+        );
+    }
+
+    #[test]
+    fn an_empty_path_names_nothing_from_any_standpoint() {
+        assert_eq!(seen_from(&[], ""), Err(PathRefusal::NamesNothing));
+        assert_eq!(seen_from(&["crates"], ""), Err(PathRefusal::NamesNothing));
+    }
+
+    #[test]
+    fn a_standpoint_that_is_not_utf8_reads_no_relative_path() {
+        assert_eq!(
+            Standpoint::NotUtf8.path_to("x.rs"),
+            Err(PathRefusal::NotUtf8)
+        );
+        assert_eq!(
+            Standpoint::NotUtf8.path_to(""),
+            Err(PathRefusal::NamesNothing)
+        );
+        assert_eq!(
+            Standpoint::NotUtf8.path_to("/x.rs"),
+            Err(PathRefusal::Absolute)
+        );
+        assert!(!Standpoint::NotUtf8.is_the_root());
     }
 
     #[test]
