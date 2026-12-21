@@ -6,7 +6,7 @@ It sits above git and the harnesses you already use. It does not store code and 
 
 ## Status
 
-Early. The repository holds the project's knowledge in the format soroe reads, and a first command that checks it. Nothing here is ready for use on another project yet.
+Early. The repository holds the project's knowledge in the format soroe reads, and the commands that check it, serve it to agents and set up another repository. Expect it to change.
 
 ```sh
 cargo run --package soroe-cli -- check   # check the knowledge files under docs/
@@ -16,6 +16,17 @@ cargo run --package soroe-cli -- --help   # every command, and `soroe help <comm
 ```
 
 The toolchain is pinned in `rust-toolchain.toml`, and rustup installs it on first use.
+
+## Start
+
+In the git repository of your project, install soroe and set the repository up with one command. soroe has no release yet, so it is built from source:
+
+```sh
+cargo install --locked --git https://github.com/soroe-sh/soroe soroe-cli
+soroe init --owner <your forge login>
+```
+
+`soroe init` writes only what is missing and says what it wrote, kept or left out: the folders of knowledge and tickets, a first scope, `AGENTS.md`, and, on GitHub, the pull request template and a CI workflow. It installs the git hook, which is local to each clone, so every teammate runs `soroe init` once. `soroe init --dry-run` shows the plan first. The details are in [the documentation map](docs/README.md#setting-up-a-repository).
 
 ## Why
 
