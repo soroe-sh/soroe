@@ -1,7 +1,7 @@
 ---
 id: T-0017
 title: "Check that an amended decision is dated, named and proven again"
-status: todo
+status: done
 scope: cross-cutting
 date: 2026-12-21
 decisions: [D-0042, D-0005, D-0021]
