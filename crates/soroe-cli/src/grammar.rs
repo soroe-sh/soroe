@@ -8,6 +8,7 @@ pub const NAME: &str = "soroe";
 pub const CHECK: &str = "check";
 pub const GATES: &str = "gates";
 pub const BOARD: &str = "board";
+
 pub const ROOT: &str = "root";
 
 const TOP_LEVEL_ABOUT: &str = "soroe keeps a team's decisions aligned with what its agents do.";
