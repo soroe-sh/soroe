@@ -1066,3 +1066,65 @@ fn the_documents_give_the_one_install_line_and_what_it_installs() {
         );
     }
 }
+
+#[test]
+fn every_command_that_reads_the_knowledge_names_soroe_init_where_nothing_is_set_up() {
+    let lab = Lab::new("not-set-up");
+    let scope = "---\nid: shop\ntitle: Shop\nowners: [ana]\npaths: [\"**\"]\n---\n";
+    let commands: [&[&str]; 7] = [
+        &["check"],
+        &["gates"],
+        &["board"],
+        &["context", "src/main.rs"],
+        &[
+            "ticket",
+            "new",
+            "--title",
+            "Ship",
+            "--scope",
+            "shop",
+            "--goal",
+            "Ship it.",
+            "--done-when",
+            "It ships.",
+        ],
+        &["ticket", "status", "T-0001", "in-progress"],
+        &["amendments", "--base", "HEAD", "--main", "HEAD"],
+    ];
+    for (state, prepare) in [
+        ("no-docs", None),
+        ("empty-scopes", Some(None)),
+        ("one-scope", Some(Some(scope))),
+    ] {
+        let repository = lab.repository(state, None);
+        if let Some(scope) = prepare {
+            fs::create_dir_all(repository.join("docs/scopes")).unwrap();
+            if let Some(scope) = scope {
+                fs::write(repository.join("docs/scopes/shop.md"), scope).unwrap();
+            }
+        }
+        lab.git(
+            &repository,
+            &["commit", "-q", "--allow-empty", "-m", "start"],
+        )
+        .success();
+        let before = snapshot(&repository);
+        for words in commands {
+            let ran = lab.soroe(&repository, words);
+            if state == "one-scope" {
+                ran.success();
+                continue;
+            }
+            assert_eq!(ran.code(), Some(1), "{state} {words:?}: {}", ran.stderr());
+            assert!(
+                ran.stdout().contains(
+                    "docs/scopes:1: no scope is written here, so this repository is not set up for soroe: run `soroe init --owner <login>`"
+                ),
+                "{state} {words:?}: {}{}",
+                ran.stdout(),
+                ran.stderr()
+            );
+            assert!(snapshot(&repository) == before, "{state} {words:?} wrote");
+        }
+    }
+}

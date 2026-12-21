@@ -7,13 +7,14 @@ use super::ticket_text::{body_text, file_stem_of, text_of, with_status};
 use super::tickets_lock::TicketsLock;
 use super::{KnowledgeFiles, MARKDOWN_SUFFIX};
 use crate::application::{
-    ExclusiveSession, KnowledgeSource, Reading, SourceUnavailable, TicketStore, WriteFailure,
+    ExclusiveSession, Finding, KnowledgeSource, Reading, SourceUnavailable, TicketStore,
+    WriteFailure,
 };
 use crate::domain::{NewTicket, StatusEdit, Ticket, TicketId};
 
 pub struct TicketsHeld<'a> {
     files: &'a KnowledgeFiles,
-    lock: TicketsLock,
+    lock: Option<TicketsLock>,
 }
 
 impl TicketStore for KnowledgeFiles {
@@ -21,20 +22,37 @@ impl TicketStore for KnowledgeFiles {
 
     fn exclusive_session(&self) -> Result<TicketsHeld<'_>, WriteFailure> {
         let directory = tickets_directory();
+        let set_up = self
+            .holds_a_scope_file()
+            .map_err(|error| cannot_write(&directory, &error))?;
+        if !set_up {
+            return Ok(TicketsHeld {
+                files: self,
+                lock: None,
+            });
+        }
         let lock = TicketsLock::exclusive(&self.root.join(&directory))
             .map_err(|error| cannot_write(&directory, &error))?;
-        Ok(TicketsHeld { files: self, lock })
+        Ok(TicketsHeld {
+            files: self,
+            lock: Some(lock),
+        })
     }
 }
 
 impl KnowledgeSource for TicketsHeld<'_> {
     fn read(&self) -> Result<Reading, SourceUnavailable> {
-        self.files.read_holding(Some(&self.lock))
+        let mut reading = self.files.read_holding(self.lock.as_ref())?;
+        if self.lock.is_none() && !reading.findings.iter().any(Finding::is_not_set_up) {
+            reading.findings.push(Finding::not_set_up());
+        }
+        Ok(reading)
     }
 }
 
 impl ExclusiveSession for TicketsHeld<'_> {
     fn create(&self, ticket: &NewTicket) -> Result<PathBuf, WriteFailure> {
+        self.held()?;
         let stem = file_stem_of(ticket).map_err(WriteFailure::NotStorable)?;
         let text = text_of(ticket).map_err(WriteFailure::NotStorable)?;
         let path = tickets_directory().join(format!("{stem}{MARKDOWN_SUFFIX}"));
@@ -45,6 +63,7 @@ impl ExclusiveSession for TicketsHeld<'_> {
     }
 
     fn change_status(&self, ticket: &TicketId, edit: &StatusEdit) -> Result<PathBuf, WriteFailure> {
+        self.held()?;
         if let Some(reason) = &edit.reason_to_add {
             body_text("the reason", reason).map_err(WriteFailure::NotStorable)?;
         }
@@ -61,6 +80,15 @@ impl ExclusiveSession for TicketsHeld<'_> {
             fs::write(&absolute, changed).map_err(|error| cannot_write(&path, &error))?;
         }
         Ok(path)
+    }
+}
+
+impl TicketsHeld<'_> {
+    fn held(&self) -> Result<(), WriteFailure> {
+        match self.lock {
+            Some(_) => Ok(()),
+            None => Err(WriteFailure::Unavailable(Finding::not_set_up().to_string())),
+        }
     }
 }
 
@@ -217,6 +245,27 @@ mod tests {
             ticket.map(|ticket| ticket.title.as_str()),
             Some("Write tickets")
         );
+    }
+
+    #[test]
+    fn a_repository_with_no_scope_reads_as_not_set_up_and_gets_no_tickets_folder() {
+        let scratch = Scratch::new("not-set-up");
+        fs::remove_dir_all(scratch.0.join("docs/scopes")).unwrap();
+        let files = scratch.files();
+        let session = files.exclusive_session().unwrap();
+        let reading = session.read().unwrap();
+        assert_eq!(reading.findings, [Finding::not_set_up()]);
+        assert_eq!(
+            session.create(&new_ticket(1, "Write tickets")),
+            Err(WriteFailure::Unavailable(Finding::not_set_up().to_string()))
+        );
+        assert!(!scratch.tickets().exists());
+        fs::remove_dir_all(scratch.0.join("docs")).unwrap();
+        assert_eq!(
+            files.exclusive_session().unwrap().read().unwrap().findings,
+            [Finding::not_set_up()]
+        );
+        assert!(!scratch.0.join("docs").exists());
     }
 
     #[test]

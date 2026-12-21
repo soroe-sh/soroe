@@ -75,7 +75,7 @@ In the body, a level-2 heading, such as `## Decision`, appears once per file. so
 
 The knowledge directories and the tickets directory hold those files and nothing else, not even a `README.md`. Their documentation is this file.
 
-A repository is set up for soroe when `docs/scopes` holds a scope file ([D-0045](decisions/D-0045-soroe-init-sets-up-a-repository-and-changes-nothing-there.md), proposed). There, an absent `docs/decisions`, `docs/gates` or `docs/tickets` reads as an empty one, because git keeps no empty folder and a clone has only the folders that hold a file. Where `docs/scopes` is absent or holds no Markdown file, `soroe check` reports one problem, `docs/scopes:1: no scope is written here, so this repository is not set up for soroe: run `soroe init --owner <login>``, and exits with 1, and so do the commands that read the knowledge. `soroe init` sets a repository up, see below.
+A repository is set up for soroe when `docs/scopes` holds a scope file ([D-0045](decisions/D-0045-soroe-init-sets-up-a-repository-and-changes-nothing-there.md), proposed). There, an absent `docs/decisions`, `docs/gates` or `docs/tickets` reads as an empty one, because git keeps no empty folder and a clone has only the folders that hold a file. Where `docs/scopes` is absent or holds no Markdown file, `soroe check` reports one problem, `docs/scopes:1: no scope is written here, so this repository is not set up for soroe: run `soroe init --owner <login>``, and exits with 1, and so do the other commands that read the knowledge, `gates`, `board`, `context`, `amendments`, `ticket new` and `ticket status`, which print that problem and write nothing. `soroe init` sets a repository up, see below.
 
 ### Decisions
 
