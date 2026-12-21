@@ -8,17 +8,34 @@ const SHORTEST_FENCE: usize = 3;
 const MOST_INDENTATION_BEFORE_A_BLOCK: usize = 3;
 
 pub fn sections_of(markdown: &str) -> Vec<WrittenSection> {
+    read(markdown).finish()
+}
+
+pub fn headings_of(markdown: &str) -> Vec<Heading> {
+    read(markdown).headings
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heading {
+    pub line_index: usize,
+    pub title: String,
+}
+
+fn read(markdown: &str) -> Reading {
     let mut reading = Reading::default();
-    for line in markdown.lines() {
+    for (line_index, line) in markdown.lines().enumerate() {
+        reading.line_index = line_index;
         reading.take(line);
     }
-    reading.finish()
+    reading
 }
 
 #[derive(Default)]
 struct Reading {
     finished: Vec<WrittenSection>,
     current: Option<WrittenSection>,
+    headings: Vec<Heading>,
+    line_index: usize,
     inside_comment: bool,
     open_fence: Option<Fence>,
 }
@@ -127,6 +144,10 @@ impl Reading {
     }
 
     fn start(&mut self, title: &str) {
+        self.headings.push(Heading {
+            line_index: self.line_index,
+            title: title.to_string(),
+        });
         let previous = self.current.replace(WrittenSection::new(title, ""));
         self.finished.extend(previous);
     }
@@ -304,6 +325,25 @@ mod tests {
         assert_eq!(
             summary("## Intent\n<!--\n```\n-->\n## Gates\nOk.\n"),
             [section("Intent", ""), section("Gates", "Ok.")]
+        );
+    }
+
+    #[test]
+    fn each_heading_is_known_with_the_index_of_its_line() {
+        assert_eq!(
+            headings_of(
+                "Intro.\n## Decision\nA.\n```\n## Decision\n```\n<!--\n## Why\n-->\n##  Decision \n"
+            ),
+            [
+                Heading {
+                    line_index: 1,
+                    title: "Decision".to_string()
+                },
+                Heading {
+                    line_index: 9,
+                    title: "Decision".to_string()
+                }
+            ]
         );
     }
 

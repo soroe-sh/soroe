@@ -26,7 +26,8 @@ struct Repo {
 
 impl Repo {
     fn valid(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("soroe-{}-{name}", std::process::id()));
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("soroe-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let repo = Self { root };
         repo.write(
@@ -573,6 +574,44 @@ fn refuses_tickets_that_do_not_hold_together() {
         |repo| repo.write("docs/tickets/refund.md", &ticket("T-0003", "todo", "")),
         "docs/tickets/refund.md",
         "name a ticket file `T-0000-short-title.md`",
+    );
+}
+
+#[test]
+fn a_heading_written_twice_is_refused_on_its_second_line() {
+    let repo = Repo::valid("repeated-heading");
+    repo.edit(
+        CENTS,
+        "## Check\n\nText.\n",
+        "## Check\n\nText.\n\n## Decision\n\nAmounts may be floats.\n",
+    );
+    repo.edit(
+        TICKET_REFUND,
+        "## Done when\n",
+        "## Goal\n\nAnother goal.\n\n## Done when\n",
+    );
+    repo.write(
+        GATE_CURSOR,
+        &format!(
+            "{}\n## Proof\n\nSeen failing.\n\n```\n## Proof\n```\n\n## Proof\n\nNot seen.\n",
+            gate("cursor-only", "[D-0003]", "never")
+        ),
+    );
+    let report = repo.check();
+    let lines: Vec<String> = report.findings.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        lines,
+        [
+            format!(
+                "{CENTS}:22: the heading `## Decision` is already on line 10: soroe reads one section of each title and a reader cannot tell which, so keep one and merge the other into it"
+            ),
+            format!(
+                "{GATE_CURSOR}:17: the heading `## Proof` is already on line 9: soroe reads one section of each title and a reader cannot tell which, so keep one and merge the other into it"
+            ),
+            format!(
+                "{TICKET_REFUND}:14: the heading `## Goal` is already on line 10: soroe reads one section of each title and a reader cannot tell which, so keep one and merge the other into it"
+            ),
+        ]
     );
 }
 

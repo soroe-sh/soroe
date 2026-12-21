@@ -157,6 +157,7 @@ fn read_record<R: Record>(
 ) -> Option<(R, Location)> {
     let mut fields = Fields::new(path, document);
     let record = R::read(&mut fields, stem);
+    fields.refuse_repeated_headings();
     let location = fields.location();
     let read_without_problem = fields.finish_reading(findings);
     record
