@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -85,13 +85,20 @@ impl Repository {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(description.as_bytes())
-            .unwrap();
+        unless_the_reader_left(
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(description.as_bytes()),
+        );
         child.wait_with_output().unwrap()
+    }
+}
+
+fn unless_the_reader_left(written: io::Result<()>) {
+    if let Err(error) = written {
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe, "{error}");
     }
 }
 
