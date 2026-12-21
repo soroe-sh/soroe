@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+
 const CORE_SCOPE: &str = "---\nid: core\ntitle: Core\nowners: [ana]\npaths: [\"src/core/**\"]\ninherits: cross-cutting\n---\n";
 const CROSS_CUTTING_SCOPE: &str =
     "---\nid: cross-cutting\ntitle: Cross-cutting\nowners: [ana]\npaths: [\"**\"]\n---\n";

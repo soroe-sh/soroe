@@ -171,6 +171,15 @@ fn a_mistyped_option_gets_a_suggestion_and_exits_with_2() {
 }
 
 #[test]
+fn an_unknown_subcommand_shows_the_valid_ones_and_exits_with_2() {
+    let output = soroe(&["deploy"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(errors.contains("<check|gates|board>"), "{errors}");
+}
+
+#[test]
 fn an_option_given_twice_is_refused() {
     let output = soroe(&["check", "--root", "/a", "--root", "/b"]);
     assert_eq!(output.status.code(), Some(2));

@@ -35,12 +35,12 @@ The owner of the cross-cutting scope asked for a command line inspired by git, p
 
 `bpaf` is the serious alternative, lighter by far for nearly the same features. It was not kept because it has one maintainer and no version 1 yet, and because its combinator style is known to few, which matters in a code base that agents write. It is the one to look at again if the weight of `clap` becomes a problem.
 
-`argh` has plainer help and no completions, and only a derive interface. `lexopt` and `pico-args` split the words and leave the help, the suggestions and the completions to write here, which is the wheel D-0020 says not to make again.
+`argh` has plainer help and no completions, and only a derive interface. `lexopt` and `pico-args` split the words and leave the help, the suggestions and the completions to write here, which is the wheel D-0020 says not to make again. A parser written here was tried first: it grew to about a thousand lines and had none of the three.
 
 The builder is used and not the derive for two reasons. The derive brings procedural macros and six more crates. And the derive takes its help texts from documentation comments, which D-0023 forbids.
 
 ## Check
 
-`crates/soroe-cli/src/grammar.rs` holds the command tree, and `arguments.rs` turns what `clap` matched into the `Command` value. Two unit tests run `debug_assert` on the tree and fail when a command has no `about` or an argument has no help, so that a command cannot ship without help. The tests in `crates/soroe-cli/tests/cli.rs` check that every command and subcommand answers `--help` with exit code 0 on standard output, that a mistyped command exits with 2 and a suggestion. A unit test of the tree checks that no option of a command is taken as the value of another option of it, and another that an unknown subcommand shows the valid ones.
+`crates/soroe-cli/src/grammar.rs` holds the command tree, and `arguments.rs` turns what `clap` matched into the `Command` value. Two unit tests run `debug_assert` on the tree and fail when a command has no `about` or an argument has no help, so that a command cannot ship without help. The tests in `crates/soroe-cli/tests/cli.rs` check that every command and subcommand answers `--help` with exit code 0 on standard output, and that a mistyped command exits with 2 and a suggestion. A unit test of the tree checks that no option of a command is taken as the value of another option of it, and another that an unknown subcommand shows the valid ones.
 
 The gate `decided-crates` refuses any other crate that `soroe-cli` would depend on with no decision. The gate `layering` keeps `soroe-core` free of any crate. Nothing checks that the builder is used and not the derive, beyond the absence of the feature in `Cargo.toml`, which is a matter for review.

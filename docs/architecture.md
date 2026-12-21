@@ -178,7 +178,7 @@ The code follows domain-driven design first, then SOLID, then design patterns wh
 | `soroe-core`, `domain` | Decisions, scopes and gates, the knowledge they form together, and the integrity rules | Nothing |
 | `soroe-core`, `application` | The use cases, such as the check, and the ports they need | The domain |
 | `soroe-core`, `infrastructure` | The adapters behind the ports: the knowledge files and their front matter, the checkouts that say which repository holds the directory a command runs in, found by walking up to the nearest `.git` without running git | The application and the domain |
-| `soroe-cli` | Arguments, read with `clap` through its builder ([D-0044](decisions/D-0044-the-command-line-is-parsed-with-clap.md), proposed) and turned into one `Command` value, presentation, and the composition root that chooses the adapters and reads the current directory and `GIT_CEILING_DIRECTORIES`, to find the root of the repository when `--root` does not name it | The application, and the infrastructure in `main.rs` only |
+| `soroe-cli` | Arguments, read with `clap` through its builder ([D-0044](decisions/D-0044-the-command-line-is-parsed-with-clap.md), proposed) and turned into one `Command` value, presentation, and the composition root that chooses the adapters, where it reads the current directory and `GIT_CEILING_DIRECTORIES`, to find the root of the repository when `--root` does not name it | The application, and the infrastructure in `main.rs` only |
 
 | Pattern | Where | Why |
 | --- | --- | --- |
