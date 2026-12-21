@@ -37,7 +37,7 @@ This adds to D-0037 and does not replace it: the protocol, the two eras and the 
 
 ## Why
 
-An agent that works through MCP should not edit the front matter of a ticket itself, and should meet the rules that a person meets at the command line (D-0009, D-0029, D-0033). One path to the files keeps the rules in one place, and one sentence per refusal lets an agent correct itself, as a tool error does for the tools that read. A client may ask a person before it runs a tool that is not read-only, and the hints are what lets it tell a tool that adds a file from one that changes it. A server with no read-only option is the simplest thing for a harness to register, and soroe does not host code or run agents, so the files it writes are the ones a person would write with the command line.
+An agent that works through MCP should not edit the front matter of a ticket itself, and should meet the rules that a person meets at the command line (D-0009, D-0012, D-0033). One path to the files keeps the rules in one place, and one sentence per refusal lets an agent correct itself, as a tool error does for the tools that read. A client may ask a person before it runs a tool that is not read-only, and the hints are what lets it tell a tool that adds a file from one that changes it. A server with no read-only option is the simplest thing for a harness to register, and soroe does not host code or run agents, so the files it writes are the ones a person would write with the command line.
 
 ## Check
 

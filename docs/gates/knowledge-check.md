@@ -1,7 +1,7 @@
 ---
 id: knowledge-check
 title: The knowledge files hold together
-enforces: [D-0008, D-0011, D-0016, D-0017, D-0029, D-0035, D-0042]
+enforces: [D-0008, D-0011, D-0012, D-0016, D-0017, D-0035, D-0042]
 command: cargo run --quiet --locked --package soroe-cli -- check
 proven: 2026-12-21
 ---
