@@ -60,6 +60,9 @@ impl Repository {
             ])
             .args(arguments)
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "maintenance.auto")
+            .env("GIT_CONFIG_VALUE_0", "false")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .output()
             .unwrap();
