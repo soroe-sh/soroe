@@ -37,7 +37,7 @@ When two sources disagree, the first one in this list wins, and the other one is
 
 1. Anyone, person or agent, proposes a decision as a new file with `status: proposed`. An agent that worked something out by itself sets `origin: inferred`.
 2. An owner of the scope rules. Merging the pull request that sets `status: accepted` is the validation. So is merging one that sets `rejected`.
-3. A decision is never edited to say something else. A new decision lists the old one under `replaces`, and the old one takes the status `replaced` in the same pull request.
+3. When the rule on a subject changes, the decision that holds it is amended in place and keeps its id ([D-0042](decisions/D-0042-a-decision-is-amended-in-place.md)). A pull request never holds two decisions on the same subject. Only when a subject splits or merges does a new decision list the old one under `replaces`, and the old one takes the status `replaced` in the same pull request.
 4. An open question that gets an answer becomes a decision and leaves [open-questions.md](open-questions.md).
 5. A decision that can be checked gets a gate. The gate is registered in [`gates/`](gates) once it has been seen failing on a known violation.
 
@@ -83,7 +83,7 @@ A decision is a choice that binds the people and the agents working in its scope
 | `scope` | yes | The id of a scope |
 | `origin` | yes | `stated` by a person, `observed` in practice, or `inferred` by an agent |
 | `date` | yes | The day it was written, as `YYYY-MM-DD` |
-| `replaces` | no | List of the decision ids this one supersedes |
+| `replaces` | no | List of the decision ids this one supersedes, when a subject was split or merged |
 
 The body has three sections: `## Decision`, `## Why` and `## Check`. The last one names the gate that enforces the decision, or says plainly that nothing does yet.
 
@@ -91,8 +91,8 @@ The body has three sections: `## Decision`, `## Why` and `## Check`. The last on
 | --- | --- |
 | `proposed` | Applied for now, waiting for an owner of the scope to rule. Anyone, person or agent, may propose |
 | `accepted` | An owner of the scope validated it |
-| `replaced` | A later accepted decision lists it under `replaces`. The file stays, so the history reads without the tool |
-| `rejected` | Ruled out. The file stays, so that nobody proposes it again without new facts |
+| `replaced` | A later accepted decision lists it under `replaces`, because its subject was split or merged. The file stays, so that its id still leads somewhere |
+| `rejected` | Ruled out, and no other decision covers its subject. The file stays, so that nobody proposes it again without new facts |
 
 ### Scopes
 
