@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -15,56 +16,121 @@ const PROBLEMS_REPORTED: &str = "problems reported";
 const SUFFIX: &str = ".delivered";
 const MAIN_AGENT: &str = "main";
 const SUBAGENT: &str = "agent-";
-const SYSTEM_DIRECTORY: &str = "soroe-sessions";
+const OWN_DIRECTORY: &str = "soroe";
+const SESSIONS_DIRECTORY: &str = "sessions";
 const FNV_OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
 const FNV_PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
 
+#[cfg(not(windows))]
+const NOWHERE: &str = "there is no directory to keep what this session was given in, because none of XDG_RUNTIME_DIR, XDG_STATE_HOME and HOME is an absolute path, and soroe never keeps it in the temporary directory of the system. SOROE_SESSION_MEMORY can name a directory";
+
+#[cfg(windows)]
+const NOWHERE: &str = "there is no directory to keep what this session was given in, because LOCALAPPDATA is not an absolute path, and soroe never keeps it in the temporary directory of the system. SOROE_SESSION_MEMORY can name a directory";
+
+#[derive(Debug, Default, Clone)]
+pub struct MemoryPlaces {
+    pub runtime_directory: Option<OsString>,
+    pub state_home: Option<OsString>,
+    pub home: Option<OsString>,
+    pub local_app_data: Option<OsString>,
+}
+
+impl MemoryPlaces {
+    fn base(&self) -> Option<PathBuf> {
+        if cfg!(windows) {
+            return absolute(self.local_app_data.as_ref());
+        }
+        absolute(self.runtime_directory.as_ref())
+            .or_else(|| absolute(self.state_home.as_ref()))
+            .or_else(|| absolute(self.home.as_ref()).map(|home| home.join(".local").join("state")))
+    }
+}
+
+fn absolute(value: Option<&OsString>) -> Option<PathBuf> {
+    value.map(PathBuf::from).filter(|path| path.is_absolute())
+}
+
+enum Place {
+    Chosen(PathBuf),
+    Own { base: PathBuf, sessions: PathBuf },
+    Nowhere,
+}
+
 pub struct SessionFiles {
-    directory: PathBuf,
-    system: bool,
+    place: Place,
 }
 
 impl SessionFiles {
     pub fn at(directory: impl Into<PathBuf>) -> Self {
         Self {
-            directory: directory.into(),
-            system: false,
+            place: Place::Chosen(directory.into()),
         }
     }
 
-    pub fn in_system_directory(runtime_directory: Option<PathBuf>) -> Self {
-        let base = runtime_directory
-            .filter(|directory| directory.is_absolute())
-            .unwrap_or_else(std::env::temp_dir);
-        Self {
-            directory: base.join(SYSTEM_DIRECTORY),
-            system: true,
+    pub fn by_default(places: &MemoryPlaces) -> Self {
+        let place = match places.base() {
+            Some(base) => Place::Own {
+                sessions: base.join(OWN_DIRECTORY).join(SESSIONS_DIRECTORY),
+                base,
+            },
+            None => Place::Nowhere,
+        };
+        Self { place }
+    }
+
+    fn directory(&self) -> Option<&Path> {
+        match &self.place {
+            Place::Chosen(directory) => Some(directory),
+            Place::Own { sessions, .. } => Some(sessions),
+            Place::Nowhere => None,
         }
     }
 
-    fn session_directory(&self, recipient: &Recipient) -> PathBuf {
-        self.directory.join(recipient.session.as_str())
-    }
-
-    fn prepared_session_directory(&self, recipient: &Recipient) -> io::Result<(PathBuf, Owner)> {
-        if self.system {
-            guarded::own_private_directory(&self.directory, true)
-                .map_err(about(&self.directory))?;
-        } else {
-            create_all_private(&self.directory)?;
-        }
-        let session = self.session_directory(recipient);
-        let owner = guarded::own_private_directory(&session, true).map_err(about(&session))?;
-        Ok((session, owner))
+    fn checked_session_directory(
+        &self,
+        recipient: &Recipient,
+        create: bool,
+    ) -> io::Result<Option<(PathBuf, Owner)>> {
+        let sessions = match &self.place {
+            Place::Nowhere => return Ok(None),
+            Place::Chosen(directory) => {
+                if create {
+                    create_all_private(directory)?;
+                }
+                directory
+            }
+            Place::Own { base, sessions } => {
+                if create {
+                    create_all_private(base)?;
+                }
+                for directory in [&base.join(OWN_DIRECTORY), sessions] {
+                    if checked_directory(directory, create)?.is_none() {
+                        return Ok(None);
+                    }
+                }
+                sessions
+            }
+        };
+        let session = sessions.join(recipient.session.as_str());
+        Ok(checked_directory(&session, create)?.map(|owner| (session, owner)))
     }
 
     fn unavailable(&self) -> impl Fn(io::Error) -> MemoryUnavailable + '_ {
-        move |error| {
-            MemoryUnavailable(format!(
+        move |error| match self.directory() {
+            Some(directory) => MemoryUnavailable(format!(
                 "cannot keep what this session was given in {}: {error}",
-                self.directory.display()
-            ))
+                directory.display()
+            )),
+            None => MemoryUnavailable(format!("{NOWHERE}: {error}")),
         }
+    }
+}
+
+fn checked_directory(directory: &Path, create: bool) -> io::Result<Option<Owner>> {
+    match guarded::own_private_directory(directory, create) {
+        Ok(owner) => Ok(Some(owner)),
+        Err(error) if !create && error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(about(directory)(error)),
     }
 }
 
@@ -81,8 +147,19 @@ impl SessionMemory for SessionFiles {
         recipient: &Recipient,
         repository: &RepositoryRoot,
     ) -> Result<HeldFile, MemoryUnavailable> {
+        if matches!(self.place, Place::Nowhere) {
+            return Err(MemoryUnavailable(NOWHERE.to_string()));
+        }
         let (directory, owner) = self
-            .prepared_session_directory(recipient)
+            .checked_session_directory(recipient, true)
+            .and_then(|prepared| {
+                prepared.ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::NotFound,
+                        "a directory of the memory vanished while soroe prepared it",
+                    )
+                })
+            })
             .map_err(self.unavailable())?;
         let record = directory.join(record_name(recipient, repository.as_path()));
         let file = guarded::record(&record, owner, true)
@@ -96,15 +173,12 @@ impl SessionMemory for SessionFiles {
     }
 
     fn forget(&self, recipient: &Recipient) -> Result<(), MemoryUnavailable> {
-        let directory = self.session_directory(recipient);
-        match fs::symlink_metadata(&directory) {
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(self.unavailable()(error)),
-        }
-        let owner = guarded::own_private_directory(&directory, false)
-            .map_err(about(&directory))
-            .map_err(self.unavailable())?;
+        let Some((directory, owner)) = self
+            .checked_session_directory(recipient, false)
+            .map_err(self.unavailable())?
+        else {
+            return Ok(());
+        };
         let prefix = format!("{}.", agent_tag(recipient));
         let entries = fs::read_dir(&directory).map_err(self.unavailable())?;
         let mut failures = Vec::new();
@@ -264,12 +338,14 @@ mod guarded {
     use std::io;
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
     use std::path::Path;
+    use std::sync::OnceLock;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::{Owner, refused};
 
     const PROBE_ATTEMPTS: u32 = 100;
     static PROBES: AtomicU64 = AtomicU64::new(0);
+    static RUNNING_USER: OnceLock<Owner> = OnceLock::new();
 
     pub(super) fn own_private_directory(directory: &Path, create: bool) -> io::Result<Owner> {
         if create {
@@ -306,6 +382,29 @@ mod guarded {
     }
 
     fn running_user_in(directory: &Path) -> io::Result<Owner> {
+        if let Some(user) = RUNNING_USER.get() {
+            return Ok(*user);
+        }
+        let user = match user_of_this_process() {
+            Some(user) => user,
+            None => probed_user_in(directory)?,
+        };
+        Ok(*RUNNING_USER.get_or_init(|| user))
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub(super) fn user_of_this_process() -> Option<Owner> {
+        fs::metadata("/proc/self")
+            .ok()
+            .map(|metadata| metadata.uid())
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    pub(super) fn user_of_this_process() -> Option<Owner> {
+        None
+    }
+
+    pub(super) fn probed_user_in(directory: &Path) -> io::Result<Owner> {
         for _ in 0..PROBE_ATTEMPTS {
             let probe = directory.join(format!(
                 ".soroe-owner-probe-{}-{}",
@@ -396,7 +495,7 @@ mod guarded {
 
 #[cfg(not(unix))]
 mod guarded {
-    use std::fs::{self, File};
+    use std::fs::{self, File, OpenOptions};
     use std::io;
     use std::path::Path;
 
@@ -453,8 +552,8 @@ mod tests {
 
     impl Scratch {
         fn new(name: &str) -> Self {
-            let root =
-                std::env::temp_dir().join(format!("soroe-sessions-{}-{name}", std::process::id()));
+            let root = std::env::temp_dir()
+                .join(format!("soroe-session-files-{}-{name}", std::process::id()));
             let _ = fs::remove_dir_all(&root);
             Self(root)
         }
@@ -719,32 +818,79 @@ mod tests {
         assert_eq!(mode(&record), 0o600);
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn the_system_directory_is_private_and_one_that_others_can_open_is_refused() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let scratch = Scratch::new("private");
-        fs::create_dir_all(&scratch.0).unwrap();
-        let files = SessionFiles::in_system_directory(Some(scratch.0.clone()));
-        files.hold(&main_agent("s1"), &root("/r")).unwrap();
-        let mode = fs::metadata(&files.directory).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o700);
-        fs::set_permissions(&files.directory, fs::Permissions::from_mode(0o777)).unwrap();
-        let refusal = files.hold(&main_agent("s1"), &root("/r")).err().unwrap();
-        assert!(refusal.0.contains("others can open it"), "{}", refusal.0);
+    fn in_runtime(runtime: &Path) -> SessionFiles {
+        SessionFiles::by_default(&MemoryPlaces {
+            runtime_directory: Some(runtime.into()),
+            ..MemoryPlaces::default()
+        })
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_symbolic_link_in_place_of_the_system_directory_or_a_session_is_refused() {
+    fn the_default_directories_are_private_and_one_that_others_can_open_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = Scratch::new("private");
+        let runtime = scratch.0.join("runtime");
+        let files = in_runtime(&runtime);
+        files.hold(&main_agent("s1"), &root("/r")).unwrap();
+        let own = runtime.join(OWN_DIRECTORY);
+        let sessions = own.join(SESSIONS_DIRECTORY);
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&runtime), 0o700);
+        assert_eq!(mode(&own), 0o700);
+        assert_eq!(mode(&sessions), 0o700);
+        for directory in [&own, &sessions] {
+            fs::set_permissions(directory, fs::Permissions::from_mode(0o777)).unwrap();
+            let refusal = files.hold(&main_agent("s1"), &root("/r")).err().unwrap();
+            assert!(refusal.0.contains("others can open it"), "{}", refusal.0);
+            assert!(files.forget(&main_agent("s1")).is_err());
+            fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        files.hold(&main_agent("s1"), &root("/r")).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symbolic_link_in_place_of_a_default_directory_or_a_session_is_refused() {
         let scratch = Scratch::new("link");
+        let name = record_name(&main_agent("s1"), Path::new("/r"));
+        for (linked, below) in [
+            (OWN_DIRECTORY, format!("{SESSIONS_DIRECTORY}/s1")),
+            (SESSIONS_DIRECTORY, "s1".to_string()),
+        ] {
+            let runtime = scratch.0.join(format!("runtime-{linked}"));
+            let elsewhere = scratch.0.join(format!("elsewhere-{linked}"));
+            fs::create_dir_all(elsewhere.join(&below)).unwrap();
+            let victim = elsewhere.join(&below).join(&name);
+            fs::write(&victim, VICTIM_TEXT).unwrap();
+            for directory in [elsewhere.join(&below), elsewhere.join(&below).join("..")] {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            let at = if linked == OWN_DIRECTORY {
+                runtime.join(OWN_DIRECTORY)
+            } else {
+                runtime.join(OWN_DIRECTORY).join(SESSIONS_DIRECTORY)
+            };
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, &at).unwrap();
+            for directory in [&runtime, &runtime.join(OWN_DIRECTORY)] {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            let files = in_runtime(&runtime);
+            let refusal = files.forget(&main_agent("s1")).err().unwrap();
+            assert!(refusal.0.contains("symbolic link"), "{}", refusal.0);
+            assert!(files.hold(&main_agent("s1"), &root("/r")).is_err());
+            assert_eq!(fs::read_to_string(&victim).unwrap(), VICTIM_TEXT);
+            assert_eq!(
+                names_in(&elsewhere.join(&below)),
+                std::slice::from_ref(&name)
+            );
+        }
         let elsewhere = scratch.0.join("elsewhere");
         fs::create_dir_all(&elsewhere).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, scratch.0.join(SYSTEM_DIRECTORY)).unwrap();
-        let files = SessionFiles::in_system_directory(Some(scratch.0.clone()));
-        assert!(files.hold(&main_agent("s1"), &root("/r")).is_err());
-        assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
         let chosen = scratch.0.join("chosen");
         fs::create_dir_all(&chosen).unwrap();
         std::os::unix::fs::symlink(&elsewhere, chosen.join("s1")).unwrap();
@@ -752,6 +898,38 @@ mod tests {
         assert!(files.hold(&main_agent("s1"), &root("/r")).is_err());
         assert!(files.forget(&main_agent("s1")).is_err());
         assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn forgetting_where_nothing_was_ever_kept_is_nothing_to_forget() {
+        let scratch = Scratch::new("forget-nothing");
+        let runtime = scratch.0.join("runtime");
+        forget_deliveries(&in_runtime(&runtime), &main_agent("s1")).unwrap();
+        forget_deliveries(
+            &SessionFiles::at(scratch.0.join("chosen")),
+            &main_agent("s1"),
+        )
+        .unwrap();
+        assert!(fs::symlink_metadata(&scratch.0).is_err());
+        forget_deliveries(
+            &SessionFiles::by_default(&MemoryPlaces::default()),
+            &main_agent("s1"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn with_no_place_for_the_memory_a_hold_is_refused_and_says_why() {
+        let files = SessionFiles::by_default(&MemoryPlaces::default());
+        assert!(files.directory().is_none());
+        let refusal = files.hold(&main_agent("s1"), &root("/r")).err().unwrap();
+        assert!(
+            refusal
+                .0
+                .contains("never keeps it in the temporary directory"),
+            "{}",
+            refusal.0
+        );
     }
 
     #[test]
@@ -865,8 +1043,16 @@ mod tests {
         fs::create_dir(&planted.record).unwrap();
         planted.assert_refused_and_untouched();
         fs::remove_dir(&planted.record).unwrap();
-        let _socket = std::os::unix::net::UnixListener::bind(&planted.record).unwrap();
-        planted.assert_refused_and_untouched();
+        match std::os::unix::net::UnixListener::bind(&planted.record) {
+            Ok(_socket) => planted.assert_refused_and_untouched(),
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
+                eprintln!(
+                    "the case of a socket was skipped: {} is too long a path for a socket ({error})",
+                    planted.record.display()
+                );
+            }
+            Err(error) => panic!("cannot create a socket at the record: {error}"),
+        }
     }
 
     #[cfg(unix)]
@@ -899,7 +1085,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_session_directory_or_system_directory_of_another_user_is_refused() {
+    fn a_session_directory_or_a_default_directory_of_another_user_is_refused() {
         let planted = Planted::new("session-foreign");
         if !running_as_root(&planted.scratch) {
             return;
@@ -923,23 +1109,126 @@ mod tests {
                 .to_string_lossy()
                 .into_owned()]
         );
-        let runtime = planted.scratch.0.join("runtime");
-        let foreign = runtime.join(SYSTEM_DIRECTORY);
-        fs::create_dir_all(&foreign).unwrap();
-        std::os::unix::fs::chown(&foreign, Some(65_534), Some(65_534)).unwrap();
-        {
+        for foreign in [OWN_DIRECTORY, SESSIONS_DIRECTORY] {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&foreign, fs::Permissions::from_mode(0o700)).unwrap();
+
+            let runtime = planted.scratch.0.join(format!("runtime-{foreign}"));
+            let own = runtime.join(OWN_DIRECTORY);
+            let sessions = own.join(SESSIONS_DIRECTORY);
+            fs::create_dir_all(sessions.join("s1")).unwrap();
+            for directory in [&runtime, &own, &sessions, &sessions.join("s1")] {
+                fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            let foreign = runtime
+                .join(OWN_DIRECTORY)
+                .join(if foreign == OWN_DIRECTORY {
+                    ""
+                } else {
+                    SESSIONS_DIRECTORY
+                });
+            std::os::unix::fs::chown(&foreign, Some(65_534), Some(65_534)).unwrap();
+            let files = in_runtime(&runtime);
+            let refusal = files.hold(&main_agent("s1"), &root("/r")).err().unwrap();
+            assert!(refusal.0.contains("another user owns it"), "{}", refusal.0);
+            let refusal = files.forget(&main_agent("s1")).err().unwrap();
+            assert!(refusal.0.contains("another user owns it"), "{}", refusal.0);
+            assert!(names_in(&sessions.join("s1")).is_empty());
         }
-        let system = SessionFiles::in_system_directory(Some(runtime));
-        let refusal = system.hold(&main_agent("s1"), &root("/r")).err().unwrap();
-        assert!(refusal.0.contains("another user owns it"), "{}", refusal.0);
-        assert!(names_in(&foreign).is_empty());
     }
 
     #[test]
     fn a_relative_runtime_directory_is_not_used() {
-        let files = SessionFiles::in_system_directory(Some(PathBuf::from("relative")));
-        assert_eq!(files.directory, std::env::temp_dir().join(SYSTEM_DIRECTORY));
+        let files = SessionFiles::by_default(&MemoryPlaces {
+            runtime_directory: Some("relative".into()),
+            ..MemoryPlaces::default()
+        });
+        assert!(files.directory().is_none());
+    }
+
+    #[cfg(not(windows))]
+    fn chosen_by_default(
+        runtime_directory: Option<&str>,
+        state_home: Option<&str>,
+        home: Option<&str>,
+    ) -> Option<PathBuf> {
+        SessionFiles::by_default(&MemoryPlaces {
+            runtime_directory: runtime_directory.map(OsString::from),
+            state_home: state_home.map(OsString::from),
+            home: home.map(OsString::from),
+            local_app_data: Some(OsString::from("/local-app-data")),
+        })
+        .directory()
+        .map(Path::to_path_buf)
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_default_place_is_the_first_absolute_one_of_runtime_state_and_home() {
+        let sessions = |base: &str| Some(Path::new(base).join("soroe").join("sessions"));
+        assert_eq!(
+            chosen_by_default(Some("/run/user/1000"), Some("/state"), Some("/home/ana")),
+            sessions("/run/user/1000")
+        );
+        for unusable in [None, Some(""), Some("relative/run")] {
+            assert_eq!(
+                chosen_by_default(unusable, Some("/state"), Some("/home/ana")),
+                sessions("/state"),
+                "{unusable:?}"
+            );
+            assert_eq!(
+                chosen_by_default(None, unusable, Some("/home/ana")),
+                sessions("/home/ana/.local/state"),
+                "{unusable:?}"
+            );
+            assert_eq!(
+                chosen_by_default(Some("relative"), Some(""), unusable),
+                None,
+                "{unusable:?}"
+            );
+        }
+        assert_eq!(chosen_by_default(None, None, None), None);
+        let temporary = std::env::temp_dir();
+        let temporary = temporary.to_str().unwrap();
+        assert_eq!(
+            chosen_by_default(None, None, Some(temporary)),
+            Some(Path::new(temporary).join(".local/state/soroe/sessions"))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_the_default_place_is_under_local_app_data_only() {
+        let files = |local_app_data: Option<&str>| {
+            SessionFiles::by_default(&MemoryPlaces {
+                runtime_directory: Some(OsString::from(r"C:\run")),
+                state_home: Some(OsString::from(r"C:\state")),
+                home: Some(OsString::from(r"C:\Users\ana")),
+                local_app_data: local_app_data.map(OsString::from),
+            })
+            .directory()
+            .map(Path::to_path_buf)
+        };
+        assert_eq!(
+            files(Some(r"C:\Users\ana\AppData\Local")),
+            Some(Path::new(r"C:\Users\ana\AppData\Local\soroe\sessions").to_path_buf())
+        );
+        for unusable in [None, Some(""), Some("relative")] {
+            assert_eq!(files(unusable), None, "{unusable:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_user_soroe_runs_as_is_known_without_leaving_a_file_behind() {
+        let scratch = Scratch::new("running-user");
+        fs::create_dir_all(&scratch.0).unwrap();
+        let probed = guarded::probed_user_in(&scratch.0).unwrap();
+        assert!(names_in(&scratch.0).is_empty());
+        if let Some(known) = guarded::user_of_this_process() {
+            assert_eq!(known, probed);
+        }
+        let missing = scratch.0.join("missing");
+        assert!(guarded::probed_user_in(&missing).is_err());
+        assert!(names_in(&scratch.0).is_empty());
     }
 }

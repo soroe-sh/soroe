@@ -11,6 +11,47 @@ struct Scratch {
     root: PathBuf,
 }
 
+#[derive(Default)]
+struct Surroundings {
+    session_memory: Option<PathBuf>,
+    runtime_directory: Option<PathBuf>,
+    state_home: Option<PathBuf>,
+    home: Option<PathBuf>,
+    temporary: Option<PathBuf>,
+}
+
+fn soroe_in(surroundings: &Surroundings) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_soroe"));
+    for (name, value) in [
+        ("SOROE_SESSION_MEMORY", &surroundings.session_memory),
+        ("XDG_RUNTIME_DIR", &surroundings.runtime_directory),
+        ("XDG_STATE_HOME", &surroundings.state_home),
+        ("HOME", &surroundings.home),
+        ("LOCALAPPDATA", &None),
+    ] {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+    if let Some(temporary) = &surroundings.temporary {
+        for name in ["TMPDIR", "TMP", "TEMP"] {
+            command.env(name, temporary);
+        }
+    }
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+fn run_with(surroundings: &Surroundings, words: &[&str], input: &[u8]) -> Output {
+    let mut child = soroe_in(surroundings).args(words).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    child.wait_with_output().unwrap()
+}
+
 impl Scratch {
     fn new(name: &str) -> Self {
         let root = std::env::temp_dir().join(format!("soroe-hook-{}-{name}", std::process::id()));
@@ -61,17 +102,15 @@ impl Scratch {
         fs::write(path, text).unwrap();
     }
 
+    fn surroundings(&self) -> Surroundings {
+        Surroundings {
+            session_memory: Some(self.memory()),
+            ..Surroundings::default()
+        }
+    }
+
     fn soroe(&self, words: &[&str], input: &[u8]) -> Output {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_soroe"))
-            .args(words)
-            .env("SOROE_SESSION_MEMORY", self.memory())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child.stdin.take().unwrap().write_all(input).unwrap();
-        child.wait_with_output().unwrap()
+        run_with(&self.surroundings(), words, input)
     }
 
     fn hook(&self, input: &str) -> Output {
@@ -348,17 +387,20 @@ fn broken_or_unreadable_knowledge_is_stated_once_per_session_and_never_blocks() 
     assert!(broken.contains("docs/scopes/billing.md"), "{broken}");
     silent(&scratch.edit("session-1", "billing/a.rs"));
 
-    std::os::unix::fs::symlink(
-        scratch.root.join("nowhere"),
-        scratch.repository().join("docs/decisions/D-0003-gone.md"),
-    )
-    .unwrap();
-    let unreadable = context_of(&scratch.edit("session-2", "billing/a.rs"));
-    assert!(
-        unreadable.starts_with("soroe: the knowledge files of this repository cannot be read"),
-        "{unreadable}"
-    );
-    silent(&scratch.edit("session-2", "billing/a.rs"));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(
+            scratch.root.join("nowhere"),
+            scratch.repository().join("docs/decisions/D-0003-gone.md"),
+        )
+        .unwrap();
+        let unreadable = context_of(&scratch.edit("session-2", "billing/a.rs"));
+        assert!(
+            unreadable.starts_with("soroe: the knowledge files of this repository cannot be read"),
+            "{unreadable}"
+        );
+        silent(&scratch.edit("session-2", "billing/a.rs"));
+    }
 }
 
 #[test]
@@ -378,12 +420,8 @@ fn edits_of_one_session_at_once_deliver_each_decision_once() {
     let scratch = Scratch::new("at-once");
     let children: Vec<_> = (0..8)
         .map(|index| {
-            let mut child = Command::new(env!("CARGO_BIN_EXE_soroe"))
+            let mut child = soroe_in(&scratch.surroundings())
                 .args(["hook", "claude-code"])
-                .env("SOROE_SESSION_MEMORY", scratch.memory())
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
                 .spawn()
                 .unwrap();
             let file = scratch.file(&format!("src/file{index}.rs"));
@@ -568,12 +606,8 @@ fn a_decision_that_a_proposed_one_would_replace_says_so() {
 #[test]
 fn a_delivery_that_cannot_be_written_is_not_remembered() {
     let scratch = Scratch::new("closed-stdout");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_soroe"))
+    let mut child = soroe_in(&scratch.surroundings())
         .args(["hook", "claude-code"])
-        .env("SOROE_SESSION_MEMORY", scratch.memory())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     drop(child.stdout.take());
@@ -699,22 +733,14 @@ fn install_refuses_a_file_whose_values_would_change_and_one_with_a_byte_order_ma
 
 #[cfg(unix)]
 fn hook_with_runtime_directory(runtime: &Path, input: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_soroe"))
-        .args(["hook", "claude-code"])
-        .env_remove("SOROE_SESSION_MEMORY")
-        .env("XDG_RUNTIME_DIR", runtime)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    child.wait_with_output().unwrap()
+    run_with(
+        &Surroundings {
+            runtime_directory: Some(runtime.to_path_buf()),
+            ..Surroundings::default()
+        },
+        &["hook", "claude-code"],
+        input.as_bytes(),
+    )
 }
 
 #[cfg(unix)]
@@ -752,11 +778,16 @@ fn a_planted_link_in_the_memory_never_writes_through_and_the_decisions_still_com
         return;
     }
     let runtime = scratch.root.join("runtime");
-    let foreign = runtime.join("soroe-sessions").join("session-2");
+    let foreign = runtime.join("soroe").join("sessions").join("session-2");
     fs::create_dir_all(&foreign).unwrap();
     let planted = foreign.join(record.file_name().unwrap());
     symlink(&victim, &planted).unwrap();
-    for directory in [foreign.parent().unwrap(), foreign.as_path()] {
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
+    for directory in [
+        runtime.join("soroe").as_path(),
+        foreign.parent().unwrap(),
+        foreign.as_path(),
+    ] {
         fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
         chown(directory, Some(65_534), Some(65_534)).unwrap();
     }
@@ -777,4 +808,67 @@ fn a_planted_link_in_the_memory_never_writes_through_and_the_decisions_still_com
         names_in(&foreign),
         [planted.file_name().unwrap().to_string_lossy().into_owned()]
     );
+}
+
+fn no_temporary_file_in(temporary: &Path) {
+    assert!(names_in(temporary).is_empty(), "{:?}", names_in(temporary));
+}
+
+#[cfg(not(windows))]
+#[test]
+fn with_only_home_the_memory_lives_under_its_local_state_and_never_in_the_temporary_directory() {
+    let scratch = Scratch::new("only-home");
+    let home = scratch.root.join("home");
+    let temporary = scratch.root.join("tmp");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&temporary).unwrap();
+    let surroundings = Surroundings {
+        home: Some(home.clone()),
+        temporary: Some(temporary.clone()),
+        ..Surroundings::default()
+    };
+    let input = edit_input("session-1", &scratch.file("src/a.rs"));
+    let first = run_with(&surroundings, &["hook", "claude-code"], input.as_bytes());
+    assert!(context_of(&first).contains("D-0001"));
+    assert_eq!(String::from_utf8_lossy(&first.stderr), "", "{first:?}");
+    silent(&run_with(
+        &surroundings,
+        &["hook", "claude-code"],
+        input.as_bytes(),
+    ));
+    let session = home.join(".local/state/soroe/sessions/session-1");
+    assert_eq!(names_in(&session).len(), 1);
+    assert!(names_in(&session)[0].starts_with("main."));
+    assert_eq!(names_in(&home), [".local"]);
+    no_temporary_file_in(&temporary);
+    assert!(names_in(&scratch.memory()).is_empty());
+}
+
+#[test]
+fn with_no_place_for_the_memory_every_edit_delivers_and_says_why() {
+    let scratch = Scratch::new("nowhere");
+    let temporary = scratch.root.join("tmp");
+    fs::create_dir_all(&temporary).unwrap();
+    let surroundings = Surroundings {
+        temporary: Some(temporary.clone()),
+        ..Surroundings::default()
+    };
+    let input = edit_input("session-1", &scratch.file("src/a.rs"));
+    for _ in 0..2 {
+        let output = run_with(&surroundings, &["hook", "claude-code"], input.as_bytes());
+        assert!(context_of(&output).contains("D-0001"));
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(errors.contains("not remembered"), "{output:?}");
+        assert!(
+            errors.contains("never keeps it in the temporary directory"),
+            "{output:?}"
+        );
+    }
+    silent(&run_with(
+        &surroundings,
+        &["hook", "claude-code"],
+        session_start("session-1", "compact").as_bytes(),
+    ));
+    no_temporary_file_in(&temporary);
+    assert!(names_in(&scratch.memory()).is_empty());
 }

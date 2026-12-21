@@ -12,5 +12,5 @@ pub use checkouts::Checkouts;
 pub use knowledge_files::KnowledgeFiles;
 pub use pull_request_description::{StandardInput, TextDescription};
 pub use replaced_file::replace_whole_file;
-pub use session_files::{HeldFile, SessionFiles};
+pub use session_files::{HeldFile, MemoryPlaces, SessionFiles};
 pub use system_clock::SystemClock;

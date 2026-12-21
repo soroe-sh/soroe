@@ -5,12 +5,13 @@ use std::env;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::panic::{self, AssertUnwindSafe};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 use soroe_core::application::{self, Report, SourceUnavailable};
 use soroe_core::infrastructure::{
-    Checkouts, KnowledgeFiles, SessionFiles, StandardInput, SystemClock, replace_whole_file,
+    Checkouts, KnowledgeFiles, MemoryPlaces, SessionFiles, StandardInput, SystemClock,
+    replace_whole_file,
 };
 use soroe_hooks::claude_code;
 
@@ -112,6 +113,9 @@ fn serve_the_page(root: &Path, port: u16) -> Result<Outcome, SourceUnavailable> 
 
 const SESSION_MEMORY: &str = "SOROE_SESSION_MEMORY";
 const RUNTIME_DIRECTORY: &str = "XDG_RUNTIME_DIR";
+const STATE_HOME: &str = "XDG_STATE_HOME";
+const HOME: &str = "HOME";
+const LOCAL_APP_DATA: &str = "LOCALAPPDATA";
 
 fn answer_the_claude_code_hook(unexpected: &[String]) {
     let memory = session_memory();
@@ -156,9 +160,12 @@ fn answer_the_claude_code_hook(unexpected: &[String]) {
 fn session_memory() -> SessionFiles {
     match env::var_os(SESSION_MEMORY).filter(|directory| !directory.is_empty()) {
         Some(directory) => SessionFiles::at(directory),
-        None => {
-            SessionFiles::in_system_directory(env::var_os(RUNTIME_DIRECTORY).map(PathBuf::from))
-        }
+        None => SessionFiles::by_default(&MemoryPlaces {
+            runtime_directory: env::var_os(RUNTIME_DIRECTORY),
+            state_home: env::var_os(STATE_HOME),
+            home: env::var_os(HOME),
+            local_app_data: env::var_os(LOCAL_APP_DATA),
+        }),
     }
 }
 
