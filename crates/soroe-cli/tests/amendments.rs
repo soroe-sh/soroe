@@ -221,6 +221,20 @@ fn a_revision_that_git_cannot_read_stops_the_review_with_2() {
 }
 
 #[test]
+fn a_revision_that_git_could_read_as_an_option_stops_the_review_with_2() {
+    let repository = Repository::new("option", "sha256");
+    on_a_branch(&repository);
+    let output = repository.amendments("--output=x", "");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(
+            "cannot read the decisions at `--output=x`: it starts with `-`, which git could read as an option"
+        ),
+        "{output:?}"
+    );
+}
+
+#[test]
 fn a_directory_that_is_not_a_repository_stops_the_review_with_2() {
     let repository = Repository::new("not-a-repository", "sha256");
     fs::remove_dir_all(repository.root.join(".git")).unwrap();

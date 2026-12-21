@@ -208,7 +208,7 @@ fn amendments<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, 
 
 fn revision(option: &str, text: &str) -> Result<Revision, String> {
     Revision::parse(text).ok_or_else(|| {
-        format!("`{option}` takes a revision that git can read, such as `origin/main` or a commit id, in one word that does not start with `-` and holds no `:`; `{text}` is not one")
+        format!("`{option}` takes a revision that git can read, such as `origin/main` or a commit id, in one word; `{text}` is not one")
     })
 }
 
@@ -549,8 +549,8 @@ mod tests {
             Err("`amendments` needs `--main`".to_string())
         );
         assert_eq!(
-            parse(&words(&["amendments", "--main", "main", "--base", "-n"])),
-            Err("`--base` takes a revision that git can read, such as `origin/main` or a commit id, in one word that does not start with `-` and holds no `:`; `-n` is not one".to_string())
+            parse(&words(&["amendments", "--main", "main", "--base", "main branch"])),
+            Err("`--base` takes a revision that git can read, such as `origin/main` or a commit id, in one word; `main branch` is not one".to_string())
         );
         assert_eq!(
             parse(&words(&["amendments", "--main", "main", "--main", "main"])),

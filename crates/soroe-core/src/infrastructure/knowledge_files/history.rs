@@ -19,6 +19,8 @@ const MARKDOWN_SUFFIX: &str = ".md";
 const BLOB: &str = "blob";
 const DECISION_TITLE: &str = "Decision";
 const PROOF_TITLE: &str = "Proof";
+const OPTION_MARK: char = '-';
+const PATH_IN_REVISION_MARK: char = ':';
 const SEPARATION_OF_REPEATED_SECTIONS: &str = "\n\n";
 
 pub struct GitHistory {
@@ -49,7 +51,7 @@ impl GitHistory {
     }
 
     fn commit_named_by(&self, revision: &Revision) -> Result<String, String> {
-        let commit_of_revision = format!("{revision}^{{commit}}");
+        let commit_of_revision = format!("{}^{{commit}}", git_argument(revision)?);
         self.git
             .run(
                 &[
@@ -184,6 +186,21 @@ impl GitHistory {
     }
 }
 
+fn git_argument(revision: &Revision) -> Result<&str, String> {
+    let text = revision.as_str();
+    if text.starts_with(OPTION_MARK) {
+        Err(format!(
+            "it starts with `{OPTION_MARK}`, which git could read as an option: name the revision by a branch or a commit id"
+        ))
+    } else if text.contains(PATH_IN_REVISION_MARK) {
+        Err(format!(
+            "it holds `{PATH_IN_REVISION_MARK}`, which git reads as a path inside a revision or a search of commit messages: name the revision by a branch or a commit id"
+        ))
+    } else {
+        Ok(text)
+    }
+}
+
 fn recorded_decision(text: &str) -> Result<(RecordedDecision, BTreeMap<String, usize>), String> {
     let document = frontmatter::parse(text)
         .map_err(|error| format!("line {}: {}", error.line, error.message))?;
@@ -298,6 +315,21 @@ mod tests {
         assert_eq!(gate.enforces.len(), 2);
         assert_eq!(gate.proven.to_string(), "2026-12-20");
         assert_eq!(gate.written_proof, "A float was refused.");
+    }
+
+    #[test]
+    fn a_revision_that_git_could_misread_is_never_given_to_it() {
+        for (text, refused) in [
+            ("-n", true),
+            ("--output=x", true),
+            ("HEAD:docs", true),
+            (":/fix", true),
+            ("origin/main", false),
+            ("HEAD~1", false),
+        ] {
+            let revision = Revision::parse(text).unwrap();
+            assert_eq!(git_argument(&revision).is_err(), refused, "{text}");
+        }
     }
 
     #[test]

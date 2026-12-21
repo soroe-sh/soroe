@@ -9,11 +9,8 @@ pub struct Revision(String);
 
 impl Revision {
     pub fn parse(text: &str) -> Option<Self> {
-        let is_one_word = !text.is_empty()
-            && !text.starts_with('-')
-            && !text
-                .chars()
-                .any(|c| c.is_whitespace() || c.is_control() || c == ':');
+        let is_one_word =
+            !text.is_empty() && !text.chars().any(|c| c.is_whitespace() || c.is_control());
         is_one_word.then(|| Self(text.to_string()))
     }
 
@@ -378,20 +375,22 @@ mod tests {
     }
 
     #[test]
-    fn a_revision_is_one_word_that_git_cannot_take_for_an_option() {
+    fn a_revision_is_one_word() {
         for text in [
             "main",
             "origin/main",
             "HEAD~1",
             "a1b2c3",
             "refs/pull/1/merge",
+            "-n",
+            "HEAD:docs",
         ] {
             assert_eq!(
                 Revision::parse(text).map(|r| r.to_string()),
                 Some(text.to_string())
             );
         }
-        for text in ["", "--output=x", "-n", "main branch", "HEAD:docs", "main\n"] {
+        for text in ["", "main branch", "main\n", "main\t"] {
             assert_eq!(Revision::parse(text), None, "{text:?}");
         }
     }
