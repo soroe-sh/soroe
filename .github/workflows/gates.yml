@@ -31,6 +31,8 @@ jobs:
         run: cargo test --locked --package soroe-core --test comments
       - name: latest-toolchain
         run: rustup toolchain install stable --profile minimal --no-self-update && test "$(rustc +stable --version)" = "$(rustc --version)"
+      - name: licensed-crates
+        run: grep -qx 'license = "MIT"' Cargo.toml && test -s LICENSE && test -z "$(grep -L -x 'license.workspace = true' crates/*/Cargo.toml)"
       - name: decided-crates
         run: cargo test --locked --package soroe-core --test crates
       - name: agents-only
