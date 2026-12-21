@@ -115,7 +115,7 @@ A scope says where knowledge applies and who has authority over it. One file per
 | --- | --- | --- |
 | `id` | yes | The file name without `.md` |
 | `title` | yes | A short name |
-| `owners` | yes | List of forge logins who validate knowledge in this scope. At least one. A login is ASCII letters, digits, `-`, `_` and `.`, starting with a letter or a digit, and a team is logins joined by `/`, as `acme/core`. `@` is not written |
+| `owners` | yes | List of forge logins who validate knowledge in this scope. At least one. A login is ASCII letters, digits, `-`, `_` and `.`, starting with a letter, a digit or `_`, and a team is names joined by `/`, as `acme/core`. `@` is not written, and an email address is refused. Two owners that differ only by the case of their letters are the same ([D-0046](decisions/D-0046-an-owner-is-written-as-a-forge-login-or-team.md), proposed) |
 | `paths` | yes | List of path patterns, relative to the repository root, where the scope applies. At least one. Their syntax is below |
 | `inherits` | no | The id of the scope it inherits from |
 

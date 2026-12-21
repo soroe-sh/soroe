@@ -431,6 +431,8 @@ mod tests {
                 "acme/core",
                 "--owner",
                 "ana",
+                "--owner",
+                "Ana",
                 "--harness",
                 "claude-code",
                 "--forge",
