@@ -85,18 +85,18 @@ The schema is small and closed. An edge is declared by a person or derived mecha
 
 To do, in progress, needs a human, done, abandoned with its reason. An abandoned thread keeps the option that was discarded and why.
 
-A ticket carries its state in its own file, and `soroe board` lists the tickets by state. Deriving the state from events, so that nobody moves a card, waits for the journal.
+The state of a ticket belongs to the journal. Until the journal exists, a ticket carries its state in its own file, and `soroe board` lists the tickets by state. Deriving the state from events, so that nobody moves a card, waits for the journal too.
 
 ## Storage
 
-Git is the source of truth, and any database beside it is a disposable index ([D-0010](decisions/D-0010-everything-rebuilds-from-git.md), [D-0029](decisions/D-0029-tickets-are-markdown-files-that-soroe-reads-and-writes.md)).
+Git is the source of truth, and any database beside it is a disposable index ([D-0010](decisions/D-0010-everything-rebuilds-from-git.md), [D-0012](decisions/D-0012-knowledge-in-files-journal-on-git-refs.md)).
 
 | Data | Location | Reason |
 | --- | --- | --- |
 | Decisions, rules, skills, scopes | Files in the repository | Reviewed by merge request. A decision changes in the same merge request as the code it governs |
-| Tickets | Markdown files in the repository | Readable with no tool, reviewed like the rest, closed in the same merge request as the work |
-| Journal, conversation threads | Dedicated git refs, append-only | Many writers append continuously, and their state must not fork with the code branches |
-| Raw sessions | Private, ephemeral | Personal and noisy. Only the distillate is shared |
+| Ticket text | Markdown files in the repository | Readable with no tool, reviewed like the rest |
+| Journal: events, messages, threads, ticket state | Dedicated git refs, append-only | Many writers append continuously, and their state must not fork with the code branches |
+| Raw session transcripts | The machine, or a separate private repository | Large, possibly holding secrets, and git does not forget. Only the distillate is shared |
 | Test screenshots and videos | Object storage, with the hash in git | Too heavy for git |
 | Projections (board, search, graph) | SQLite or Postgres | Rebuildable at any time |
 
