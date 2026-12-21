@@ -1,4 +1,5 @@
 mod arguments;
+mod grammar;
 mod presentation;
 
 use std::env;
@@ -17,7 +18,7 @@ use soroe_core::infrastructure::{
 };
 use soroe_hooks::claude_code;
 
-use arguments::{Command, NamedRoot};
+use arguments::{Command, NamedRoot, Parsed};
 use presentation::Outcome;
 
 const EXIT_PROBLEM_FOUND: u8 = 1;
@@ -39,10 +40,10 @@ fn main() -> ExitCode {
         };
     };
     let command = match arguments::parse(&words) {
-        Ok(command) => command,
-        Err(message) => {
-            eprintln!("soroe: {message}\n\n{}", arguments::USAGE);
-            return ExitCode::from(EXIT_COULD_NOT_RUN);
+        Parsed::Run(command) => command,
+        Parsed::Print(printed) => {
+            printed.print();
+            return ExitCode::from(printed.exit_code());
         }
     };
     match run(&command) {
@@ -130,8 +131,6 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
             answer_the_claude_code_hook(unexpected);
             presentation::served()
         }
-        Command::Version => presentation::version(soroe_core::VERSION),
-        Command::Help => presentation::help(arguments::USAGE),
     })
 }
 

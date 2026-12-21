@@ -15,13 +15,6 @@ pub struct Outcome {
     pub ok: bool,
 }
 
-pub fn version(version: &str) -> Outcome {
-    Outcome {
-        text: format!("soroe {version}\n"),
-        ok: true,
-    }
-}
-
 pub fn served() -> Outcome {
     Outcome {
         text: String::new(),
@@ -180,13 +173,6 @@ pub fn git_hook_diagnostic(marked: &Marked) -> Option<String> {
 
 fn indented(text: &str) -> String {
     text.lines().map(|line| format!("    {line}\n")).collect()
-}
-
-pub fn help(usage: &str) -> Outcome {
-    Outcome {
-        text: format!("{usage}\n"),
-        ok: true,
-    }
 }
 
 pub fn check(report: &Report) -> Outcome {

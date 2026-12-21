@@ -1,0 +1,628 @@
+use std::path::PathBuf;
+
+use clap::{Arg, ArgAction, Command as Node};
+use soroe_core::domain::{DecisionId, Revision, ScopeId, TextLine, TicketId, TicketStatus};
+
+pub const NAME: &str = "soroe";
+pub const CHECK: &str = "check";
+pub const GATES: &str = "gates";
+pub const BOARD: &str = "board";
+pub const CONTEXT: &str = "context";
+pub const INTENT: &str = "intent";
+pub const AMENDMENTS: &str = "amendments";
+pub const TICKET: &str = "ticket";
+pub const NEW: &str = "new";
+pub const STATUS: &str = "status";
+pub const MCP: &str = "mcp";
+pub const UI: &str = "ui";
+pub const HOOK: &str = "hook";
+pub const INSTALL: &str = "install";
+pub const UNINSTALL: &str = "uninstall";
+pub const CLAUDE_CODE: &str = "claude-code";
+pub const GIT: &str = "git";
+
+pub const ROOT: &str = "root";
+pub const PATHS: &str = "paths";
+pub const BASE: &str = "base";
+pub const MAIN: &str = "main";
+pub const TITLE: &str = "title";
+pub const SCOPE: &str = "scope";
+pub const GOAL: &str = "goal";
+pub const DONE_WHEN: &str = "done-when";
+pub const DECISIONS: &str = "decisions";
+pub const AFTER: &str = "after";
+pub const TICKET_ID: &str = "ticket-id";
+pub const NEW_STATUS: &str = "new-status";
+pub const REASON: &str = "reason";
+pub const PORT: &str = "port";
+pub const WORDS: &str = "words";
+
+const ONLY_ROOT: &[&str] = &["--root"];
+const AMENDMENTS_OPTIONS: &[&str] = &["--root", "--base", "--main"];
+const NEW_TICKET_OPTIONS: &[&str] = &[
+    "--root",
+    "--title",
+    "--scope",
+    "--goal",
+    "--done-when",
+    "--decisions",
+    "--after",
+];
+const TICKET_STATUS_OPTIONS: &[&str] = &["--root", "--reason"];
+const UI_OPTIONS: &[&str] = &["--root", "--port"];
+
+const ID_SEPARATOR: char = ',';
+const SPACE: char = ' ';
+
+const TOP_LEVEL_ABOUT: &str = "soroe keeps a team's decisions aligned with what its agents do.";
+
+const TOP_LEVEL_AFTER: &str = "\
+Without `--root`, soroe reads the repository it runs in: the current directory or the
+nearest one above it that holds an entry named `.git`, which soroe does not check, and
+`GIT_DIR` and `GIT_WORK_TREE` are ignored. A directory with knowledge files but no
+`.git` inside another working tree is refused: name the one you mean with `--root`.
+`--root` names the root of the repository itself, not a directory inside it.
+
+Exit codes: 0 when everything holds, 1 when a problem was found or a rule refused the
+change, 2 when the command could not run: a usage error, a directory in no repository,
+a path outside the repository, an unreadable or unwritable repository or unreadable
+standard input. `hook claude-code` and `hook git` exit with 0 whatever happens, so that
+they never block the agent or the commit. Each command says its own exit codes in its
+`--help`.
+
+Run `soroe help <command>` or `soroe <command> --help` for what a command does.";
+
+const CHECK_ABOUT: &str = "Check the knowledge files under docs/";
+const CHECK_LONG: &str = "\
+Check the knowledge files under docs/: decisions, scopes, gates and tickets, and the
+links between them.
+
+Exit codes: 0 when everything holds, 1 when a problem was found, 2 when the command
+could not run.";
+
+const GATES_ABOUT: &str = "List the gates and when each was last seen failing";
+const GATES_LONG: &str = "\
+List the gates and when each was last seen failing.
+
+Exit codes: 0 when everything holds, 1 when a problem was found, 2 when the command
+could not run.";
+
+const BOARD_ABOUT: &str = "List the tickets by status";
+const BOARD_LONG: &str = "\
+List the tickets by status.
+
+Exit codes: 0 when everything holds, 1 when a problem was found, 2 when the command
+could not run.";
+
+const CONTEXT_ABOUT: &str = "List the scopes of each path and the decisions in force there";
+const CONTEXT_LONG: &str = "\
+List the scopes each path belongs to and the decisions in force there. A path is read
+from the current directory, or from the root when `--root` names it, and does not have
+to exist. After `--` every word is a path.
+
+Exit codes: 0 when it could answer, also for a path that belongs to no scope, 2 when it
+could not run: a path outside the repository, or a directory in no repository.";
+
+const INTENT_ABOUT: &str = "Check the intent record of a pull request description";
+const INTENT_LONG: &str = "\
+Check that a pull request description, read on standard input, carries the intent
+record.
+
+Exit codes: 0 when it does, 1 when a section is missing or empty, 2 when standard input
+cannot be read.";
+
+const AMENDMENTS_ABOUT: &str = "Check that every amended decision is dated, named and proven";
+const AMENDMENTS_LONG: &str = "\
+Check that each decision of the main branch whose `## Decision` section the working
+tree changes, from the base revision and from the main branch, is dated in its
+`amended` key, named under `## Decisions amended` in the pull request description, read
+on standard input, and that its gates are proven again; and that no decision of the
+main branch is gone.
+
+Exit codes: 0 when everything holds, 1 when an amendment is not recorded, 2 when git
+cannot read a revision or the command could not run.";
+
+const TICKET_ABOUT: &str = "Write a ticket or change its status";
+const TICKET_LONG: &str = "\
+Write a ticket or change its status. Do not edit the front matter of a ticket by hand.";
+
+const NEW_ABOUT: &str = "Write a new ticket with the next free number";
+const NEW_LONG: &str = "\
+Write a new ticket with the next free number. Each `--done-when` is one condition.
+`<IDS>` are separated by commas, and the option can be repeated. It says which
+repository the ticket was written into.
+
+Exit codes: 0 when the ticket was written, 1 when a rule refused it, such as an unknown
+scope or decision, 2 when the command could not run.";
+
+const STATUS_ABOUT: &str = "Change the status of a ticket";
+const STATUS_LONG: &str = "\
+Change the status of a ticket. `abandoned` needs a `--reason`, which is kept under
+`## Why abandoned`.
+
+Exit codes: 0 when the status was changed, 1 when a rule refused the change, 2 when the
+command could not run.";
+
+const MCP_ABOUT: &str = "Serve the knowledge to agents over the Model Context Protocol";
+const MCP_LONG: &str = "\
+Serve the knowledge to agents over the Model Context Protocol, on standard input and
+output, until standard input ends. A harness starts it as a child process.
+
+Exit codes: 0 when standard input ends, 2 when it cannot write its answers.";
+
+const UI_ABOUT: &str = "Serve a read-only page that shows the knowledge";
+const UI_LONG: &str = "\
+Serve a read-only page that shows the knowledge, on 127.0.0.1 only, until it is
+stopped. It prints its address. The port defaults to 7313, and 0 asks the system for a
+free one.
+
+Exit codes: it runs until it is stopped, and exits with 2 when it cannot listen on its
+port.";
+
+const HOOK_ABOUT: &str = "Install, remove or run the hooks of harnesses and of git";
+const HOOK_LONG: &str = "\
+Install, remove or run the hooks of harnesses and of git. `hook install` and
+`hook uninstall` change files of the repository. `hook claude-code` and `hook git` are
+what Claude Code and git run, and they always exit with 0.";
+
+const INSTALL_ABOUT: &str = "Install a hook";
+const UNINSTALL_ABOUT: &str = "Remove a hook";
+const UNINSTALL_LONG: &str = "\
+Remove a hook. Only the hook of git can be removed. The hook of Claude Code is removed
+from .claude/settings.json by hand.";
+
+const INSTALL_CLAUDE_CODE_ABOUT: &str = "Add the hook of soroe to .claude/settings.json";
+const INSTALL_CLAUDE_CODE_LONG: &str = "\
+Add the hook of soroe to .claude/settings.json, the project settings of Claude Code,
+and say what it wrote. The hook runs `soroe` from the PATH.
+
+Exit codes: 0 when the settings hold the hook, 2 when it could not run on the settings
+file: a root that is not a directory, a file that cannot be read or written, or one
+that soroe cannot rewrite without changing it. No rule of soroe refuses anything there,
+so it never exits with 1.";
+
+const INSTALL_GIT_ABOUT: &str = "Install the git hook prepare-commit-msg";
+const INSTALL_GIT_LONG: &str = "\
+Install the git hook `prepare-commit-msg` that adds `Soroe-Session: <SOROE_SESSION>` to
+the commit message when SOROE_SESSION is set. A hook already there is kept and runs
+first. Say what was written and moved.
+
+Exit codes: 0 when the hooks directory holds what was asked, also when it held it
+already, 2 when it could not run: a root that is not in a git repository, git missing
+from the PATH, a file that cannot be read or written, or a name that soroe would need
+and that something else holds.";
+
+const UNINSTALL_GIT_ABOUT: &str = "Remove the git hook and put back the one it kept";
+const UNINSTALL_GIT_LONG: &str = "\
+Remove the git hook that `hook install git` wrote, and put back the one it kept.
+
+Exit codes: 0 when the hooks directory holds what was asked, also when it held it
+already, 2 when it could not run: a root that is not in a git repository, git missing
+from the PATH, a file that cannot be read or written, or a name that soroe would need
+and that something else holds.";
+
+const CLAUDE_CODE_HOOK_ABOUT: &str = "What Claude Code runs: the decisions in force for an edit";
+const CLAUDE_CODE_HOOK_LONG: &str = "\
+What Claude Code runs: reads the input of a hook on standard input and prints the
+decisions in force for the edited file that this session was not given yet. At the
+start of a session it names the session in SOROE_SESSION for the git hook.
+
+It always exits with 0, whatever happens, so that it never blocks the agent. A word
+given to it is ignored and named on standard error.";
+
+const GIT_HOOK_ABOUT: &str = "What the git hook runs";
+const GIT_HOOK_LONG: &str = "\
+What the git hook runs: `soroe hook git prepare-commit-msg <message file> [<source>
+[<object>]]`. It adds the session trailer to the commit message.
+
+It always exits with 0, whatever happens, so that it never blocks the commit. A word
+it does not use is ignored and named on standard error.";
+
+pub fn command() -> Node {
+    Node::new(NAME)
+        .bin_name(NAME)
+        .version(soroe_core::VERSION)
+        .about(TOP_LEVEL_ABOUT)
+        .after_long_help(TOP_LEVEL_AFTER)
+        .subcommand(rooted(CHECK, CHECK_ABOUT, CHECK_LONG))
+        .subcommand(rooted(GATES, GATES_ABOUT, GATES_LONG))
+        .subcommand(rooted(BOARD, BOARD_ABOUT, BOARD_LONG))
+        .subcommand(context())
+        .subcommand(intent())
+        .subcommand(amendments())
+        .subcommand(ticket())
+        .subcommand(rooted(MCP, MCP_ABOUT, MCP_LONG))
+        .subcommand(ui())
+        .subcommand(hook())
+}
+
+fn rooted(name: &'static str, about: &'static str, long: &'static str) -> Node {
+    Node::new(name)
+        .about(about)
+        .long_about(long)
+        .arg(root(ONLY_ROOT))
+}
+
+fn root(options: &'static [&'static str]) -> Arg {
+    Arg::new(ROOT)
+        .long(ROOT)
+        .value_name("DIR")
+        .allow_hyphen_values(true)
+        .value_parser(not_an_option(options, directory))
+        .help("The root of the repository, instead of the one found from here")
+        .long_help(
+            "The root of the repository, instead of the one found from the current directory.\n\
+             It names the root itself, not a directory inside it.",
+        )
+}
+
+fn context() -> Node {
+    Node::new(CONTEXT)
+        .about(CONTEXT_ABOUT)
+        .long_about(CONTEXT_LONG)
+        .arg(
+            Arg::new(PATHS)
+                .value_name("PATH")
+                .num_args(1..)
+                .required(true)
+                .help("A file or directory to list the scopes and decisions of"),
+        )
+        .arg(root(ONLY_ROOT))
+}
+
+fn intent() -> Node {
+    Node::new(INTENT)
+        .about(INTENT_ABOUT)
+        .long_about(INTENT_LONG)
+}
+
+fn amendments() -> Node {
+    Node::new(AMENDMENTS)
+        .about(AMENDMENTS_ABOUT)
+        .long_about(AMENDMENTS_LONG)
+        .arg(
+            Arg::new(BASE)
+                .long(BASE)
+                .value_name("REVISION")
+                .required(true)
+                .allow_hyphen_values(true)
+                .value_parser(not_an_option(AMENDMENTS_OPTIONS, revision))
+                .help("The tip of the branch the pull request targets, or a commit id"),
+        )
+        .arg(
+            Arg::new(MAIN)
+                .long(MAIN)
+                .value_name("REVISION")
+                .required(true)
+                .allow_hyphen_values(true)
+                .value_parser(not_an_option(AMENDMENTS_OPTIONS, revision))
+                .help("The main branch, such as origin/main"),
+        )
+        .arg(root(AMENDMENTS_OPTIONS))
+}
+
+fn ticket() -> Node {
+    Node::new(TICKET)
+        .about(TICKET_ABOUT)
+        .long_about(TICKET_LONG)
+        .subcommand_required(true)
+        .arg_required_else_help(true)
+        .subcommand(new_ticket())
+        .subcommand(ticket_status())
+}
+
+fn new_ticket() -> Node {
+    Node::new(NEW)
+        .about(NEW_ABOUT)
+        .long_about(NEW_LONG)
+        .arg(
+            Arg::new(TITLE)
+                .long(TITLE)
+                .value_name("TEXT")
+                .required(true)
+                .allow_hyphen_values(true)
+                .value_parser(not_an_option(NEW_TICKET_OPTIONS, text_line))
+                .help("The title of the ticket, on one line"),
+        )
+        .arg(
+            Arg::new(SCOPE)
+                .long(SCOPE)
+                .value_name("SCOPE_ID")
+                .required(true)
+                .allow_hyphen_values(true)
+                .value_parser(not_an_option(NEW_TICKET_OPTIONS, scope_id))
+                .help("The scope the ticket belongs to"),
+        )
+        .arg(
+            Arg::new(GOAL)
+                .long(GOAL)
+                .value_name("TEXT")
+                .required(true)
+                .allow_hyphen_values(true)
+                .value_parser(not_an_option(NEW_TICKET_OPTIONS, text_line))
+                .help("The goal of the ticket, on one line"),
+        )
+        .arg(
+            Arg::new(DONE_WHEN)
+                .long(DONE_WHEN)
+                .value_name("TEXT")
+                .required(true)
+                .action(ArgAction::Append)
+                .allow_hyphen_values(true)
+                .value_parser(not_an_option(NEW_TICKET_OPTIONS, text_line))
+                .help("One condition for the ticket to be done. Repeat it for each condition"),
+        )
+        .arg(
+            Arg::new(DECISIONS)
+                .long(DECISIONS)
+                .value_name("IDS")
+                .action(ArgAction::Append)
+                .allow_hyphen_values(true)
+                .value_parser(not_an_option(NEW_TICKET_OPTIONS, decision_ids))
+                .help("Decisions the ticket applies, such as D-0009,D-0029. Can be repeated"),
+        )
+        .arg(
+            Arg::new(AFTER)
+                .long(AFTER)
+                .value_name("IDS")
+                .action(ArgAction::Append)
+                .allow_hyphen_values(true)
+                .value_parser(not_an_option(NEW_TICKET_OPTIONS, ticket_ids))
+                .help("Tickets that come first, such as T-0008,T-0007. Can be repeated"),
+        )
+        .arg(root(NEW_TICKET_OPTIONS))
+}
+
+fn ticket_status() -> Node {
+    Node::new(STATUS)
+        .about(STATUS_ABOUT)
+        .long_about(STATUS_LONG)
+        .arg(
+            Arg::new(TICKET_ID)
+                .value_name("TICKET_ID")
+                .required(true)
+                .value_parser(ticket_id)
+                .help("The ticket to change, such as T-0009"),
+        )
+        .arg(
+            Arg::new(NEW_STATUS)
+                .value_name("STATUS")
+                .required(true)
+                .value_parser(ticket_status_word)
+                .help("The new status"),
+        )
+        .arg(
+            Arg::new(REASON)
+                .long(REASON)
+                .value_name("TEXT")
+                .allow_hyphen_values(true)
+                .value_parser(not_an_option(TICKET_STATUS_OPTIONS, text_line))
+                .help("Why the ticket is abandoned, on one line. `abandoned` needs it"),
+        )
+        .arg(root(TICKET_STATUS_OPTIONS))
+}
+
+fn ui() -> Node {
+    Node::new(UI)
+        .about(UI_ABOUT)
+        .long_about(UI_LONG)
+        .arg(
+            Arg::new(PORT)
+                .long(PORT)
+                .value_name("NUMBER")
+                .allow_hyphen_values(true)
+                .value_parser(not_an_option(UI_OPTIONS, port_number))
+                .help(format!(
+                    "The port to listen on, from 0 to 65535. Defaults to {}, and 0 asks the system for a free one",
+                    soroe_ui::DEFAULT_PORT
+                )),
+        )
+        .arg(root(UI_OPTIONS))
+}
+
+fn hook() -> Node {
+    Node::new(HOOK)
+        .about(HOOK_ABOUT)
+        .long_about(HOOK_LONG)
+        .subcommand_required(true)
+        .arg_required_else_help(true)
+        .subcommand(
+            Node::new(INSTALL)
+                .about(INSTALL_ABOUT)
+                .subcommand_required(true)
+                .arg_required_else_help(true)
+                .subcommand(rooted(
+                    CLAUDE_CODE,
+                    INSTALL_CLAUDE_CODE_ABOUT,
+                    INSTALL_CLAUDE_CODE_LONG,
+                ))
+                .subcommand(rooted(GIT, INSTALL_GIT_ABOUT, INSTALL_GIT_LONG)),
+        )
+        .subcommand(
+            Node::new(UNINSTALL)
+                .about(UNINSTALL_ABOUT)
+                .long_about(UNINSTALL_LONG)
+                .subcommand_required(true)
+                .arg_required_else_help(true)
+                .subcommand(rooted(GIT, UNINSTALL_GIT_ABOUT, UNINSTALL_GIT_LONG)),
+        )
+        .subcommand(
+            Node::new(CLAUDE_CODE)
+                .about(CLAUDE_CODE_HOOK_ABOUT)
+                .long_about(CLAUDE_CODE_HOOK_LONG)
+                .arg(hook_words()),
+        )
+        .subcommand(
+            Node::new(GIT)
+                .about(GIT_HOOK_ABOUT)
+                .long_about(GIT_HOOK_LONG)
+                .arg(hook_words()),
+        )
+}
+
+fn hook_words() -> Arg {
+    Arg::new(WORDS)
+        .value_name("WORD")
+        .num_args(0..)
+        .allow_hyphen_values(true)
+        .trailing_var_arg(true)
+        .value_parser(word)
+        .help("What the caller passes. Ignored words are named on standard error")
+}
+
+fn not_an_option<T: Send + Sync + Clone + 'static>(
+    options: &'static [&'static str],
+    parse: fn(&str) -> Result<T, String>,
+) -> impl Fn(&str) -> Result<T, String> + Clone + Send + Sync + 'static {
+    move |text: &str| {
+        if options.contains(&text) {
+            Err(format!("`{text}` is the name of an option, not a value"))
+        } else {
+            parse(text)
+        }
+    }
+}
+
+fn word(text: &str) -> Result<String, String> {
+    Ok(text.to_string())
+}
+
+fn directory(text: &str) -> Result<PathBuf, String> {
+    Ok(PathBuf::from(text))
+}
+
+fn revision(text: &str) -> Result<Revision, String> {
+    Revision::parse(text).ok_or_else(|| {
+        format!("a revision that git can read, such as `origin/main` or a commit id, in one word; `{text}` is not one")
+    })
+}
+
+fn port_number(text: &str) -> Result<u16, String> {
+    let is_digits = !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+    is_digits
+        .then(|| text.parse::<u16>().ok())
+        .flatten()
+        .ok_or_else(|| {
+            format!("`{text}` is not a port: write a number from 0 to 65535, where 0 asks the system for a free one")
+        })
+}
+
+fn text_line(text: &str) -> Result<TextLine, String> {
+    TextLine::try_from(text).map_err(|refusal| refusal.to_string())
+}
+
+fn scope_id(text: &str) -> Result<ScopeId, String> {
+    ScopeId::try_from(text).map_err(|refusal| refusal.to_string())
+}
+
+fn decision_id(text: &str) -> Result<DecisionId, String> {
+    DecisionId::try_from(text).map_err(|refusal| refusal.to_string())
+}
+
+fn ticket_id(text: &str) -> Result<TicketId, String> {
+    TicketId::try_from(text).map_err(|refusal| refusal.to_string())
+}
+
+fn ticket_status_word(text: &str) -> Result<TicketStatus, String> {
+    TicketStatus::try_from(text).map_err(|refusal| refusal.to_string())
+}
+
+fn decision_ids(text: &str) -> Result<Vec<DecisionId>, String> {
+    ids(text, decision_id)
+}
+
+fn ticket_ids(text: &str) -> Result<Vec<TicketId>, String> {
+    ids(text, ticket_id)
+}
+
+fn ids<T>(text: &str, parse: fn(&str) -> Result<T, String>) -> Result<Vec<T>, String> {
+    let pieces: Vec<&str> = text.split(ID_SEPARATOR).collect();
+    let last = pieces.len().saturating_sub(1);
+    pieces
+        .iter()
+        .enumerate()
+        .map(|(index, piece)| {
+            let after_a_comma = if index > 0 {
+                piece.trim_start_matches(SPACE)
+            } else {
+                piece
+            };
+            let before_a_comma = if index < last {
+                after_a_comma.trim_end_matches(SPACE)
+            } else {
+                after_a_comma
+            };
+            parse(before_a_comma)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn every_node(node: &Node) -> Vec<&Node> {
+        let mut nodes = vec![node];
+        for child in node.get_subcommands() {
+            nodes.extend(every_node(child));
+        }
+        nodes
+    }
+
+    #[test]
+    fn the_command_tree_is_consistent() {
+        command().debug_assert();
+    }
+
+    #[test]
+    fn every_command_and_argument_has_help() {
+        let mut tree = command();
+        tree.build();
+        for node in every_node(&tree) {
+            assert!(
+                node.get_about().is_some(),
+                "`{}` has no about",
+                node.get_name()
+            );
+            for argument in node.get_arguments() {
+                assert!(
+                    argument.get_help().is_some() || argument.get_long_help().is_some(),
+                    "`{}` of `{}` has no help",
+                    argument.get_id(),
+                    node.get_name()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_commands_that_read_no_root_do_not_take_one() {
+        let tree = command();
+        let takes_a_root = |node: &Node| node.get_arguments().any(|a| a.get_id() == ROOT);
+        let find = |path: &[&str]| {
+            path.iter()
+                .try_fold(&tree, |node, name| node.find_subcommand(name))
+        };
+        for path in [&[INTENT][..], &[HOOK, CLAUDE_CODE], &[HOOK, GIT]] {
+            let node = find(path);
+            assert!(node.is_some_and(|node| !takes_a_root(node)), "{path:?}");
+        }
+        for path in [
+            &[CHECK][..],
+            &[GATES],
+            &[BOARD],
+            &[CONTEXT],
+            &[AMENDMENTS],
+            &[TICKET, NEW],
+            &[TICKET, STATUS],
+            &[MCP],
+            &[UI],
+            &[HOOK, INSTALL, CLAUDE_CODE],
+            &[HOOK, INSTALL, GIT],
+            &[HOOK, UNINSTALL, GIT],
+        ] {
+            let node = find(path);
+            assert!(node.is_some_and(takes_a_root), "{path:?}");
+        }
+    }
+}
