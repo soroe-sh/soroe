@@ -33,4 +33,4 @@ Editing in place has three costs, and each has its guard above. A rule could cha
 
 ## Check
 
-Nothing yet. The `amended` key, the heading in the pull request and the comparison with the `proven` date of a gate are the work of T-0017. Whether two decisions cover the same subject is a matter for review.
+The gate `amended-decisions` refuses an amendment of a decision on the main branch that is not dated in its `amended` key or not named under "Decisions amended". The gate `knowledge-check` refuses an `amended` day earlier than `date`, and a gate not proven again since the amendment of a decision it enforces. The gate `intent-record` requires the section "Decisions amended". Whether two decisions cover the same subject is a matter for review.

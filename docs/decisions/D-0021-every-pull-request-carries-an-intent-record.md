@@ -19,4 +19,4 @@ The quality of a git history depends on each person, and a squash loses what was
 
 ## Check
 
-The gate `intent-record` checks that the description of the pull request has each of the five sections, with content. It checks presence, not quality. A pull request opened by a dependency bot is exempt (D-0031).
+The gate `intent-record` checks that the description of the pull request has each of the six sections, with content. It checks presence, not quality. A pull request opened by a dependency bot is exempt (D-0031).
