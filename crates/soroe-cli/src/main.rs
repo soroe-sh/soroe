@@ -9,9 +9,10 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use soroe_core::application::{self, Report, SourceUnavailable};
+use soroe_core::domain::{MessageSource, SESSION_VARIABLE};
 use soroe_core::infrastructure::{
-    Checkouts, KnowledgeFiles, MemoryPlaces, SessionFiles, StandardInput, SystemClock,
-    replace_whole_file,
+    Checkouts, CommitMessageFile, EnvironmentFile, Git, GitHookFiles, KnowledgeFiles, MemoryPlaces,
+    SessionFiles, StandardInput, SystemClock, replace_whole_file,
 };
 use soroe_hooks::claude_code;
 
@@ -74,7 +75,17 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
         }
         Command::Mcp(root) => serve_over_mcp(root)?,
         Command::Ui { root, port } => serve_the_page(root, *port)?,
-        Command::InstallHook(root) => install_the_claude_code_hook(root)?,
+        Command::InstallClaudeCodeHook(root) => install_the_claude_code_hook(root)?,
+        Command::InstallGitHook(root) => presentation::git_hook_installed(
+            application::install_git_hook(&Git::in_directory(a_directory(root)?), &GitHookFiles),
+        )?,
+        Command::UninstallGitHook(root) => presentation::git_hook_removed(
+            application::uninstall_git_hook(&Git::in_directory(a_directory(root)?), &GitHookFiles),
+        )?,
+        Command::GitHook(words) => {
+            answer_the_git_hook(words);
+            presentation::served()
+        }
         Command::ClaudeCodeHook { unexpected } => {
             answer_the_claude_code_hook(unexpected);
             presentation::served()
@@ -111,6 +122,49 @@ fn serve_the_page(root: &Path, port: u16) -> Result<Outcome, SourceUnavailable> 
     server.serve(&KnowledgeFiles::at(root))
 }
 
+const CLAUDE_ENV_FILE: &str = "CLAUDE_ENV_FILE";
+
+fn a_directory(root: &Path) -> Result<&Path, SourceUnavailable> {
+    if root.is_dir() {
+        Ok(root)
+    } else {
+        Err(SourceUnavailable(format!(
+            "{} is not a directory, so there is no repository whose git hook soroe could change. Nothing was written",
+            root.display()
+        )))
+    }
+}
+
+fn answer_the_git_hook(words: &[String]) {
+    let answered = panic::catch_unwind(AssertUnwindSafe(|| {
+        let call = match arguments::git_hook_call(words) {
+            Ok(call) => call,
+            Err(reason) => return vec![reason],
+        };
+        let mut diagnostics: Vec<String> = call
+            .unexpected
+            .iter()
+            .map(|word| format!("ignored the argument `{word}`"))
+            .collect();
+        let session =
+            env::var_os(SESSION_VARIABLE).map(|value| value.to_string_lossy().into_owned());
+        let marked = application::mark_commit_message(
+            &CommitMessageFile::at(&call.message_file),
+            &Git::from_the_path(),
+            session.as_deref(),
+            &MessageSource::from_hook_argument(call.source.as_deref()),
+        );
+        diagnostics.extend(presentation::git_hook_diagnostic(&marked));
+        diagnostics
+    }));
+    let diagnostics =
+        answered.unwrap_or_else(|_| vec!["the hook stopped on an internal error".to_string()]);
+    let mut errors = io::stderr().lock();
+    for diagnostic in &diagnostics {
+        let _ = writeln!(errors, "soroe hook git: {diagnostic}");
+    }
+}
+
 const SESSION_MEMORY: &str = "SOROE_SESSION_MEMORY";
 const RUNTIME_DIRECTORY: &str = "XDG_RUNTIME_DIR";
 const STATE_HOME: &str = "XDG_STATE_HOME";
@@ -131,7 +185,12 @@ fn answer_the_claude_code_hook(unexpected: &[String]) {
                 "standard input is not UTF-8".to_string(),
             ]);
         };
-        claude_code::answer(&input, &Checkouts, &memory)
+        claude_code::answer(
+            &input,
+            &Checkouts,
+            &memory,
+            &EnvironmentFile::named(env::var_os(CLAUDE_ENV_FILE)),
+        )
     }));
     let diagnostics = match answered {
         Ok(answer) => {

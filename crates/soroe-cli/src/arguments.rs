@@ -42,7 +42,17 @@ Usage:
   soroe hook claude-code       What Claude Code runs: reads the input of a hook on
                                standard input and prints the decisions in force for
                                the edited file that this session was not given yet.
-                               It always exits with 0
+                               At the start of a session it names the session in
+                               SOROE_SESSION for the git hook. It always exits with 0
+  soroe hook install git [--root <dir>]
+                               Install the git hook `prepare-commit-msg` that adds
+                               `Soroe-Session: <SOROE_SESSION>` to the commit message
+                               when SOROE_SESSION is set. A hook already there is kept
+                               and runs first. Say what was written and moved
+  soroe hook uninstall git [--root <dir>]
+                               Remove that hook and put back the one it kept
+  soroe hook git prepare-commit-msg <message file> [<source> [<object>]]
+                               What the git hook runs. It always exits with 0
   soroe --version
   soroe --help
 
@@ -58,7 +68,12 @@ repository, an unreadable or unwritable repository or unreadable standard input.
 it could not run on the settings file: a root that is not a directory, a file that
 cannot be read or written, or one that soroe cannot rewrite without changing it. No rule
 of soroe refuses anything there, so it never exits with 1.
-`hook claude-code` exits with 0 whatever happens, so that it never blocks the agent.";
+`hook install git` and `hook uninstall git` exit with 0 when the hooks directory holds
+what was asked, also when it held it already, and with 2 when they could not run: a root
+that is not in a git repository, git missing from the PATH, a file that cannot be read
+or written, or a name that soroe would need and that something else holds.
+`hook claude-code` and `hook git` exit with 0 whatever happens, so that they never
+block the agent or the commit.";
 
 const CURRENT_DIRECTORY: &str = ".";
 const NEW_TICKET_OPTIONS: [&str; 7] = [
@@ -78,6 +93,8 @@ const CONTEXT_OPTIONS: [&str; 1] = ["--root"];
 const UI_OPTIONS: [&str; 2] = ["--root", "--port"];
 const HOOK_INSTALL_OPTIONS: [&str; 1] = ["--root"];
 const HARNESS: &str = "claude-code";
+const GIT: &str = "git";
+const PREPARE_COMMIT_MESSAGE: &str = "prepare-commit-msg";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
@@ -104,7 +121,10 @@ pub enum Command {
         status: TicketStatus,
         reason: Option<TextLine>,
     },
-    InstallHook(PathBuf),
+    InstallClaudeCodeHook(PathBuf),
+    InstallGitHook(PathBuf),
+    UninstallGitHook(PathBuf),
+    GitHook(Vec<String>),
     ClaudeCodeHook {
         unexpected: Vec<String>,
     },
@@ -170,27 +190,76 @@ fn hook<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, String
         Some(HARNESS) => Ok(Command::ClaudeCodeHook {
             unexpected: words.map(str::to_string).collect(),
         }),
-        Some("install") => match words.next() {
-            Some(HARNESS) => {
-                let mut root = None;
-                while let Some(option) = words.next() {
-                    let value = value_of(option, words, &HOOK_INSTALL_OPTIONS, "hook install")?;
-                    once(&mut root, option, PathBuf::from(value))?;
-                }
-                Ok(Command::InstallHook(
-                    root.unwrap_or_else(|| PathBuf::from(CURRENT_DIRECTORY)),
-                ))
+        Some(GIT) => Ok(Command::GitHook(words.map(str::to_string).collect())),
+        Some(action @ ("install" | "uninstall")) => {
+            let target = words.next();
+            let mut root = None;
+            while let Some(option) = words.next() {
+                let value = value_of(
+                    option,
+                    words,
+                    &HOOK_INSTALL_OPTIONS,
+                    &format!("hook {action}"),
+                )?;
+                once(&mut root, option, PathBuf::from(value))?;
             }
-            Some(other) => Err(format!(
-                "soroe has no hook for `{other}`: the only harness is `{HARNESS}`"
-            )),
-            None => Err(format!("`hook install` needs a harness: `{HARNESS}`")),
-        },
+            let root = root.unwrap_or_else(|| PathBuf::from(CURRENT_DIRECTORY));
+            match (action, target) {
+                ("install", Some(HARNESS)) => Ok(Command::InstallClaudeCodeHook(root)),
+                ("install", Some(GIT)) => Ok(Command::InstallGitHook(root)),
+                ("uninstall", Some(GIT)) => Ok(Command::UninstallGitHook(root)),
+                ("install", Some(other)) => Err(format!(
+                    "soroe has no hook for `{other}`: use `{HARNESS}` or `{GIT}`"
+                )),
+                (_, Some(other)) => Err(format!(
+                    "soroe cannot uninstall a hook for `{other}`: only `{GIT}`, and the hook of `{HARNESS}` is removed from .claude/settings.json by hand"
+                )),
+                ("install", None) => Err(format!("`hook install` needs `{HARNESS}` or `{GIT}`")),
+                (_, None) => Err(format!("`hook uninstall` needs `{GIT}`")),
+            }
+        }
         Some(other) => Err(format!(
-            "unknown command `hook {other}`: use `hook install {HARNESS}` or `hook {HARNESS}`"
+            "unknown command `hook {other}`: use `hook install {HARNESS}`, `hook install {GIT}`, `hook uninstall {GIT}`, `hook {HARNESS}` or `hook {GIT} prepare-commit-msg`"
         )),
-        None => Err(format!("`hook` needs `install {HARNESS}` or `{HARNESS}`")),
+        None => Err(format!(
+            "`hook` needs `install`, `uninstall`, `{HARNESS}` or `{GIT}`"
+        )),
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct PrepareCommitMessage {
+    pub message_file: PathBuf,
+    pub source: Option<String>,
+    pub unexpected: Vec<String>,
+}
+
+pub fn git_hook_call(words: &[String]) -> Result<PrepareCommitMessage, String> {
+    let mut words = words.iter();
+    match words.next().map(String::as_str) {
+        Some(PREPARE_COMMIT_MESSAGE) => {}
+        Some(other) => {
+            return Err(format!(
+                "soroe does nothing on the git hook `{other}`, only on `{PREPARE_COMMIT_MESSAGE}`"
+            ));
+        }
+        None => {
+            return Err(format!(
+                "no git hook was named: use `{PREPARE_COMMIT_MESSAGE}`"
+            ));
+        }
+    }
+    let message_file = words
+        .next()
+        .map(PathBuf::from)
+        .ok_or_else(|| "git named no file for the commit message".to_string())?;
+    let source = words.next().cloned();
+    let _object = words.next();
+    Ok(PrepareCommitMessage {
+        message_file,
+        source,
+        unexpected: words.cloned().collect(),
+    })
 }
 
 fn port_number(text: &str) -> Result<u16, String> {
@@ -417,7 +486,7 @@ mod tests {
     fn parses_the_hook_commands() {
         assert_eq!(
             parse(&words(&["hook", "install", "claude-code"])),
-            Ok(Command::InstallHook(PathBuf::from(".")))
+            Ok(Command::InstallClaudeCodeHook(PathBuf::from(".")))
         );
         assert_eq!(
             parse(&words(&[
@@ -427,7 +496,15 @@ mod tests {
                 "--root",
                 "/repo"
             ])),
-            Ok(Command::InstallHook(PathBuf::from("/repo")))
+            Ok(Command::InstallClaudeCodeHook(PathBuf::from("/repo")))
+        );
+        assert_eq!(
+            parse(&words(&["hook", "install", "git", "--root", "/repo"])),
+            Ok(Command::InstallGitHook(PathBuf::from("/repo")))
+        );
+        assert_eq!(
+            parse(&words(&["hook", "uninstall", "git"])),
+            Ok(Command::UninstallGitHook(PathBuf::from(".")))
         );
         assert_eq!(
             parse(&words(&["hook", "claude-code"])),
@@ -442,8 +519,17 @@ mod tests {
             })
         );
         assert_eq!(
+            parse(&words(&["hook", "git"])),
+            Ok(Command::GitHook(Vec::new()))
+        );
+        assert_eq!(
             parse(&words(&["hook", "install", "codex"])),
-            Err("soroe has no hook for `codex`: the only harness is `claude-code`".to_string())
+            Err("soroe has no hook for `codex`: use `claude-code` or `git`".to_string())
+        );
+        assert!(
+            parse(&words(&["hook", "uninstall", "claude-code"]))
+                .unwrap_err()
+                .contains("removed from .claude/settings.json by hand")
         );
         assert_eq!(
             parse(&words(&["hook", "install", "claude-code", "--port", "1"])),
@@ -451,8 +537,37 @@ mod tests {
         );
         assert_eq!(
             parse(&words(&["hook"])),
-            Err("`hook` needs `install claude-code` or `claude-code`".to_string())
+            Err("`hook` needs `install`, `uninstall`, `claude-code` or `git`".to_string())
         );
+    }
+
+    #[test]
+    fn reads_what_git_hands_to_its_hook() {
+        assert_eq!(
+            git_hook_call(&words(&["prepare-commit-msg", ".git/COMMIT_EDITMSG"])),
+            Ok(PrepareCommitMessage {
+                message_file: PathBuf::from(".git/COMMIT_EDITMSG"),
+                source: None,
+                unexpected: Vec::new()
+            })
+        );
+        assert_eq!(
+            git_hook_call(&words(&[
+                "prepare-commit-msg",
+                ".git/COMMIT_EDITMSG",
+                "commit",
+                "HEAD",
+                "extra"
+            ])),
+            Ok(PrepareCommitMessage {
+                message_file: PathBuf::from(".git/COMMIT_EDITMSG"),
+                source: Some("commit".to_string()),
+                unexpected: words(&["extra"])
+            })
+        );
+        assert!(git_hook_call(&words(&["prepare-commit-msg"])).is_err());
+        assert!(git_hook_call(&words(&["commit-msg", "x"])).is_err());
+        assert!(git_hook_call(&[]).is_err());
     }
 
     #[test]

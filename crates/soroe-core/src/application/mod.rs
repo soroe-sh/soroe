@@ -1,7 +1,9 @@
 mod check;
+mod commit_trailer;
 mod context;
 mod decision;
 mod delivery;
+mod git_hook;
 mod intent_record;
 mod ticket_writing;
 mod tickets;
@@ -10,11 +12,19 @@ pub use check::{
     Finding, KnowledgeSource, Location, Locations, NoAnswer, Reading, Report, SourceUnavailable,
     check,
 };
+pub use commit_trailer::{
+    CommitMessage, EnvironmentUnavailable, Exported, GitUnavailable, Marked, MessageUnavailable,
+    SessionEnvironment, Trailers, export_session, mark_commit_message,
+};
 pub use context::contexts_of;
 pub use decision::decision_of;
 pub use delivery::{
     Briefing, HeldRecord, Located, MemoryUnavailable, News, RepositoryRoot, SessionMemory,
     Workspace, brief_on_edit, forget_deliveries,
+};
+pub use git_hook::{
+    GitHookInstalled, GitHookNotChanged, GitHookRemoved, GitRepository, HookFiles,
+    HookFilesUnavailable, HooksDirectory, install_git_hook, uninstall_git_hook,
 };
 pub use intent_record::{DescriptionSource, check_intent_record};
 pub use ticket_writing::{

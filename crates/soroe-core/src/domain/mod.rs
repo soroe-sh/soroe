@@ -1,9 +1,11 @@
 mod at_least_one;
+mod commit_trailer;
 mod context;
 mod day;
 mod decision;
 mod delivery;
 mod gate;
+mod git_hook;
 mod identifier;
 pub mod integrity;
 mod intent_record;
@@ -16,6 +18,10 @@ mod ticket;
 mod ticket_writing;
 
 pub use at_least_one::AtLeastOne;
+pub use commit_trailer::{
+    HarnessName, LONGEST_HARNESS_NAME, MessageSource, NotAHarnessName, NotASessionReference,
+    SESSION_VARIABLE, SessionReference, SessionTrailer, TRAILER_KEY, TrailerDecision, trailer_for,
+};
 pub use context::{Context, ContextScope};
 pub use day::Day;
 pub use decision::{Decision, DecisionText, Origin, Status};
@@ -24,6 +30,10 @@ pub use delivery::{
     NotAHarnessId, Recipient, SessionId, Shown,
 };
 pub use gate::{Gate, Proof};
+pub use git_hook::{
+    COMMIT_MESSAGE_HOOK, HOOK_SCRIPT, HookFile, HookPlan, HookRefusal, HookSlots, RemovalPlan,
+    SET_ASIDE_HOOK, is_soroe_hook,
+};
 pub use identifier::{DecisionId, GateId, IdRefusal, Reference, ScopeId, TicketId};
 pub use intent_record::{Description, IntentSection, Shortfall, WrittenSection};
 pub use knowledge::{AlreadyKnown, Knowledge};

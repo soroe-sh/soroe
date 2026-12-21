@@ -5,8 +5,10 @@ mod settings;
 
 use std::fmt::Write as _;
 
-use soroe_core::application::{self, Briefing, HeldRecord, SessionMemory, Workspace};
-use soroe_core::domain::Shown;
+use soroe_core::application::{
+    self, Briefing, Exported, HeldRecord, SessionEnvironment, SessionMemory, Workspace,
+};
+use soroe_core::domain::{HarnessName, Recipient, SessionReference, Shown};
 
 use crate::wording;
 use input::HookCall;
@@ -14,6 +16,8 @@ use input::HookCall;
 pub use settings::{
     Change, Installation, SETTINGS_FILE, SettingsRefusal, TIMEOUT_SECONDS, install,
 };
+
+pub const HARNESS: &str = "claude-code";
 
 pub struct HookAnswer<H> {
     pub stdout: String,
@@ -55,6 +59,7 @@ pub fn answer<'m, M: SessionMemory>(
     input: &str,
     workspace: &impl Workspace,
     memory: &'m M,
+    environment: &impl SessionEnvironment,
 ) -> HookAnswer<M::Held<'m>> {
     match input::read(input) {
         HookCall::FileEdited {
@@ -89,22 +94,50 @@ pub fn answer<'m, M: SessionMemory>(
                 delivered: Some((briefing, shown)),
             }
         }
-        HookCall::ContextReplaced { recipient, source } => {
-            let diagnostics = match recipient {
-                Ok(recipient) => application::forget_deliveries(memory, &recipient)
-                    .err()
-                    .map(|error| {
-                        format!(
+        HookCall::SessionStarted {
+            recipient,
+            source,
+            replaces_context,
+        } => {
+            let mut diagnostics = Vec::new();
+            match &recipient {
+                Ok(recipient) => {
+                    if replaces_context
+                        && let Err(error) = application::forget_deliveries(memory, recipient)
+                    {
+                        diagnostics.push(format!(
                             "cannot forget what this session was given after `{source}`: {error}"
-                        )
-                    })
-                    .into_iter()
-                    .collect(),
-                Err(reason) => vec![format!("nothing to forget after `{source}`: {reason}")],
-            };
+                        ));
+                    }
+                    if let Some(diagnostic) = exported(environment, recipient) {
+                        diagnostics.push(diagnostic);
+                    }
+                }
+                Err(reason) => diagnostics.push(format!(
+                    "the session is neither forgotten nor named for commits after `{source}`: {reason}"
+                )),
+            }
             HookAnswer::silent(diagnostics)
         }
         HookCall::Ignored(reason) => HookAnswer::silent(vec![reason]),
+    }
+}
+
+fn exported(environment: &impl SessionEnvironment, recipient: &Recipient) -> Option<String> {
+    let harness = match HarnessName::parse(HARNESS) {
+        Ok(harness) => harness,
+        Err(refusal) => return Some(format!("the session is not named for commits: {refusal}")),
+    };
+    let reference = SessionReference::new(harness, recipient.session.clone());
+    match application::export_session(environment, &reference) {
+        Ok(Exported::Appended | Exported::AlreadyLast) => None,
+        Ok(Exported::NotOffered) => Some(
+            "CLAUDE_ENV_FILE is not set, so commits made in this session are not named by the git hook of soroe"
+                .to_string(),
+        ),
+        Err(error) => Some(format!(
+            "the session is not named for commits, since its environment could not be written: {error}"
+        )),
     }
 }
 
@@ -145,6 +178,9 @@ pub fn installation_report(
         );
     }
     let _ = write!(text, "\n{}", indented(&settings::entries_text()));
+    text.push_str(
+        "\nOn every start of a session, `soroe` also appends `export SOROE_SESSION=claude-code:<session id>` to the file that Claude Code names in CLAUDE_ENV_FILE, so that the git hook of soroe can name the session in each commit. Install that hook with `soroe hook install git`.\n",
+    );
     if installation.replaced_handlers > 0 {
         let _ = writeln!(
             text,
@@ -184,7 +220,8 @@ mod tests {
 
     use serde_json::Value;
     use soroe_core::application::{
-        KnowledgeSource, Located, MemoryUnavailable, Reading, RepositoryRoot, SourceUnavailable,
+        EnvironmentUnavailable, KnowledgeSource, Located, MemoryUnavailable, Reading,
+        RepositoryRoot, SourceUnavailable,
     };
     use soroe_core::domain::{
         AtLeastOne, Day, Decision, DecisionId, DecisionText, DeliveryRecord, Origin, PathPattern,
@@ -302,8 +339,34 @@ mod tests {
         .to_string()
     }
 
+    #[derive(Default)]
+    struct Environment(RefCell<String>);
+
+    impl SessionEnvironment for Environment {
+        fn read(&self) -> Result<String, EnvironmentUnavailable> {
+            Ok(self.0.borrow().clone())
+        }
+
+        fn append(&self, text: &str) -> Result<(), EnvironmentUnavailable> {
+            self.0.borrow_mut().push_str(text);
+            Ok(())
+        }
+    }
+
+    struct NoEnvironment;
+
+    impl SessionEnvironment for NoEnvironment {
+        fn read(&self) -> Result<String, EnvironmentUnavailable> {
+            Err(EnvironmentUnavailable::NotOffered)
+        }
+
+        fn append(&self, _text: &str) -> Result<(), EnvironmentUnavailable> {
+            Err(EnvironmentUnavailable::NotOffered)
+        }
+    }
+
     fn written(input: &str, memory: &Memory) -> (String, Vec<String>) {
-        let answered = answer(input, &Repository, memory);
+        let answered = answer(input, &Repository, memory, &Environment::default());
         let stdout = answered.stdout.clone();
         (stdout, answered.written())
     }
@@ -330,7 +393,12 @@ mod tests {
     #[test]
     fn an_answer_that_was_not_written_is_not_remembered() {
         let memory = Memory::default();
-        let answered = answer(&edit("s1", "/repo/src/a.rs"), &Repository, &memory);
+        let answered = answer(
+            &edit("s1", "/repo/src/a.rs"),
+            &Repository,
+            &memory,
+            &NoEnvironment,
+        );
         assert!(!answered.stdout.is_empty());
         let diagnostics = answered.not_written("broken pipe");
         assert!(diagnostics[0].contains("nothing is remembered as given: broken pipe"));
@@ -348,6 +416,48 @@ mod tests {
         );
         assert_eq!(compacted, (String::new(), Vec::new()));
         assert!(!written(&edit("s1", "/repo/src/a.rs"), &memory).0.is_empty());
+    }
+
+    fn start(session: &str, source: &str) -> String {
+        serde_json::json!({
+            "session_id": session,
+            "hook_event_name": "SessionStart",
+            "source": source,
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn every_start_exports_the_session_once_for_the_git_hook() {
+        let memory = Memory::default();
+        let environment = Environment::default();
+        for source in ["startup", "resume", "compact"] {
+            let answered = answer(&start("s1", source), &Repository, &memory, &environment);
+            assert_eq!(answered.stdout, "");
+            assert_eq!(answered.written(), Vec::<String>::new());
+        }
+        assert_eq!(
+            *environment.0.borrow(),
+            "export SOROE_SESSION=claude-code:s1\n"
+        );
+        let refused = answer(
+            &start("../x", "startup"),
+            &Repository,
+            &memory,
+            &environment,
+        );
+        assert!(refused.written()[0].contains("neither forgotten nor named"));
+        assert_eq!(
+            *environment.0.borrow(),
+            "export SOROE_SESSION=claude-code:s1\n"
+        );
+        let unset = answer(
+            &start("s2", "startup"),
+            &Repository,
+            &memory,
+            &NoEnvironment,
+        );
+        assert!(unset.written()[0].starts_with("CLAUDE_ENV_FILE is not set"));
     }
 
     #[test]
@@ -371,7 +481,8 @@ mod tests {
         let report = installation_report(".claude/settings.json", &install(None).unwrap(), true);
         assert!(report.starts_with("soroe: created .claude/settings.json"));
         assert!(report.contains("PostToolUse with the matcher \"Edit|Write\": runs `soroe hook claude-code` with a timeout of 10 seconds"));
-        assert!(report.contains("SessionStart with the matcher \"compact|clear\""));
+        assert!(report.contains("SessionStart with the matcher \"*\""));
+        assert!(report.contains("export SOROE_SESSION=claude-code:<session id>"));
         assert!(report.contains("\"args\": [\n"));
         assert!(report.contains("needs `soroe` on their PATH"));
         assert!(!report.contains("alphabetical"));

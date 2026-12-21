@@ -219,7 +219,7 @@ fn install_writes_the_project_settings_and_says_what_it_wrote() {
         json!({
             "hooks": {
                 "PostToolUse": [{"matcher": "Edit|Write", "hooks": [handler.clone()]}],
-                "SessionStart": [{"matcher": "compact|clear", "hooks": [handler]}]
+                "SessionStart": [{"matcher": "*", "hooks": [handler]}]
             }
         })
     );
