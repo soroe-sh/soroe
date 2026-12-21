@@ -4,7 +4,7 @@ title: Let soroe write tickets
 status: todo
 scope: cross-cutting
 date: 2026-12-21
-decisions: [D-0009, D-0029]
+decisions: [D-0009, D-0012]
 ---
 
 # T-0009: Let soroe write tickets

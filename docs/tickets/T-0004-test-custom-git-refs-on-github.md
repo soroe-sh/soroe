@@ -4,7 +4,7 @@ title: Test custom git refs on GitHub
 status: todo
 scope: cross-cutting
 date: 2026-12-21
-decisions: [D-0029]
+decisions: [D-0012]
 ---
 
 # T-0004: Test custom git refs on GitHub
