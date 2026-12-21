@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use super::frontmatter::{self, Document};
 use crate::application::{Finding, KnowledgeSource, Location, Reading, SourceUnavailable};
-use crate::domain::{AlreadyKnown, Decision, Gate, Scope, Ticket};
+use crate::domain::{AlreadyKnown, Decision, Gate, KNOWLEDGE_FOLDERS, Scope, Ticket};
 
 use fields::Fields;
 pub use history::GitHistory;
@@ -19,6 +19,7 @@ use record::Record;
 use tickets_lock::TicketsLock;
 
 const MARKDOWN_SUFFIX: &str = ".md";
+const NOT_A_FOLDER: &str = "this is not a folder, or something on its way is not one, so soroe cannot read the knowledge it should hold: put a folder here, or remove what is in the way, as an absent folder reads as an empty one";
 const FIRST_LINE: usize = 1;
 
 pub struct KnowledgeFiles {
@@ -121,6 +122,7 @@ impl KnowledgeFiles {
         let mut reading = Reading::default();
         fs::read_dir(&self.root)
             .and_then(|_| self.note_whether_it_is_set_up(&mut reading))
+            .and_then(|()| self.note_folders_of_another_kind(&mut reading))
             .and_then(|()| self.load::<Scope>(&mut reading))
             .and_then(|()| self.load::<Decision>(&mut reading))
             .and_then(|()| self.load::<Gate>(&mut reading))
@@ -139,6 +141,33 @@ impl KnowledgeFiles {
             reading.findings.push(Finding::not_set_up());
         }
         Ok(())
+    }
+
+    fn note_folders_of_another_kind(&self, reading: &mut Reading) -> io::Result<()> {
+        for folder in KNOWLEDGE_FOLDERS {
+            if self.is_of_another_kind(Path::new(folder))? {
+                reading
+                    .findings
+                    .push(finding(Path::new(folder), FIRST_LINE, NOT_A_FOLDER));
+            }
+        }
+        Ok(())
+    }
+
+    fn is_of_another_kind(&self, folder: &Path) -> io::Result<bool> {
+        let absolute = self.root.join(folder);
+        match fs::metadata(&absolute) {
+            Ok(metadata) => Ok(!metadata.is_dir()),
+            Err(error) if error.kind() == io::ErrorKind::NotADirectory => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                match fs::symlink_metadata(&absolute) {
+                    Ok(_) => Ok(true),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+                    Err(error) => Err(error),
+                }
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub(crate) fn holds_a_scope_file(&self) -> io::Result<bool> {

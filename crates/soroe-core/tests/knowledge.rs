@@ -255,6 +255,47 @@ fn refuses_broken_files() {
 }
 
 #[test]
+fn something_of_another_kind_in_the_place_of_a_knowledge_folder_is_a_problem() {
+    for folder in [
+        "docs/decisions",
+        "docs/gates",
+        "docs/tickets",
+        "docs/scopes",
+    ] {
+        expect_finding(
+            &format!("file-for-{}", folder.replace('/', "-")),
+            |repo| {
+                fs::remove_dir_all(repo.root.join(folder)).unwrap();
+                fs::write(repo.root.join(folder), "").unwrap();
+            },
+            folder,
+            "this is not a folder, or something on its way is not one",
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dangling_link_in_the_place_of_a_knowledge_folder_is_a_problem() {
+    for folder in [
+        "docs/decisions",
+        "docs/gates",
+        "docs/tickets",
+        "docs/scopes",
+    ] {
+        expect_finding(
+            &format!("dangling-{}", folder.replace('/', "-")),
+            |repo| {
+                fs::remove_dir_all(repo.root.join(folder)).unwrap();
+                std::os::unix::fs::symlink("nowhere", repo.root.join(folder)).unwrap();
+            },
+            folder,
+            "this is not a folder, or something on its way is not one",
+        );
+    }
+}
+
+#[test]
 fn an_absent_knowledge_folder_reads_as_an_empty_one_where_a_scope_is_written() {
     let repo = Repo::valid("absent-folders");
     for folder in ["docs/decisions", "docs/gates", "docs/tickets"] {
