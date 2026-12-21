@@ -30,5 +30,4 @@ What is not decided. A question that gets an answer becomes a file in [`decision
 
 ## Project
 
-- **Licence.** None is chosen, so the code is published for reading only.
 - **Tickets and threads.** A ticket is a file, a thread is a run of events in the journal. How does one point at the other once the journal exists?
