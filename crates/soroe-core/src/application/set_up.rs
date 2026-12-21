@@ -436,6 +436,38 @@ mod tests {
     }
 
     #[test]
+    fn something_in_the_way_is_refused_before_the_problems_of_the_knowledge() {
+        let tree = Tree::default();
+        tree.entries.borrow_mut().insert(
+            crate::domain::DECISIONS_FOLDER.to_string(),
+            Some(String::new()),
+        );
+        let problem = Finding {
+            path: PathBuf::from(crate::domain::DECISIONS_FOLDER),
+            line: 1,
+            message: "this is not a folder".to_string(),
+        };
+        let knowledge = Knowledge(&tree, vec![problem]);
+        let git = Git(None);
+        let hooks = Hooks::default();
+        let planned = RepositoryToSetUp {
+            tree: &tree,
+            knowledge: &knowledge,
+            git: &git,
+            hook_files: &hooks,
+            harnesses: &[],
+            programs: &OnThePath(true),
+        }
+        .plan(&SetUpRequest::default());
+        assert_eq!(
+            planned,
+            Err(SetUpNotPossible::Refused(SetUpRefusal::NotAFolder(
+                crate::domain::DECISIONS_FOLDER
+            )))
+        );
+    }
+
+    #[test]
     fn stops_at_the_first_write_that_fails_and_says_which() {
         let tree = Tree {
             broken: Some(AGENTS_FILE),
