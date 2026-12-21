@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 struct Layer {
     directory: &'static str,
@@ -71,9 +72,6 @@ const SURFACE_WITHOUT_A_COMPOSITION_ROOT: Layer = Layer {
         "std::process",
     ],
 };
-
-const CORE_MANIFEST: &str = "crates/soroe-core/Cargo.toml";
-const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
 
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -161,102 +159,41 @@ fn the_mcp_server_reaches_knowledge_only_through_the_application() {
     assert_respected(&SURFACE_WITHOUT_A_COMPOSITION_ROOT, None);
 }
 
-fn key_segments(key: &str) -> Vec<String> {
-    let mut segments = Vec::new();
-    let mut current = String::new();
-    let mut quote: Option<char> = None;
-    for character in key.chars() {
-        match (quote, character) {
-            (Some(open), _) if character == open => quote = None,
-            (Some(_), _) => current.push(character),
-            (None, '\'' | '"') => quote = Some(character),
-            (None, '.') => segments.push(std::mem::take(&mut current).trim().to_string()),
-            (None, _) => current.push(character),
-        }
-    }
-    segments.push(current.trim().to_string());
-    segments
-}
-
-fn is_dependency_path(segments: &[String]) -> bool {
-    let is_kind = |segment: Option<&String>| {
-        segment.is_some_and(|name| DEPENDENCY_TABLES.contains(&name.as_str()))
-    };
-    is_kind(segments.first())
-        || (segments.first().map(String::as_str) == Some("target") && is_kind(segments.get(2)))
-}
-
-fn dependency_tables_in(manifest: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut table: Vec<String> = Vec::new();
-    for line in manifest.lines().map(str::trim) {
-        if let Some(header) = line.strip_prefix('[') {
-            let header = header.trim_start_matches('[');
-            let header = header.split(']').next().unwrap_or_default();
-            table = key_segments(header);
-            if is_dependency_path(&table) {
-                found.push(header.trim().to_string());
-            }
-        } else if let Some((key, _)) = line.split_once('=') {
-            let mut path = table.clone();
-            path.extend(key_segments(key));
-            if !is_dependency_path(&table) && is_dependency_path(&path) {
-                found.push(key.trim().to_string());
-            }
-        }
-    }
-    found
-}
-
 #[test]
 fn the_core_depends_on_the_standard_library_only() {
-    let manifest = fs::read_to_string(repository().join(CORE_MANIFEST)).unwrap();
-    let tables = dependency_tables_in(&manifest);
+    let output = Command::new(env!("CARGO"))
+        .current_dir(repository())
+        .args([
+            "tree",
+            "--package",
+            "soroe-core",
+            "--edges",
+            "normal,build,dev",
+            "--prefix",
+            "none",
+            "--target",
+            "all",
+            "--offline",
+        ])
+        .output()
+        .unwrap();
     assert!(
-        tables.is_empty(),
-        "{CORE_MANIFEST} declares dependencies (D-0036): {}",
-        tables.join(", ")
+        output.status.success(),
+        "cargo could not resolve soroe-core, so it cannot be shown to depend on the standard library only (D-0036):\n{}",
+        String::from_utf8_lossy(&output.stderr)
     );
-}
-
-#[test]
-fn a_dependency_table_is_found_in_a_manifest() {
-    let manifest = "[package]\nname = \"x\"\n[dependencies]\nserde_json = \"1\"\n[target.'cfg(unix)'.dev-dependencies]\n";
-    assert_eq!(
-        dependency_tables_in(manifest),
-        ["dependencies", "target.'cfg(unix)'.dev-dependencies"]
+    let tree = String::from_utf8_lossy(&output.stdout);
+    let dependencies: Vec<&str> = tree
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .filter(|line| !line.starts_with("soroe-core "))
+        .collect();
+    assert!(
+        dependencies.is_empty(),
+        "soroe-core depends on more than the standard library (D-0036): {}",
+        dependencies.join(", ")
     );
-    assert!(dependency_tables_in("[package]\n[lints]\n").is_empty());
-}
-
-#[test]
-fn every_form_of_a_dependency_table_is_found() {
-    let forms = [
-        "[dependencies]\n",
-        "[dev-dependencies]\n",
-        "[build-dependencies]\n",
-        "[dependencies.serde_json]\nversion = \"1\"\n",
-        "[dev-dependencies.serde_json]\n",
-        "[build-dependencies.cc]\n",
-        "[target.'cfg(unix)'.dependencies]\n",
-        "[target.'cfg(unix)'.dependencies.foo]\n",
-        "[target.x86_64-unknown-linux-gnu.build-dependencies.foo]\n",
-        "[target.\"cfg(any(unix, windows))\".dev-dependencies]\n",
-        "[ dependencies . serde_json ]\n",
-        "dependencies.serde_json = \"1\"\n",
-        "dependencies = { serde_json = \"1\" }\n",
-        "[target.'cfg(unix)']\ndependencies.foo = \"1\"\n",
-        "[target.'cfg(unix)']\ndev-dependencies = {}\n",
-    ];
-    for form in forms {
-        assert_eq!(dependency_tables_in(form).len(), 1, "{form}");
-    }
-}
-
-#[test]
-fn a_manifest_without_a_dependency_table_is_clean() {
-    let manifest = "[package]\nname = \"dependencies\"\ndescription = \"[dependencies]\"\n[lints.rust]\nunsafe_code = \"forbid\"\n[target.'cfg(unix)'.lints]\n[features]\ndependencies = []\n";
-    assert!(dependency_tables_in(manifest).is_empty());
 }
 
 #[test]

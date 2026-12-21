@@ -76,7 +76,7 @@ fn paths_in(arguments: &Map<String, Value>) -> Result<Vec<RepositoryPath>, ToolR
         .map(|text| {
             RepositoryPath::parse(text).map_err(|refusal| {
                 ToolResult::refusal(format!(
-                    "`{text}` is not a path in the repository: {refusal}. An example of a path is `crates/soroe-core/src/lib.rs`."
+                    "`{text}` is not a path in the repository: {refusal}. Give a path inside the repository, such as `crates/soroe-core/src/lib.rs`."
                 ))
             })
         })
@@ -166,7 +166,7 @@ A decision listed here is in force: follow it. Read one in full with `read_decis
         assert!(result.is_error);
         assert_eq!(
             result.text,
-            "`../secrets` is not a path in the repository: it leaves the repository through `..`. An example of a path is `crates/soroe-core/src/lib.rs`."
+            "`../secrets` is not a path in the repository: it leaves the repository through `..`. Give a path inside the repository, such as `crates/soroe-core/src/lib.rs`."
         );
     }
 
