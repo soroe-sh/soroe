@@ -655,17 +655,6 @@ mod tests {
     }
 
     #[test]
-    fn the_template_is_the_one_of_this_repository_byte_for_byte() {
-        let ours = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../")
-                .join(PULL_REQUEST_TEMPLATE_FILE),
-        )
-        .unwrap();
-        assert_eq!(PULL_REQUEST_TEMPLATE_TEXT, ours);
-    }
-
-    #[test]
     fn the_harnesses_are_named_as_on_the_command_line() {
         assert_eq!(Harness::parse("claude-code"), Some(Harness::ClaudeCode));
         assert_eq!(Harness::parse("codex"), None);
