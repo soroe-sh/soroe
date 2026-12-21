@@ -177,14 +177,14 @@ The code follows domain-driven design first, then SOLID, then design patterns wh
 | --- | --- | --- |
 | `soroe-core`, `domain` | Decisions, scopes, gates and tickets, the knowledge they form together, the integrity rules, the rules for opening a ticket and changing its status, and the intent record | Nothing |
 | `soroe-core`, `application` | The use cases, such as the check, the intent record check, opening a ticket and changing its status, and the ports they need | The domain |
-| `soroe-core`, `infrastructure` | The adapters behind the ports: the knowledge files and their front matter, read and written, the system clock, and the pull request description read from standard input | The application and the domain |
-| `soroe-cli` | Arguments, presentation, and the composition root that chooses the adapters | The application, and the infrastructure in `main.rs` only |
+| `soroe-core`, `infrastructure` | The adapters behind the ports: the knowledge files and their front matter, read and written, the system clock, the pull request description read from standard input, the checkouts that say which repository holds the directory a command runs in, found by walking up to the nearest `.git` without running git | The application and the domain |
+| `soroe-cli` | Arguments, read with `clap` through its builder ([D-0044](decisions/D-0044-the-command-line-is-parsed-with-clap.md), proposed) and turned into one `Command` value, presentation, and the composition root that chooses the adapters, where it reads the current directory and `GIT_CEILING_DIRECTORIES`, to find the root of the repository when `--root` does not name it | The application, and the infrastructure in `main.rs` only |
 
 | Pattern | Where | Why |
 | --- | --- | --- |
 | Value object | `DecisionId`, `ScopeId`, `GateId`, `TicketId`, `Day`, `AtLeastOne`, `TextLine`, `StatusChange` | An id, a date or a list that must not be empty is checked once, when it is built, and cannot be wrong afterwards |
 | Aggregate | `Knowledge` | It owns every decision, scope, gate and ticket, refuses two items with the same identity, and decides whether a new ticket or a status change is allowed, and what a status change records |
-| Port and adapter | `KnowledgeSource` and `TicketWriter`, implemented by `KnowledgeFiles`, `Clock`, implemented by `SystemClock`, and `DescriptionSource`, implemented by `StandardInput` | The use cases do not know that knowledge lives in files or where today comes from. A test reads and writes in memory, and the journal can plug in later |
+| Port and adapter | `KnowledgeSource` and `TicketWriter`, implemented by `KnowledgeFiles`, `Clock`, implemented by `SystemClock`, `DescriptionSource`, implemented by `StandardInput`, and `RepositoryLayout`, implemented by `Checkouts` | The use cases do not know that knowledge lives in files or where today comes from. A test reads and writes in memory, and the journal can plug in later |
 | Strategy | The list of integrity rules, and the way each kind of file is read | A new rule or a new kind is added beside the others, without editing them |
 
 A broken rule leaves the domain as a violation, which names an item and one of its attributes. The application turns it into a finding with a file and a line, using the locations that the source recorded while reading.
