@@ -4,7 +4,7 @@ title: Say which decisions apply to a file
 status: done
 scope: cross-cutting
 date: 2026-12-21
-decisions: [D-0011, D-0034]
+decisions: [D-0011, D-0022]
 ---
 
 # T-0010: Say which decisions apply to a file
