@@ -20,6 +20,7 @@ pub use settings::{
 };
 
 pub const HARNESS: &str = "claude-code";
+pub const CLAUDE_CODE_HOOK_WITHOUT_SOROE: &str = "When `soroe` is not on the PATH, the hook of Claude Code cannot start, on each edit and each start of a session, and Claude Code reports a hook error that blocks neither the edit nor the session.";
 
 pub struct HookAnswer<H> {
     pub stdout: String,
@@ -206,7 +207,7 @@ pub fn installation_report(
         );
     }
     text.push_str(
-        "\nClaude Code starts `soroe` from the PATH. Everyone who works in this repository with Claude Code needs `soroe` on their PATH: without it, each edit shows a hook error that does not block the edit.\n",
+        &format!("\nClaude Code starts `soroe` from the PATH, so everyone who works in this repository with Claude Code needs `soroe` on their PATH. {CLAUDE_CODE_HOOK_WITHOUT_SOROE}\n"),
     );
     text
 }

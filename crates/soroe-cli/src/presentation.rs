@@ -7,7 +7,8 @@ use soroe_core::application::{
     Marked, NoAnswer, Report, SourceUnavailable, StatusRecorded, TicketNotWritten,
 };
 use soroe_core::domain::{
-    Context, HOOK_SCRIPT, HookPlan, HookRefusal, RemovalPlan, Shortfall, Ticket, TicketStatus,
+    Context, GIT_HOOK_WITHOUT_SOROE, HOOK_SCRIPT, HookPlan, HookRefusal, RemovalPlan, Shortfall,
+    Ticket, TicketStatus,
 };
 
 pub struct Outcome {
@@ -61,7 +62,7 @@ pub fn git_hook_installed(
     };
     let _ = writeln!(
         text,
-        "\nGit runs it before each commit message is edited, also with `--no-verify`. When SOROE_SESSION is set and well formed, and the message was written before the hook, as with `-m`, `-F`, `--amend`, a merge or a cherry-pick, it asks git to add `Soroe-Session: <SOROE_SESSION>` once to the message. Otherwise, or when `soroe` is not on the PATH, it does nothing and the commit goes ahead.\n\n{}",
+        "\nGit runs it before each commit message is edited, also with `--no-verify`. When SOROE_SESSION is set and well formed, and the message was written before the hook, as with `-m`, `-F`, `--amend`, a merge or a cherry-pick, it asks git to add `Soroe-Session: <SOROE_SESSION>` once to the message. Otherwise it does nothing and the commit goes ahead. {GIT_HOOK_WITHOUT_SOROE}\n\n{}",
         indented(HOOK_SCRIPT)
     );
     if directory.inside_working_tree && plan != HookPlan::Unchanged {

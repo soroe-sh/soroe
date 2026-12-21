@@ -5,10 +5,10 @@ use soroe_core::application::{
     Done, HooksDirectory, PlannedSetUp, SetUpDone, SetUpNotPossible, SourceUnavailable,
 };
 use soroe_core::domain::{
-    ForgeOfOrigin, HookPlan, HookRefusal, Item, KNOWLEDGE_FOLDERS, LeftOut, Outcome as Planned,
-    SET_ASIDE_HOOK, SOROE_INSTALL, SetUpRefusal, UNTIL_A_RELEASE,
+    ForgeOfOrigin, GIT_HOOK_WITHOUT_SOROE, Harness, HookPlan, HookRefusal, Item, KNOWLEDGE_FOLDERS,
+    LeftOut, Outcome as Planned, SET_ASIDE_HOOK, SOROE_INSTALL, SetUpRefusal, UNTIL_A_RELEASE,
 };
-use soroe_hooks::claude_code::{PROJECT_FOLDER, SETTINGS_FILE};
+use soroe_hooks::claude_code::{CLAUDE_CODE_HOOK_WITHOUT_SOROE, PROJECT_FOLDER, SETTINGS_FILE};
 
 use crate::presentation::{Outcome, problems_in};
 
@@ -178,9 +178,21 @@ fn report(root: &Path, planned: &PlannedSetUp, lines: &[(Item, Line)], mode: Mod
             "The git hook is local to this clone: git does not share hooks, so every teammate runs `soroe init` or `soroe hook install git` once in their clone.".to_string(),
         );
     }
-    if !planned.soroe_on_the_path {
+    let hooks_present: Vec<&str> = [
+        (Item::GitHook, GIT_HOOK_WITHOUT_SOROE),
+        (
+            Item::HarnessHook(Harness::ClaudeCode),
+            CLAUDE_CODE_HOOK_WITHOUT_SOROE,
+        ),
+    ]
+    .into_iter()
+    .filter(|(item, _)| present(item))
+    .map(|(_, wording)| wording)
+    .collect();
+    if !planned.soroe_on_the_path && !hooks_present.is_empty() {
         notes.push(format!(
-            "`soroe` is not on the PATH, so the hooks do nothing until it is: both run `soroe` from the PATH. Install it, from a directory outside the repository, with `{SOROE_INSTALL}`. {UNTIL_A_RELEASE}"
+            "{} `soroe` is not on the PATH here: install it, from a directory outside the repository, with `{SOROE_INSTALL}`. {UNTIL_A_RELEASE}",
+            hooks_present.join(" ")
         ));
     }
     let count = lines
@@ -199,8 +211,12 @@ fn report(root: &Path, planned: &PlannedSetUp, lines: &[(Item, Line)], mode: Mod
         (Mode::Done, 0) => {
             "Nothing was written: the repository already holds what soroe init gives.".to_string()
         }
-        (Mode::Done, count) => format!(
+        (Mode::Done, count) if lines.iter().any(|(item, line)| *line == Line::Write && git_tracks(*item)) => format!(
             "Wrote {count} item{}. Commit the files, so that every clone gets them.",
+            plural(count)
+        ),
+        (Mode::Done, count) => format!(
+            "Wrote {count} item{}. Git tracks none of them, as it keeps no empty folder and no hook, so there is nothing to commit.",
             plural(count)
         ),
     });
@@ -208,6 +224,17 @@ fn report(root: &Path, planned: &PlannedSetUp, lines: &[(Item, Line)], mode: Mod
         let _ = write!(text, "\n{note}\n");
     }
     text
+}
+
+fn git_tracks(item: Item) -> bool {
+    match item {
+        Item::FirstScope
+        | Item::AgentsFile
+        | Item::PullRequestTemplate
+        | Item::Workflow
+        | Item::HarnessHook(_) => true,
+        Item::KnowledgeFolder(_) | Item::GitHook => false,
+    }
 }
 
 fn plural(count: usize) -> &'static str {

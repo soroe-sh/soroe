@@ -39,8 +39,8 @@ pub use delivery::{
 };
 pub use gate::{Gate, Proof};
 pub use git_hook::{
-    COMMIT_MESSAGE_HOOK, HOOK_SCRIPT, HOOK_SCRIPTS, HookFile, HookPlan, HookRefusal, HookSlots,
-    Ownership, RemovalPlan, SET_ASIDE_HOOK, ownership,
+    COMMIT_MESSAGE_HOOK, GIT_HOOK_WITHOUT_SOROE, HOOK_SCRIPT, HOOK_SCRIPTS, HookFile, HookPlan,
+    HookRefusal, HookSlots, Ownership, RemovalPlan, SET_ASIDE_HOOK, ownership,
 };
 pub use identifier::{DecisionId, GateId, IdRefusal, Reference, ScopeId, TicketId};
 pub use intent_record::{Description, IntentSection, Shortfall, WrittenSection};

@@ -9,7 +9,8 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use soroe_core::domain::{SOROE_INSTALL, UNTIL_A_RELEASE};
+use soroe_core::domain::{GIT_HOOK_WITHOUT_SOROE, SOROE_INSTALL, UNTIL_A_RELEASE};
+use soroe_hooks::claude_code::CLAUDE_CODE_HOOK_WITHOUT_SOROE;
 
 const SYSTEM_DIRECTORIES: &str = "/usr/bin:/bin";
 const GITHUB_HTTPS: &str = "https://github.com/acme/shop.git";
@@ -324,6 +325,18 @@ fn an_empty_repository_set_up_with_an_owner_works_with_every_command_and_so_does
         written_lines(&in_the_clone.stdout()),
         ["docs/decisions/", "docs/gates/", HOOK]
     );
+    assert!(
+        in_the_clone.stdout().contains(
+            "Wrote 3 items. Git tracks none of them, as it keeps no empty folder and no hook, so there is nothing to commit."
+        ),
+        "{}",
+        in_the_clone.stdout()
+    );
+    assert!(!in_the_clone.stdout().contains("Commit the files"));
+    assert!(
+        ran.stdout()
+            .contains("Wrote 9 items. Commit the files, so that every clone gets them.")
+    );
 }
 
 #[test]
@@ -627,15 +640,54 @@ fn the_hook_of_claude_code_is_installed_where_claude_code_is_used_or_asked_for()
 }
 
 #[test]
-fn without_soroe_on_the_path_it_says_that_the_hooks_do_nothing_yet() {
+fn without_soroe_on_the_path_it_says_what_each_hook_there_does() {
     let lab = Lab::new("not-on-the-path");
+    let install = format!(
+        "`soroe` is not on the PATH here: install it, from a directory outside the repository, with `{SOROE_INSTALL}`. {UNTIL_A_RELEASE}"
+    );
     let repository = lab.repository("repo", Some(GITHUB_HTTPS));
     let ran = lab.soroe_with(&repository, &["init", "--owner", "ana"], "git-only");
     ran.success();
     assert!(
-        ran.stdout().contains(
-            &format!("Install it, from a directory outside the repository, with `{SOROE_INSTALL}`. {UNTIL_A_RELEASE}")
-        ),
+        ran.stdout()
+            .contains(&format!("\n{GIT_HOOK_WITHOUT_SOROE} {install}\n")),
+        "{}",
+        ran.stdout()
+    );
+    assert!(!ran.stdout().contains(CLAUDE_CODE_HOOK_WITHOUT_SOROE));
+
+    let both = lab.repository("both", Some(GITHUB_HTTPS));
+    fs::create_dir(both.join(".claude")).unwrap();
+    let ran = lab.soroe_with(&both, &["init", "--owner", "ana"], "git-only");
+    ran.success();
+    assert!(
+        ran.stdout().contains(&format!(
+            "\n{GIT_HOOK_WITHOUT_SOROE} {CLAUDE_CODE_HOOK_WITHOUT_SOROE} {install}\n"
+        )),
+        "{}",
+        ran.stdout()
+    );
+    let installed = lab.soroe_with(&both, &["hook", "install", "claude-code"], "git-only");
+    assert!(
+        installed
+            .success()
+            .stdout()
+            .contains(CLAUDE_CODE_HOOK_WITHOUT_SOROE)
+    );
+    let installed = lab.soroe_with(&both, &["hook", "install", "git"], "git-only");
+    assert!(
+        installed
+            .success()
+            .stdout()
+            .contains(GIT_HOOK_WITHOUT_SOROE)
+    );
+
+    let no_hook = lab.repository("no-hook", Some(GITHUB_HTTPS));
+    fs::write(no_hook.join(HOOK), FOREIGN_HOOK).unwrap();
+    let ran = lab.soroe_with(&no_hook, &["init", "--owner", "ana"], "git-only");
+    ran.success();
+    assert!(
+        !ran.stdout().contains("is not on the PATH"),
         "{}",
         ran.stdout()
     );

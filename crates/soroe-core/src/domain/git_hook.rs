@@ -1,6 +1,8 @@
 pub const COMMIT_MESSAGE_HOOK: &str = "prepare-commit-msg";
 pub const SET_ASIDE_HOOK: &str = "prepare-commit-msg.before-soroe";
 const MARKER: &str = "soroe_managed_hook=prepare-commit-msg";
+pub const GIT_HOOK_WITHOUT_SOROE: &str =
+    "When `soroe` is not on the PATH, the git hook does nothing and the commit goes ahead.";
 
 pub const HOOK_SCRIPT: &str = "#!/bin/sh
 soroe_managed_hook=prepare-commit-msg
