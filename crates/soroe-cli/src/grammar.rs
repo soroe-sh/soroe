@@ -81,8 +81,9 @@ writes nothing. It prints one line per item: written, kept or left out, and why.
 
 The forge is read from the URL of the `origin` remote. A scope needs an owner that soroe
 cannot guess: give `--owner` when there is no scope yet. soroe never runs `git init`.
-The workflow installs soroe with `{SOROE_INSTALL}`, so it compiles soroe on each run
-until soroe has a release. The git hook is local to each clone: every teammate runs
+The workflow installs soroe with
+`{SOROE_INSTALL}`,
+so it compiles soroe on each run until soroe has a release. The git hook is local to each clone: every teammate runs
 `soroe init` or `soroe hook install git` once.
 
 Exit codes: 0 when the repository holds what init gives, also when it held it already,

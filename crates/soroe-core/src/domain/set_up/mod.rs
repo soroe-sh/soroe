@@ -116,10 +116,6 @@ impl Item {
             Self::GitHook | Self::HarnessHook(_) => None,
         }
     }
-
-    pub fn is_local_to_the_clone(self) -> bool {
-        matches!(self, Self::GitHook)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
