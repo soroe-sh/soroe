@@ -23,7 +23,7 @@ pub use identifier::{DecisionId, GateId, IdRefusal, Reference, ScopeId, TicketId
 pub use intent_record::{Description, IntentSection, Shortfall, WrittenSection};
 pub use knowledge::{AlreadyKnown, Knowledge};
 pub use path_pattern::{PathPattern, PatternRefusal};
-pub use repository_path::{PathRefusal, RepositoryPath};
+pub use repository_path::{PathRefusal, RepositoryPath, Standpoint};
 pub use scope::Scope;
 pub use text_line::{NotOneLine, TextLine};
 pub use ticket::{Ticket, TicketStatus, UnknownStatus};
