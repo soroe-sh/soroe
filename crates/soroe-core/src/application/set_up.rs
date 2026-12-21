@@ -7,9 +7,11 @@ use super::git_hook::{
     install_git_hook,
 };
 use crate::domain::{
-    AGENTS_FILE, FILES_READ_IN_PLACE_OF_AGENTS, FIRST_SCOPE_FILE, Harness, HarnessSurvey, Item,
-    KNOWLEDGE_FOLDERS, Outcome, PULL_REQUEST_TEMPLATE_FILE, SetUpPlan, SetUpRefusal, SetUpRequest,
-    Step, Survey, WORKFLOW_FILE, plan_set_up,
+    AGENTS_FILE, Description, FILES_READ_IN_PLACE_OF_AGENTS, FIRST_SCOPE_FILE,
+    FOLDERS_OF_PULL_REQUEST_TEMPLATES, Harness, HarnessSurvey, IntentSection, Item,
+    KNOWLEDGE_FOLDERS, KeptTemplate, Outcome, PULL_REQUEST_TEMPLATE_FILE, SetUpPlan, SetUpRefusal,
+    SetUpRequest, Shortfall, Step, Survey, WORKFLOW_FILE, imports_agents_file,
+    is_a_pull_request_template, plan_set_up,
 };
 use crate::domain::{LeftOut, Presence};
 
@@ -37,6 +39,16 @@ pub trait WorkingTree {
     fn create_file(&self, path: &str, text: &str) -> Result<Creation, TreeUnavailable>;
 }
 
+pub trait FilesOfTheTeam {
+    fn names_in(&self, folder: &str) -> Result<Vec<String>, TreeUnavailable>;
+    fn description_in(&self, path: &str) -> Result<Description, TreeUnavailable>;
+    fn leads_to(&self, path: &str, target: &str) -> bool;
+}
+
+pub trait SparseCheckout {
+    fn files_not_checked_out(&self) -> Result<Vec<String>, GitUnavailable>;
+}
+
 pub trait Remotes {
     fn origin_url(&self) -> Result<Option<String>, GitUnavailable>;
 }
@@ -58,6 +70,7 @@ pub struct RepositoryToSetUp<'a, T, K, G, F, P> {
     pub hook_files: &'a F,
     pub harnesses: &'a [&'a dyn HarnessHook],
     pub programs: &'a P,
+    pub soroe_commit: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,9 +122,9 @@ pub struct SetUpDone {
 
 impl<T, K, G, F, P> RepositoryToSetUp<'_, T, K, G, F, P>
 where
-    T: WorkingTree,
+    T: WorkingTree + FilesOfTheTeam,
     K: KnowledgeSource,
-    G: GitRepository + Remotes,
+    G: GitRepository + Remotes + SparseCheckout,
     F: HookFiles,
     P: Programs,
 {
@@ -122,12 +135,17 @@ where
             .into_iter()
             .partition(Finding::is_not_set_up);
         let hooks_directory = self.git.hooks_directory().map_err(SetUpNotPossible::Git)?;
-        let slots = self.hook_files.slots(hooks_directory.as_path()).map_err(
-            |HookFilesUnavailable(error)| SetUpNotPossible::HookFiles {
-                directory: hooks_directory.clone(),
-                error,
-            },
-        )?;
+        let git_hook_of_this_clone = if hooks_directory.of_this_clone {
+            let slots = self.hook_files.slots(hooks_directory.as_path()).map_err(
+                |HookFilesUnavailable(error)| SetUpNotPossible::HookFiles {
+                    directory: hooks_directory.clone(),
+                    error,
+                },
+            )?;
+            Some(slots.plan())
+        } else {
+            None
+        };
         let presence = |path: &str| self.tree.presence(path).map_err(SetUpNotPossible::Tree);
         let mut folders = Vec::new();
         for folder in KNOWLEDGE_FOLDERS {
@@ -139,24 +157,25 @@ where
             .map(|harness| harness.survey())
             .collect::<Result<Vec<HarnessSurvey>, TreeUnavailable>>()
             .map_err(SetUpNotPossible::Tree)?;
-        let mut read_in_place_of_agents = Vec::new();
-        for file in FILES_READ_IN_PLACE_OF_AGENTS {
-            if presence(file)? != Presence::Absent {
-                read_in_place_of_agents.push(file);
-            }
-        }
         let survey = Survey {
+            not_checked_out: self
+                .git
+                .files_not_checked_out()
+                .map_err(SetUpNotPossible::Git)?,
             folders,
             holds_a_scope: not_set_up.is_empty(),
             first_scope: presence(FIRST_SCOPE_FILE)?,
             agents_file: presence(AGENTS_FILE)?,
             pull_request_template: presence(PULL_REQUEST_TEMPLATE_FILE)?,
+            kept_template: self.kept_template().map_err(SetUpNotPossible::Tree)?,
             workflow: presence(WORKFLOW_FILE)?,
             origin: self.git.origin_url().map_err(SetUpNotPossible::Git)?,
-            git_hook: slots.plan(),
-            git_hooks_of_this_clone: hooks_directory.of_this_clone,
+            git_hook_of_this_clone,
+            soroe_commit: self.soroe_commit.map(str::to_string),
             harnesses,
-            read_in_place_of_agents,
+            read_in_place_of_agents: self
+                .read_in_place_of_agents()
+                .map_err(SetUpNotPossible::Tree)?,
         };
         let plan = match plan_set_up(request, &survey) {
             Err(refusal) if refusal.is_something_in_the_way() => {
@@ -172,6 +191,61 @@ where
             hooks_directory,
             soroe_on_the_path: self.programs.soroe_is_on_the_path(),
         })
+    }
+
+    fn kept_template(&self) -> Result<Option<KeptTemplate>, TreeUnavailable> {
+        let mut templates = Vec::new();
+        for folder in FOLDERS_OF_PULL_REQUEST_TEMPLATES {
+            for name in self.tree.names_in(folder)? {
+                let path = if folder.is_empty() {
+                    name
+                } else {
+                    format!("{folder}/{name}")
+                };
+                if is_a_pull_request_template(&path) && self.tree.presence(&path)? == Presence::File
+                {
+                    templates.push(path);
+                }
+            }
+        }
+        let written_by_soroe = templates
+            .iter()
+            .position(|path| path == PULL_REQUEST_TEMPLATE_FILE);
+        let Some(path) = templates.into_iter().nth(written_by_soroe.unwrap_or(0)) else {
+            return Ok(None);
+        };
+        let lacks: Vec<IntentSection> = self
+            .tree
+            .description_in(&path)?
+            .shortfalls()
+            .into_iter()
+            .filter_map(|shortfall| match shortfall {
+                Shortfall::Missing(section) => Some(section),
+                Shortfall::Empty(_) => None,
+            })
+            .collect();
+        Ok(Some(KeptTemplate { path, lacks }))
+    }
+
+    fn read_in_place_of_agents(&self) -> Result<Vec<&'static str>, TreeUnavailable> {
+        let mut found = Vec::new();
+        for file in FILES_READ_IN_PLACE_OF_AGENTS {
+            let presence = self.tree.presence(file)?;
+            if presence == Presence::Absent {
+                continue;
+            }
+            let leads_to_agents = self.tree.leads_to(file, AGENTS_FILE)
+                || (presence == Presence::File
+                    && self
+                        .tree
+                        .read_text(file)?
+                        .is_some_and(|text| imports_agents_file(file, &text)));
+            if leads_to_agents {
+                return Ok(Vec::new());
+            }
+            found.push(file);
+        }
+        Ok(found)
     }
 
     pub fn carry_out(&self, planned: PlannedSetUp) -> SetUpDone {
@@ -286,6 +360,28 @@ mod tests {
         }
     }
 
+    impl FilesOfTheTeam for Tree {
+        fn names_in(&self, folder: &str) -> Result<Vec<String>, TreeUnavailable> {
+            Ok(self
+                .entries
+                .borrow()
+                .keys()
+                .filter_map(|path| {
+                    let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+                    (parent == folder).then(|| name.to_string())
+                })
+                .collect())
+        }
+
+        fn description_in(&self, _path: &str) -> Result<Description, TreeUnavailable> {
+            Ok(Description::default())
+        }
+
+        fn leads_to(&self, _path: &str, _target: &str) -> bool {
+            false
+        }
+    }
+
     struct Knowledge<'t>(&'t Tree, Vec<Finding>);
 
     impl KnowledgeSource for Knowledge<'_> {
@@ -306,6 +402,12 @@ mod tests {
     impl GitRepository for Git {
         fn hooks_directory(&self) -> Result<HooksDirectory, GitUnavailable> {
             Ok(HooksDirectory::at(PathBuf::from("/repo/.git/hooks"), false))
+        }
+    }
+
+    impl SparseCheckout for Git {
+        fn files_not_checked_out(&self) -> Result<Vec<String>, GitUnavailable> {
+            Ok(Vec::new())
         }
     }
 
@@ -387,6 +489,7 @@ mod tests {
             hook_files: &hooks,
             harnesses: &[],
             programs: &OnThePath(false),
+            soroe_commit: Some("87ba40a"),
         };
         let planned = repository.plan(&ana()).unwrap();
         assert!(!planned.soroe_on_the_path);
@@ -421,6 +524,7 @@ mod tests {
                 hook_files: &hooks,
                 harnesses: &[],
                 programs: &OnThePath(true),
+                soroe_commit: Some("87ba40a"),
             }
             .plan(request)
         };
@@ -457,6 +561,7 @@ mod tests {
             hook_files: &hooks,
             harnesses: &[],
             programs: &OnThePath(true),
+            soroe_commit: Some("87ba40a"),
         }
         .plan(&SetUpRequest::default());
         assert_eq!(
@@ -483,6 +588,7 @@ mod tests {
             hook_files: &hooks,
             harnesses: &[],
             programs: &OnThePath(true),
+            soroe_commit: Some("87ba40a"),
         };
         let done = repository.carry_out(repository.plan(&ana()).unwrap());
         assert_eq!(

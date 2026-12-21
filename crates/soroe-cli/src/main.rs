@@ -145,6 +145,7 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
 }
 
 const PATH: &str = "PATH";
+const COMMIT_OF_SOROE: Option<&str> = option_env!("SOROE_COMMIT");
 
 fn set_up(
     named: &NamedRoot,
@@ -165,6 +166,7 @@ fn set_up(
         hook_files: &GitHookFiles,
         harnesses: &harnesses,
         programs: &programs,
+        soroe_commit: COMMIT_OF_SOROE,
     };
     let planned = match repository.plan(request) {
         Ok(planned) => planned,

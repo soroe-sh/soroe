@@ -7,7 +7,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::existing_path::resolved;
-use crate::application::{GitRepository, GitUnavailable, HooksDirectory, Remotes, Trailers};
+use crate::application::{
+    GitRepository, GitUnavailable, HooksDirectory, Remotes, SparseCheckout, Trailers,
+};
 use crate::domain::SessionTrailer;
 
 const PROGRAM: &str = "git";
@@ -202,6 +204,7 @@ impl GitRepository for Git {
 const ORIGIN: &str = "origin";
 const HOOKS: &str = "hooks";
 const FETCH: &str = " (fetch)";
+const LEFT_OUT_OF_THE_CHECKOUT: &str = "S ";
 
 impl Remotes for Git {
     fn origin_url(&self) -> Result<Option<String>, GitUnavailable> {
@@ -210,10 +213,21 @@ impl Remotes for Git {
     }
 }
 
+impl SparseCheckout for Git {
+    fn files_not_checked_out(&self) -> Result<Vec<String>, GitUnavailable> {
+        let listed = self.run(&["ls-files", "-t", "-z"], "")?;
+        Ok(listed
+            .split('\0')
+            .filter_map(|entry| entry.strip_prefix(LEFT_OUT_OF_THE_CHECKOUT))
+            .map(str::to_string)
+            .collect())
+    }
+}
+
 fn origin_in(listed: &str) -> Option<String> {
     listed.lines().find_map(|line| {
         let (name, rest) = line.split_once('\t')?;
-        let url = rest.strip_suffix(FETCH)?;
+        let (url, _filter) = rest.rsplit_once(FETCH)?;
         (name == ORIGIN).then(|| url.to_string())
     })
 }
@@ -239,6 +253,10 @@ mod tests {
         assert_eq!(
             origin_in("origin\t/srv/my shop (fetch)\n"),
             Some("/srv/my shop".to_string())
+        );
+        assert_eq!(
+            origin_in("origin\t/srv/shop (fetch) [blob:none]\norigin\t/srv/shop (push)\n"),
+            Some("/srv/shop".to_string())
         );
         assert_eq!(origin_in(""), None);
     }

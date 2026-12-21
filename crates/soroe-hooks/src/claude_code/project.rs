@@ -49,6 +49,7 @@ impl<T: WorkingTree> HarnessHook for ProjectSettings<'_, T> {
         Ok(HarnessSurvey {
             harness: Harness::ClaudeCode,
             in_use,
+            settings_file: SETTINGS_FILE,
             settings,
         })
     }
