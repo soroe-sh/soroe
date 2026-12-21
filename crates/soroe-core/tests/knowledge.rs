@@ -346,6 +346,12 @@ fn refuses_decisions_that_do_not_hold_together() {
         "`soon` is not a date: write YYYY-MM-DD",
     );
     expect_finding(
+        "a-day-that-the-calendar-lacks",
+        |repo| repo.edit(CENTS, "date: 2026-12-20\n", "date: 2026-02-30\n"),
+        CENTS,
+        "`2026-02-30` is not a date: write YYYY-MM-DD, a day that exists in the calendar",
+    );
+    expect_finding(
         "amended-before-written",
         |repo| {
             repo.edit(

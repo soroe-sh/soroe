@@ -50,7 +50,10 @@ impl<'a> Fields<'a> {
     }
 
     pub(super) fn report_not_a_day(&mut self, key: &str, text: &str) {
-        self.report_at(key, format!("`{text}` is not a date: write YYYY-MM-DD"));
+        self.report_at(
+            key,
+            format!("`{text}` is not a date: write YYYY-MM-DD, a day that exists in the calendar"),
+        );
     }
 
     fn report_if_missing(&mut self, key: &str) {
