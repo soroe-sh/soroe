@@ -184,17 +184,25 @@ fn an_accepted_decision_marks_what_it_replaces_as_replaced(
 }
 
 fn a_replaced_decision_has_an_accepted_successor(knowledge: &Knowledge) -> Vec<Violation> {
-    let replaced_by_an_accepted_decision: BTreeSet<&DecisionId> = knowledge
+    let mut led_to_an_accepted_decision: BTreeSet<&DecisionId> = BTreeSet::new();
+    let mut successors: Vec<&Decision> = knowledge
         .decisions()
         .filter(|decision| decision.is_accepted())
-        .flat_map(|successor| predecessors(knowledge, successor))
-        .map(|predecessor| &predecessor.id)
         .collect();
+    while let Some(successor) = successors.pop() {
+        for predecessor in predecessors(knowledge, successor) {
+            if led_to_an_accepted_decision.insert(&predecessor.id)
+                && predecessor.status == Status::Replaced
+            {
+                successors.push(predecessor);
+            }
+        }
+    }
     knowledge
         .decisions()
         .filter(|decision| {
             decision.status == Status::Replaced
-                && !replaced_by_an_accepted_decision.contains(&decision.id)
+                && !led_to_an_accepted_decision.contains(&decision.id)
         })
         .map(|decision| {
             violation(
@@ -444,6 +452,42 @@ mod tests {
         assert_eq!(
             messages(&knowledge),
             ["D-0003: the status is `replaced`, but no accepted decision replaces it"]
+        );
+    }
+
+    #[test]
+    fn a_decision_whose_successor_was_replaced_later_stays_replaced() {
+        let mut knowledge = sound_knowledge();
+        for (id, status, replaces) in [
+            ("D-0003", Status::Replaced, &[][..]),
+            ("D-0004", Status::Replaced, &["D-0003"]),
+            ("D-0005", Status::Accepted, &["D-0004"]),
+        ] {
+            knowledge
+                .add_decision(decision(id, status, "billing", replaces))
+                .unwrap();
+        }
+        assert!(
+            messages(&knowledge).is_empty(),
+            "{:?}",
+            messages(&knowledge)
+        );
+    }
+
+    #[test]
+    fn decisions_that_only_replace_each_other_have_no_accepted_successor() {
+        let mut knowledge = sound_knowledge();
+        for (id, replaces) in [("D-0003", "D-0004"), ("D-0004", "D-0003")] {
+            knowledge
+                .add_decision(decision(id, Status::Replaced, "billing", &[replaces]))
+                .unwrap();
+        }
+        assert_eq!(
+            messages(&knowledge),
+            [
+                "D-0003: the status is `replaced`, but no accepted decision replaces it",
+                "D-0004: the status is `replaced`, but no accepted decision replaces it"
+            ]
         );
     }
 
