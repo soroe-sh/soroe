@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::existing_path::resolved;
-use crate::application::{GitRepository, GitUnavailable, HooksDirectory, Trailers};
+use crate::application::{GitRepository, GitUnavailable, HooksDirectory, Remotes, Trailers};
 use crate::domain::SessionTrailer;
 
 const PROGRAM: &str = "git";
@@ -188,6 +188,24 @@ impl GitRepository for Git {
     }
 }
 
+const ORIGIN: &str = "origin";
+const FETCH: &str = " (fetch)";
+
+impl Remotes for Git {
+    fn origin_url(&self) -> Result<Option<String>, GitUnavailable> {
+        let listed = self.run(&["remote", "--verbose"], "")?;
+        Ok(origin_in(&listed))
+    }
+}
+
+fn origin_in(listed: &str) -> Option<String> {
+    listed.lines().find_map(|line| {
+        let (name, rest) = line.split_once('\t')?;
+        let url = rest.strip_suffix(FETCH)?;
+        (name == ORIGIN).then(|| url.to_string())
+    })
+}
+
 fn is_inside(path: &Path, top: &Path) -> bool {
     let path = resolved(path);
     let top = resolved(top);
@@ -197,6 +215,21 @@ fn is_inside(path: &Path, top: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_url_of_origin_is_read_from_the_list_of_remotes() {
+        let listed = "github\thttps://github.com/acme/other.git (fetch)\ngithub\thttps://github.com/acme/other.git (push)\norigin\tgit@github.com:acme/shop.git (fetch)\norigin\tgit@github.com:acme/push.git (push)\n";
+        assert_eq!(
+            origin_in(listed),
+            Some("git@github.com:acme/shop.git".to_string())
+        );
+        assert_eq!(origin_in("upstream\t/srv/shop (fetch)\n"), None);
+        assert_eq!(
+            origin_in("origin\t/srv/my shop (fetch)\n"),
+            Some("/srv/my shop".to_string())
+        );
+        assert_eq!(origin_in(""), None);
+    }
 
     #[test]
     fn a_program_that_is_not_there_is_reported_as_such() {

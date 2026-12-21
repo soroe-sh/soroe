@@ -1,6 +1,7 @@
 mod input;
 mod numbers;
 mod output;
+mod project;
 mod settings;
 
 use std::fmt::Write as _;
@@ -13,6 +14,7 @@ use soroe_core::domain::{HarnessName, Recipient, SessionReference, Shown};
 use crate::wording;
 use input::HookCall;
 
+pub use project::{PROJECT_FOLDER, ProjectSettings};
 pub use settings::{
     Change, Installation, SETTINGS_FILE, SettingsRefusal, TIMEOUT_SECONDS, install,
 };
