@@ -43,8 +43,7 @@ nearest one above it that holds an entry named `.git`, which soroe does not chec
 Exit codes: 0 when everything holds, 1 when a problem was found or a rule refused the
 change, 2 when the command could not run: a usage error, a directory in no repository,
 a path outside the repository, an unreadable or unwritable repository or unreadable
-standard input. Each command says its own exit codes in its
-`--help`.
+standard input. Each command says its own exit codes in its `--help`.
 
 Run `soroe help <command>` or `soroe <command> --help` for what a command does.";
 
