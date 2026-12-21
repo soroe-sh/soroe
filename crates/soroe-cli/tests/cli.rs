@@ -673,3 +673,121 @@ fn a_new_ticket_names_each_decision_and_earlier_ticket_once() {
     );
     assert_clean(&scratch);
 }
+
+#[test]
+fn every_path_of_this_repository_belongs_to_the_cross_cutting_scope() {
+    let output = soroe(&[
+        "context",
+        "crates/soroe-core/src/lib.rs",
+        "./docs//README.md",
+        "a/file/that/does/not/exist.rs",
+        "--root",
+        &repository(),
+    ]);
+    let text = stdout(&output);
+    assert_eq!(output.status.code(), Some(0), "{text}");
+    let blocks: Vec<&str> = text.split("\n\n").collect();
+    assert_eq!(blocks.len(), 3, "{text}");
+    for (block, path) in blocks.iter().zip([
+        "crates/soroe-core/src/lib.rs",
+        "docs/README.md",
+        "a/file/that/does/not/exist.rs",
+    ]) {
+        assert!(
+            block.starts_with(&format!("{path}\n  cross-cutting  Cross-cutting\n")),
+            "{block}"
+        );
+        assert!(
+            block.contains("    D-0011  accepted  Scopes carry authority\n"),
+            "{block}"
+        );
+    }
+}
+
+fn scratch_with_two_scopes(name: &str) -> Scratch {
+    let scratch = Scratch::new(name);
+    scratch.write(
+        "docs/scopes/cross-cutting.md",
+        "---\nid: cross-cutting\ntitle: Cross-cutting\nowners: [ana]\npaths: [\"src/**\", \"docs/**\"]\n---\n",
+    );
+    scratch.write(
+        "docs/scopes/billing.md",
+        "---\nid: billing\ntitle: Billing\nowners: [karim]\npaths: [\"src/billing/**\"]\ninherits: cross-cutting\n---\n",
+    );
+    for (file, id, title, status, scope) in [
+        (
+            "D-0002-amounts-in-cents.md",
+            "D-0002",
+            "Amounts in cents",
+            "proposed",
+            "billing",
+        ),
+        (
+            "D-0003-floats-for-money.md",
+            "D-0003",
+            "Floats for money",
+            "rejected",
+            "billing",
+        ),
+    ] {
+        scratch.write(
+            &format!("docs/decisions/{file}"),
+            &format!(
+                "---\nid: {id}\ntitle: {title}\nstatus: {status}\nscope: {scope}\norigin: stated\ndate: 2026-12-21\n---\n\n## Decision\n\nText.\n\n## Why\n\nText.\n\n## Check\n\nText.\n"
+            ),
+        );
+    }
+    assert_clean(&scratch);
+    scratch
+}
+
+#[test]
+fn a_file_of_a_child_scope_gets_the_decisions_of_its_parent_too() {
+    let scratch = scratch_with_two_scopes("context-inherited");
+    let output = scratch.soroe(&["context", "src/billing/refund.rs", "Cargo.toml"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    assert_eq!(
+        stdout(&output),
+        "src/billing/refund.rs\n  billing  Billing\n    D-0002  proposed  Amounts in cents\n  cross-cutting  Cross-cutting\n    D-0001  accepted  One write path\n\nCargo.toml\n  belongs to no scope\n"
+    );
+}
+
+#[test]
+fn context_exits_with_1_and_prints_the_problems_when_the_knowledge_is_broken() {
+    let scratch = scratch_with_two_scopes("context-broken");
+    scratch.write(
+        "docs/scopes/billing.md",
+        "---\nid: billing\ntitle: Billing\nowners: [karim]\npaths: [\"src/billing/\"]\ninherits: cross-cutting\n---\n",
+    );
+    let output = scratch.soroe(&["context", "src/billing/refund.rs"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert!(
+        stdout(&output).starts_with(
+            "docs/scopes/billing.md:5: `src/billing/` is not a path pattern: it ends with `/`"
+        ),
+        "{}",
+        stdout(&output)
+    );
+    assert!(stdout(&output).ends_with("soroe: 1 problem in 1 file\n"));
+}
+
+#[test]
+fn context_exits_with_2_on_a_path_outside_the_repository() {
+    let output = soroe(&["context", "../elsewhere.rs", "--root", &repository()]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("`../elsewhere.rs` is not a path in the repository"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn context_exits_with_2_when_the_repository_cannot_be_read() {
+    let missing =
+        std::env::temp_dir().join(format!("soroe-cli-{}-context-missing", std::process::id()));
+    let output = soroe(&["context", "a.rs", "--root", missing.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot read the repository"));
+}

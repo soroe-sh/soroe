@@ -103,8 +103,20 @@ A scope says where knowledge applies and who has authority over it. One file per
 | `id` | yes | The file name without `.md` |
 | `title` | yes | A short name |
 | `owners` | yes | List of forge logins who validate knowledge in this scope. At least one |
-| `paths` | yes | List of glob patterns, relative to the repository root, where the scope applies. At least one |
+| `paths` | yes | List of path patterns, relative to the repository root, where the scope applies. At least one. Their syntax is below |
 | `inherits` | no | The id of the scope it inherits from |
+
+A path pattern is small on purpose, and soroe refuses one it cannot read ([D-0035](decisions/D-0035-scope-paths-use-a-small-pattern-syntax.md), proposed).
+
+- A pattern is segments separated by `/`, relative to the repository root.
+- A segment without `*` matches a segment with exactly the same name. Matching is case sensitive.
+- `*` inside a segment stands for any characters, none included, and never for a `/`. `docs/*.md` matches `docs/README.md`, not `docs/decisions/D-0001-a.md`.
+- A segment that is exactly `**` stands for any number of segments, none included. `**/Cargo.toml` matches `Cargo.toml` and `crates/soroe-cli/Cargo.toml`, `crates/**/tests` matches `crates/tests`, and `docs/**` matches `docs` and everything under it. `**` alone matches every path.
+- Nothing else is allowed. `soroe check` refuses a pattern that is empty, starts or ends with `/`, has an empty segment, a `.` or a `..` segment, starts with `!`, holds `?`, `[`, `]`, `{`, `}` or `\`, or has `**` inside a longer segment. For everything under a directory, write `docs/**`, not `docs/`.
+
+These patterns are not those of `.github/CODEOWNERS` or `.gitignore`. There, `*.rs` matches at any depth and a leading `/` anchors a pattern to the root. Here, every pattern starts at the root, so `*.rs` matches only the files at the root, and `**/*.rs` matches them all.
+
+The scopes of a path are every scope with a pattern that matches it, then the scopes they inherit from, each once. They are listed from the most specific to the most general: a scope comes before the scope it inherits from. Scopes are ordered by the length of their chain of `inherits`, the longest first, then by id. Under each scope, the decisions in force, `proposed` or `accepted`, come in the order of their ids. A path that no pattern matches belongs to no scope, and nothing is in force for it through a scope.
 
 The owners listed in a scope and the entries of `.github/CODEOWNERS` say the same thing in two places. Nothing checks that they agree yet, so change them together.
 
@@ -168,12 +180,13 @@ cargo run --package soroe-cli -- ticket status T-0002 abandoned --reason "Settle
 cargo run --package soroe-cli -- check   # every problem, as path:line: message
 cargo run --package soroe-cli -- gates   # the gate registry and its proofs
 cargo run --package soroe-cli -- board   # the tickets, by status
+cargo run --package soroe-cli -- context <path> [<path> ...]   # the scopes of each path and the decisions in force there
 cargo run --package soroe-cli -- intent   # reads a pull request description on standard input
 cargo run --package soroe-cli -- ticket new --title <text> --scope <id> --goal <text> --done-when <text>
 cargo run --package soroe-cli -- ticket status <ticket id> <status> [--reason <text>]
 ```
 
-`check` exits with 0 when the knowledge holds together, 1 when it found problems, and 2 when it could not run, for instance because the repository cannot be read. `gates` and `board` exit with 0 when they list what they read, 1 when the knowledge has problems, which they print instead of the list, and 2 when they could not run. `intent` reads a pull request description on standard input and checks that it carries the five sections of the intent record. It exits with 0 when the record is complete, 1 when a section is missing or empty, and 2 when it could not run: a usage error, or standard input that cannot be read, such as text that is not valid UTF-8. `ticket new` and `ticket status` exit with 0 when the ticket is written, or already had the status asked for, 1 when a rule refused the change or the knowledge has problems, with nothing written, and 2 when they could not run: a usage error, such as an unknown status, or a repository that cannot be read or written. Every command exits with 2 on a usage error.
+`check` exits with 0 when the knowledge holds together, 1 when it found problems, and 2 when it could not run, for instance because the repository cannot be read. `gates` and `board` exit with 0 when they list what they read, 1 when the knowledge has problems, which they print instead of the list, and 2 when they could not run. `context` takes paths relative to the repository root, such as `crates/soroe-core/src/lib.rs`. A path does not have to exist, so an agent can ask before it creates a file. `./` and empty segments are dropped and `..` is resolved without looking at the disk. For each path, it prints the scopes it belongs to and, under each scope, the decisions in force with their id, status and title, or says that the path belongs to no scope. It exits with 0 when it could answer, also for a path that belongs to no scope, 1 when the knowledge has problems, which it prints instead of an answer, and 2 when it could not run: a usage error, a path that is not a path in the repository because it is absolute, holds `\`, names nothing or leaves the repository through `..`, or a repository that cannot be read. `intent` reads a pull request description on standard input and checks that it carries the five sections of the intent record. It exits with 0 when the record is complete, 1 when a section is missing or empty, and 2 when it could not run: a usage error, or standard input that cannot be read, such as text that is not valid UTF-8. `ticket new` and `ticket status` exit with 0 when the ticket is written, or already had the status asked for, 1 when a rule refused the change or the knowledge has problems, with nothing written, and 2 when they could not run: a usage error, such as an unknown status, or a repository that cannot be read or written. Every command exits with 2 on a usage error.
 
 ## What is not built yet
 

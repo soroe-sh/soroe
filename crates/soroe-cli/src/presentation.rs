@@ -3,9 +3,9 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use soroe_core::application::{
-    Created, Finding, Report, SourceUnavailable, StatusRecorded, TicketNotWritten,
+    Created, Finding, NoContext, Report, SourceUnavailable, StatusRecorded, TicketNotWritten,
 };
-use soroe_core::domain::{Shortfall, Ticket, TicketStatus};
+use soroe_core::domain::{Context, Shortfall, Ticket, TicketStatus};
 
 pub struct Outcome {
     pub text: String,
@@ -150,6 +150,43 @@ fn column(status: TicketStatus, tickets: &[&Ticket]) -> String {
     text
 }
 
+pub fn contexts(answer: Result<Vec<Context>, NoContext>) -> Result<Outcome, SourceUnavailable> {
+    match answer {
+        Ok(contexts) => {
+            let blocks: Vec<String> = contexts.iter().map(context).collect();
+            Ok(Outcome {
+                text: blocks.join("\n"),
+                ok: true,
+            })
+        }
+        Err(NoContext::KnowledgeHasProblems(findings)) => Ok(problems_in(&findings)),
+        Err(NoContext::Unavailable(error)) => Err(error),
+    }
+}
+
+fn context(context: &Context) -> String {
+    let mut text = format!("{}\n", context.path);
+    if context.belongs_to_no_scope() {
+        let _ = writeln!(text, "  belongs to no scope");
+        return text;
+    }
+    for in_context in &context.scopes {
+        let scope = &in_context.scope;
+        let _ = writeln!(text, "  {}  {}", scope.id, scope.title);
+        if in_context.decisions.is_empty() {
+            let _ = writeln!(text, "    no decision in force");
+        }
+        for decision in &in_context.decisions {
+            let _ = writeln!(
+                text,
+                "    {}  {:<8}  {}",
+                decision.id, decision.status, decision.title
+            );
+        }
+    }
+    text
+}
+
 pub fn ticket_created(
     created: Result<Created, TicketNotWritten>,
 ) -> Result<Outcome, SourceUnavailable> {
@@ -255,7 +292,10 @@ fn table(header: &[String; 3], rows: &[[String; 3]]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soroe_core::domain::{Day, IntentSection, ScopeId, TicketId};
+    use soroe_core::domain::{
+        AtLeastOne, ContextScope, Day, Decision, DecisionId, IntentSection, Origin, PathPattern,
+        RepositoryPath, Scope, ScopeId, Status, TicketId,
+    };
 
     fn ticket(id: &str, title: &str) -> Ticket {
         Ticket {
@@ -290,6 +330,55 @@ mod tests {
             describe(Shortfall::Empty(IntentSection::DecisionsApplied)),
             "section `Decisions applied` is empty"
         );
+    }
+
+    fn scope(id: &str, title: &str) -> Scope {
+        Scope {
+            id: ScopeId::parse(id).unwrap(),
+            title: title.to_string(),
+            owners: AtLeastOne::from_vec(vec!["ana".to_string()]).unwrap(),
+            paths: AtLeastOne::from_vec(vec![PathPattern::parse("**").unwrap()]).unwrap(),
+            inherits: None,
+        }
+    }
+
+    #[test]
+    fn a_context_lists_each_scope_with_its_decisions_in_force() {
+        let decision = Decision {
+            id: DecisionId::parse("D-0007").unwrap(),
+            title: "Amounts in cents".to_string(),
+            status: Status::Proposed,
+            scope: ScopeId::parse("billing").unwrap(),
+            origin: Origin::Inferred,
+            date: Day::parse("2026-12-21").unwrap(),
+            replaces: Vec::new(),
+        };
+        let answer = Context {
+            path: RepositoryPath::parse("billing/refund.rs").unwrap(),
+            scopes: vec![
+                ContextScope {
+                    scope: scope("billing", "Billing"),
+                    decisions: vec![decision],
+                },
+                ContextScope {
+                    scope: scope("cross-cutting", "Cross-cutting"),
+                    decisions: Vec::new(),
+                },
+            ],
+        };
+        assert_eq!(
+            context(&answer),
+            "billing/refund.rs\n  billing  Billing\n    D-0007  proposed  Amounts in cents\n  cross-cutting  Cross-cutting\n    no decision in force\n"
+        );
+    }
+
+    #[test]
+    fn a_path_outside_every_scope_says_so() {
+        let answer = Context {
+            path: RepositoryPath::parse("Cargo.toml").unwrap(),
+            scopes: Vec::new(),
+        };
+        assert_eq!(context(&answer), "Cargo.toml\n  belongs to no scope\n");
     }
 
     #[test]

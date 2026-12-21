@@ -1,8 +1,8 @@
 use super::FIRST_LINE;
 use super::fields::Fields;
 use crate::domain::{
-    AlreadyKnown, AtLeastOne, Decision, DecisionId, Gate, GateId, Knowledge, Origin, Proof,
-    Reference, Scope, ScopeId, Status, TextLine, Ticket, TicketId, TicketStatus,
+    AlreadyKnown, AtLeastOne, Decision, DecisionId, Gate, GateId, Knowledge, Origin, PathPattern,
+    Proof, Reference, Scope, ScopeId, Status, TextLine, Ticket, TicketId, TicketStatus,
 };
 
 const DECISION_SECTIONS: [&str; 3] = ["## Decision", "## Why", "## Check"];
@@ -42,7 +42,14 @@ impl Record for Scope {
         let id = fields.id_matching(stem);
         let title = fields.scalar("title");
         let owners = fields.at_least_one("owners");
-        let paths = fields.at_least_one("paths");
+        let paths = fields.at_least_one("paths").and_then(|patterns| {
+            let patterns = patterns
+                .as_slice()
+                .iter()
+                .map(|pattern| fields.path_pattern("paths", pattern))
+                .collect::<Option<Vec<PathPattern>>>()?;
+            AtLeastOne::from_vec(patterns)
+        });
         let inherits = match fields.optional_scalar("inherits") {
             Some(parent) => Some(fields.scope_id("inherits", &parent, |parent| {
                 format!("it inherits from `{parent}`, which is not a scope")

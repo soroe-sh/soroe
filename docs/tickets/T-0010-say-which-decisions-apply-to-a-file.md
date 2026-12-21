@@ -1,7 +1,7 @@
 ---
 id: T-0010
 title: Say which decisions apply to a file
-status: todo
+status: done
 scope: cross-cutting
 date: 2026-12-21
 decisions: [D-0011, D-0034]

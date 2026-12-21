@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use soroe_core::domain::{
-    AtLeastOne, DecisionId, ScopeId, TextLine, TicketDraft, TicketId, TicketStatus,
+    AtLeastOne, DecisionId, RepositoryPath, ScopeId, TextLine, TicketDraft, TicketId, TicketStatus,
 };
 
 pub const USAGE: &str = "\
@@ -11,6 +11,10 @@ Usage:
   soroe check [--root <dir>]   Check the knowledge files under docs/
   soroe gates [--root <dir>]   List the gates and when each was last seen failing
   soroe board [--root <dir>]   List the tickets by status
+  soroe context <path> [<path> ...] [--root <dir>]
+                               List the scopes each path belongs to and the decisions
+                               in force there. A path is relative to the repository
+                               root and does not have to exist
   soroe intent                 Check that a pull request description, read on standard
                                input, carries the intent record
   soroe ticket new --title <text> --scope <scope id> --goal <text>
@@ -28,8 +32,9 @@ Usage:
 `--root` is the repository to read. It defaults to the current directory.
 
 Exit codes: 0 when everything holds, 1 when a problem was found or a rule refused the
-change, 2 when the command could not run: a usage error, an unreadable or unwritable
-repository or unreadable standard input.";
+change, 2 when the command could not run: a usage error, such as a path outside the
+repository, an unreadable or unwritable repository or unreadable standard input.
+`context` exits with 0 when it could answer, also for a path that belongs to no scope.";
 
 const CURRENT_DIRECTORY: &str = ".";
 const NEW_TICKET_OPTIONS: [&str; 7] = [
@@ -42,12 +47,17 @@ const NEW_TICKET_OPTIONS: [&str; 7] = [
     "--after",
 ];
 const TICKET_STATUS_OPTIONS: [&str; 2] = ["--root", "--reason"];
+const CONTEXT_OPTIONS: [&str; 1] = ["--root"];
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Check(PathBuf),
     Gates(PathBuf),
     Board(PathBuf),
+    Context {
+        root: PathBuf,
+        paths: AtLeastOne<RepositoryPath>,
+    },
     Intent,
     NewTicket {
         root: PathBuf,
@@ -75,6 +85,7 @@ pub fn parse(words: &[String]) -> Result<Command, String> {
             });
         }
         "ticket" => return ticket(&mut words),
+        "context" => return context(&mut words),
         "check" => Command::Check,
         "gates" => Command::Gates,
         "board" => Command::Board,
@@ -93,6 +104,24 @@ pub fn parse(words: &[String]) -> Result<Command, String> {
         }
     }
     Ok(command_on(root))
+}
+
+fn context<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, String> {
+    let mut root = None;
+    let mut paths = Vec::new();
+    while let Some(word) = words.next() {
+        if word.starts_with("--") {
+            let value = value_of(word, words, &CONTEXT_OPTIONS, "context")?;
+            once(&mut root, word, PathBuf::from(value))?;
+        } else {
+            paths.push(repository_path(word)?);
+        }
+    }
+    Ok(Command::Context {
+        root: root.unwrap_or_else(|| PathBuf::from(CURRENT_DIRECTORY)),
+        paths: AtLeastOne::from_vec(paths)
+            .ok_or_else(|| "`context` needs at least one path".to_string())?,
+    })
 }
 
 fn ticket<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, String> {
@@ -222,6 +251,11 @@ fn decision_id(text: &str) -> Result<DecisionId, String> {
 
 fn ticket_id(text: &str) -> Result<TicketId, String> {
     TicketId::parse(text).ok_or_else(|| format!("`{text}` is not a ticket id: write `T-0000`"))
+}
+
+fn repository_path(text: &str) -> Result<RepositoryPath, String> {
+    RepositoryPath::parse(text)
+        .map_err(|refusal| format!("`{text}` is not a path in the repository: {refusal}"))
 }
 
 fn ids<T>(text: &str, parse: fn(&str) -> Result<T, String>) -> Result<Vec<T>, String> {
@@ -455,6 +489,45 @@ mod tests {
             ])),
             Err("`--reason` needs a value".to_string())
         );
+    }
+
+    #[test]
+    fn parses_the_paths_to_give_a_context_for() {
+        let Ok(Command::Context { root, paths }) = parse(&words(&[
+            "context",
+            "./src//lib.rs",
+            "--root",
+            "/repo",
+            "docs",
+        ])) else {
+            panic!("not a context command");
+        };
+        assert_eq!(root, PathBuf::from("/repo"));
+        let paths: Vec<&str> = paths.as_slice().iter().map(|path| path.as_str()).collect();
+        assert_eq!(paths, ["src/lib.rs", "docs"]);
+    }
+
+    #[test]
+    fn refuses_a_context_command_without_a_readable_path() {
+        assert_eq!(
+            parse(&words(&["context"])),
+            Err("`context` needs at least one path".to_string())
+        );
+        assert_eq!(
+            parse(&words(&["context", "../outside.rs"])),
+            Err(
+                "`../outside.rs` is not a path in the repository: it leaves the repository through `..`"
+                    .to_string()
+            )
+        );
+        for wrong in [
+            &["context", "a.rs", "--root"][..],
+            &["context", "a.rs", "--fast", "x"],
+            &["context", "a.rs", "--root", "/a", "--root", "/b"],
+            &["context", "/etc/passwd"],
+        ] {
+            assert!(parse(&words(wrong)).is_err(), "{wrong:?}");
+        }
     }
 
     #[test]

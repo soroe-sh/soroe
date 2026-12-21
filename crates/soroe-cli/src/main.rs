@@ -44,6 +44,10 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
         Command::Check(root) => presentation::check(&report_on(root)?),
         Command::Gates(root) => presentation::gates(&report_on(root)?),
         Command::Board(root) => presentation::board(&report_on(root)?),
+        Command::Context { root, paths } => presentation::contexts(application::contexts_of(
+            &KnowledgeFiles::at(root),
+            paths.as_slice(),
+        ))?,
         Command::Intent => presentation::intent(&application::check_intent_record(&StandardInput)?),
         Command::NewTicket { root, draft } => {
             let files = KnowledgeFiles::at(root);

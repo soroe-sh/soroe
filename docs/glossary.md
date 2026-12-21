@@ -9,6 +9,8 @@ One meaning per term, used the same way in the code and in the documents.
 | Knowledge | What a team wants its people and agents to act on: preferences, facts, procedures, decisions |
 | Scope | The area where a piece of knowledge applies, with its owners and its paths in the repository |
 | Owner | A person with authority to validate knowledge in a scope |
+| Path pattern | One entry of the `paths` of a scope, such as `crates/**/*.rs`, in the syntax that `docs/README.md` states |
+| Context | For a path in the repository, the scopes it belongs to, from the most specific, and the decisions in force in each. Not to be confused with a bounded context, which is a kind of scope |
 | Decision | A choice validated by the authority of a scope, with a rationale and, where possible, a form that can be checked |
 | Origin | Where a piece of knowledge comes from: stated by a person, observed in practice, or inferred by an agent |
 | Candidate | Captured knowledge, waiting for review |

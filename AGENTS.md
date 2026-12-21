@@ -7,7 +7,7 @@ This file is the entry point for every harness, and the only one: there is no `C
 ## Before you change anything
 
 1. Read the decisions in `docs/decisions/`. An `accepted` decision binds you. A `proposed` one applies until an owner of its scope rules on it.
-2. Find who has authority over the files you touch in `docs/scopes/`.
+2. Find who has authority over the files you touch in `docs/scopes/`. `cargo run --package soroe-cli -- context <path>` lists the decisions in force for a file and the scopes it belongs to.
 3. When two sources disagree, `docs/README.md` says which one rules.
 
 ## Gates
