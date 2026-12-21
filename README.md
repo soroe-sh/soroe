@@ -57,4 +57,4 @@ soroe is its own first client: this repository follows the conventions that soro
 
 ## Licence
 
-No licence has been chosen yet. Until one is, the code is published for reading only.
+soroe is under the [MIT licence](LICENSE).

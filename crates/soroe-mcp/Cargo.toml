@@ -4,6 +4,7 @@ description = "Model Context Protocol server of soroe: serves the knowledge of a
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]
