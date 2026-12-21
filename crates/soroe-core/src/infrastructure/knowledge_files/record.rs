@@ -224,7 +224,7 @@ impl Record for Ticket {
             }
         };
         let title = fields.scalar("title");
-        let status = fields.one_of("status", TicketStatus::parse, TicketStatus::CHOICES);
+        let status = fields.one_of("status", TicketStatus::parse, &TicketStatus::choices());
         let scope = fields.scalar("scope").and_then(|text| {
             fields.scope_id("scope", &text, |text| format!("`{text}` is not a scope"))
         });
