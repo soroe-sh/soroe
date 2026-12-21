@@ -98,7 +98,7 @@ const EVERY_COMMAND: [&[&str]; 5] = [&[], &["check"], &["gates"], &["board"], &[
 
 #[test]
 fn every_command_answers_help_on_standard_output() {
-    for command in EVERY_COMMAND {
+    for command in EVERY_COMMAND.iter() {
         for flag in ["--help", "-h"] {
             let mut arguments = command.to_vec();
             arguments.push(flag);

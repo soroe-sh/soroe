@@ -226,6 +226,7 @@ mod tests {
         fn holds_knowledge(&self, directory: &Path) -> bool {
             self.knowledge.iter().any(|known| known == directory)
         }
+
         fn kind_of(&self, path: &Path) -> PathKind {
             self.kinds.get(path).copied().unwrap_or(PathKind::Directory)
         }

@@ -87,7 +87,6 @@ impl Lab {
             .env("GIT_COMMITTER_EMAIL", "ana@example.com")
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
-            .env_remove("SOROE_SESSION")
             .stdin(Stdio::null());
         command
     }

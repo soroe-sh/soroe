@@ -275,7 +275,7 @@ mod tests {
                 .try_fold(&tree, |node, name| node.find_subcommand(name))
         };
         let node = find(&[INTENT]);
-        assert!(node.is_some_and(|node| !takes_a_root(node)));
+        assert!(node.is_some_and(|node| !takes_a_root(node)), "{INTENT}");
         for path in [&[CHECK][..], &[GATES], &[BOARD]] {
             let node = find(path);
             assert!(node.is_some_and(takes_a_root), "{path:?}");
