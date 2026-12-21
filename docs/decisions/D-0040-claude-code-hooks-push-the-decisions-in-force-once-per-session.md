@@ -13,7 +13,7 @@ date: 2026-12-21
 
 soroe pushes the decisions in force for a file into Claude Code when the agent edits it. A `PostToolUse` hook on `Edit|Write`, installed by `soroe hook install claude-code` into `.claude/settings.json`, hands the agent the decisions in force for the edited file.
 
-Each decision is given once per session, agent and repository. Only what was actually shown counts as given: a decision whose text did not fit this time comes with a later edit. A decision whose text can never fit, whatever the file edited, is given by its id, its title and where to read it, and counts as given. A delivery stays within 9,000 UTF-16 code units, under the cap of 10,000 characters that Claude Code puts on the context a hook adds.
+Each decision is given once per session, agent and repository, and again when its title, its status or the text of its `## Decision` section changed since. Only what was actually shown counts as given: a decision whose text did not fit this time comes with a later edit. A decision whose text can never fit, whatever the file edited, is given by its id, its title and where to read it, and counts as given. A delivery stays within 9,000 UTF-16 code units, under the cap of 10,000 characters that Claude Code puts on the context a hook adds.
 
 A problem in the knowledge stops every delivery in that repository until the knowledge holds together again, and the agent is told of it once.
 
