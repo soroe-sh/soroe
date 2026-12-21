@@ -221,6 +221,59 @@ fn a_revision_that_git_cannot_read_stops_the_review_with_2() {
 }
 
 #[test]
+fn a_change_that_repairs_the_main_branch_passes_and_names_what_was_not_compared() {
+    const TWIN: &str = "docs/decisions/D-0001-refunds-in-full.md";
+    const BROKEN_GATE: &str = "docs/gates/refunds.md";
+    let repository = Repository::new("repairs", "sha256");
+    repository.write(TWIN, &decision("D-0001", "", "Refunds are in full."));
+    repository.write(BROKEN_GATE, "# Refunds\n");
+    repository.write("docs/decisions/notes.md", "# Notes\n");
+    repository.write("docs/decisions/.hidden.md", "# Hidden\n");
+    repository.commit("Merge two decisions with one id");
+    let base = on_a_branch(&repository);
+    for path in [TWIN, BROKEN_GATE, "docs/decisions/notes.md"] {
+        fs::remove_file(repository.root.join(path)).unwrap();
+    }
+    repository.write(FRESH, &decision("D-0002", "", "Refunds are in full."));
+    let output = repository.amendments(&base, NAMING_NONE);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let said = stdout(&output);
+    assert!(
+        said.contains("amends no decision of the main branch"),
+        "{said}"
+    );
+    for expected in [
+        format!("not compared: {CENTS} at main: the id `D-0001` is used by another file too"),
+        format!("not compared: {TWIN} at main: the id `D-0001` is used by another file too"),
+        "not compared: docs/decisions/notes.md at main: line 1: ".to_string(),
+        format!("not compared: {BROKEN_GATE} at main: line 1: "),
+    ] {
+        assert!(said.contains(&expected), "{expected}\n{said}");
+    }
+    assert!(!said.contains(".hidden.md"), "{said}");
+}
+
+#[test]
+fn a_broken_file_on_main_hides_no_amendment_of_another_decision() {
+    let repository = Repository::new("broken-beside", "sha256");
+    repository.write("docs/decisions/notes.md", "# Notes\n");
+    repository.commit("Break the knowledge");
+    let base = on_a_branch(&repository);
+    let unrepaired = repository.amendments(&base, NAMING_NONE);
+    assert_eq!(unrepaired.status.code(), Some(1), "{unrepaired:?}");
+    fs::remove_file(repository.root.join("docs/decisions/notes.md")).unwrap();
+    repository.write(CENTS, &decision("D-0001", "", "Amounts are in mills."));
+    let output = repository.amendments(&base, NAMING_NONE);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let said = stdout(&output);
+    assert!(said.contains("record the day of the amendment"), "{said}");
+    assert!(
+        said.contains("not compared: docs/decisions/notes.md at main"),
+        "{said}"
+    );
+}
+
+#[test]
 fn a_revision_that_git_could_read_as_an_option_stops_the_review_with_2() {
     let repository = Repository::new("option", "sha256");
     on_a_branch(&repository);
