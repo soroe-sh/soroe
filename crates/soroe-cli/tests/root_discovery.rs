@@ -1,6 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -488,6 +487,8 @@ fn the_hooks_are_installed_at_the_root_from_a_subdirectory() {
 #[cfg(unix)]
 #[test]
 fn a_commit_from_a_subdirectory_is_marked_by_the_git_hook() {
+    use std::ffi::OsString;
+
     let lab = Lab::new("commit");
     let root = lab.committed_repository("repo");
     let inside = root.join("src/core");
