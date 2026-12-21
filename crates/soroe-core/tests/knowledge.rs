@@ -649,3 +649,24 @@ fn a_decision_keeps_the_text_of_its_three_sections() {
     assert_eq!(decision.text.why, "Floats round.");
     assert_eq!(decision.text.check, "```rust\n## not a heading\n```");
 }
+
+#[test]
+fn a_ticket_keeps_its_goal_and_its_conditions() {
+    let repo = Repo::valid("ticket-text");
+    repo.write(
+        TICKET_REFUND,
+        "---\nid: T-0001\ntitle: Refunds\nstatus: todo\nscope: billing\ndate: 2026-12-21\n---\n\n# T-0001: Refunds\n\n## Goal\n\nRefund a payment.\n\nIn cents.\n\n## Done when\n\n- A refund is written\n  in cents.\n- It is checked.\n",
+    );
+    let report = repo.check();
+    assert!(report.is_clean(), "{:#?}", report.findings);
+    let ticket = report
+        .knowledge
+        .tickets()
+        .find(|ticket| ticket.id.as_str() == "T-0001")
+        .unwrap();
+    assert_eq!(ticket.text.goal, "Refund a payment.\n\nIn cents.");
+    assert_eq!(
+        ticket.text.done_when,
+        ["A refund is written in cents.", "It is checked."]
+    );
+}

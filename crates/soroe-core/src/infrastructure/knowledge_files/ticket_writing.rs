@@ -111,6 +111,7 @@ mod tests {
 
     use super::*;
     use crate::application::check;
+    use crate::domain::TicketText;
     use crate::domain::{AtLeastOne, Day, ScopeId, TextLine, TicketStatus};
 
     struct Scratch(PathBuf);
@@ -164,6 +165,7 @@ mod tests {
                 decisions: Vec::new(),
                 after: Vec::new(),
                 abandoned_for: Vec::new(),
+                text: TicketText::default(),
             },
             goal: line("A goal."),
             done_when: AtLeastOne::from_vec(vec![line("A condition.")]).unwrap(),

@@ -3,14 +3,17 @@ use super::fields::Fields;
 use crate::domain::{
     AlreadyKnown, AtLeastOne, Decision, DecisionId, DecisionText, Gate, GateId, Knowledge, Origin,
     PathPattern, Proof, Reference, Scope, ScopeId, Status, TextLine, Ticket, TicketId,
-    TicketStatus,
+    TicketStatus, TicketText,
 };
 
 const DECISION: &str = "## Decision";
 const WHY: &str = "## Why";
 const CHECK: &str = "## Check";
 const DECISION_SECTIONS: [&str; 3] = [DECISION, WHY, CHECK];
-const TICKET_SECTIONS: [&str; 2] = ["## Goal", "## Done when"];
+const GOAL: &str = "## Goal";
+const DONE_WHEN: &str = "## Done when";
+const TICKET_SECTIONS: [&str; 2] = [GOAL, DONE_WHEN];
+const BULLET_MARKERS: [&str; 3] = ["- ", "* ", "+ "];
 const WHY_ABANDONED: &str = "## Why abandoned";
 const ABANDONED_TICKET_SECTIONS: [&str; 1] = [WHY_ABANDONED];
 const LENGTH_OF_A_NUMBERED_ID: usize = 6;
@@ -237,6 +240,10 @@ impl Record for Ticket {
         if status == Some(TicketStatus::Abandoned) {
             fields.require_written_sections(&ABANDONED_TICKET_SECTIONS);
         }
+        let text = TicketText {
+            goal: fields.text_under(GOAL),
+            done_when: conditions_in(&fields.lines_under(DONE_WHEN)),
+        };
         let abandoned_for = fields
             .lines_under(WHY_ABANDONED)
             .into_iter()
@@ -252,6 +259,7 @@ impl Record for Ticket {
             decisions: decisions?,
             after: after?,
             abandoned_for,
+            text,
         })
     }
 
@@ -262,6 +270,24 @@ impl Record for Ticket {
     fn join(self, knowledge: &mut Knowledge) -> Result<(), AlreadyKnown> {
         knowledge.add_ticket(self)
     }
+}
+
+fn conditions_in(lines: &[&str]) -> Vec<String> {
+    let mut conditions: Vec<String> = Vec::new();
+    for line in lines {
+        let bullet = BULLET_MARKERS
+            .iter()
+            .find_map(|marker| line.strip_prefix(marker));
+        match (bullet, conditions.last_mut()) {
+            (Some(condition), _) => conditions.push(condition.trim().to_string()),
+            (None, Some(previous)) => {
+                previous.push(' ');
+                previous.push_str(line);
+            }
+            (None, None) => conditions.push((*line).to_string()),
+        }
+    }
+    conditions
 }
 
 fn decision_id_announced_by(stem: &str) -> Option<DecisionId> {
@@ -305,6 +331,25 @@ mod tests {
         ] {
             assert_eq!(decision_id_announced_by(stem), None, "{stem}");
         }
+    }
+
+    #[test]
+    fn each_bullet_is_a_condition_and_a_line_without_one_continues_it() {
+        assert_eq!(
+            conditions_in(&[
+                "- One command serves a page",
+                "on the local machine.",
+                "* It writes nothing.",
+                "+ It reads through the core.",
+            ]),
+            [
+                "One command serves a page on the local machine.",
+                "It writes nothing.",
+                "It reads through the core.",
+            ]
+        );
+        assert_eq!(conditions_in(&["A sentence alone."]), ["A sentence alone."]);
+        assert!(conditions_in(&[]).is_empty());
     }
 
     #[test]

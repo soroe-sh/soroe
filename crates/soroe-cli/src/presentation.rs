@@ -299,7 +299,7 @@ mod tests {
     use super::*;
     use soroe_core::domain::{
         AtLeastOne, ContextScope, Day, Decision, DecisionId, DecisionText, IntentSection, Origin,
-        PathPattern, RepositoryPath, Scope, ScopeId, Status, TicketId,
+        PathPattern, RepositoryPath, Scope, ScopeId, Status, TicketId, TicketText,
     };
 
     fn ticket(id: &str, title: &str) -> Ticket {
@@ -312,6 +312,7 @@ mod tests {
             decisions: Vec::new(),
             after: Vec::new(),
             abandoned_for: Vec::new(),
+            text: TicketText::default(),
         }
     }
 

@@ -118,6 +118,28 @@ impl Knowledge {
             .collect()
     }
 
+    pub fn is_in_force_without_gate(&self, decision: &Decision) -> bool {
+        decision.is_in_force() && self.gates_enforcing(&decision.id).is_empty()
+    }
+
+    pub fn gates_enforcing(&self, decision: &DecisionId) -> Vec<&Gate> {
+        self.gates()
+            .filter(|gate| gate.enforces.as_slice().contains(decision))
+            .collect()
+    }
+
+    pub fn decisions_replacing(&self, decision: &DecisionId) -> Vec<&Decision> {
+        self.decisions()
+            .filter(|later| later.replaces.contains(decision))
+            .collect()
+    }
+
+    pub fn decisions_in_force_in(&self, scope: &ScopeId) -> Vec<&Decision> {
+        self.decisions()
+            .filter(|decision| &decision.scope == scope && decision.is_in_force())
+            .collect()
+    }
+
     pub fn gates_never_seen_failing(&self) -> Vec<&Gate> {
         self.gates()
             .filter(|gate| !gate.was_seen_failing())
@@ -135,5 +157,112 @@ where
             free.insert(item);
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{AtLeastOne, Day, DecisionText, Origin, Proof, Status};
+
+    fn decision(id: &str, status: Status, scope: &str, replaces: &[&str]) -> Decision {
+        Decision {
+            id: DecisionId::parse(id).unwrap(),
+            title: id.to_string(),
+            status,
+            scope: ScopeId::parse(scope).unwrap(),
+            origin: Origin::Stated,
+            date: Day::parse("2026-12-21").unwrap(),
+            replaces: replaces
+                .iter()
+                .map(|id| DecisionId::parse(id).unwrap())
+                .collect(),
+            text: DecisionText::default(),
+        }
+    }
+
+    fn gate(id: &str, enforces: &[&str]) -> Gate {
+        Gate {
+            id: GateId::parse(id).unwrap(),
+            title: id.to_string(),
+            enforces: AtLeastOne::from_vec(
+                enforces
+                    .iter()
+                    .map(|id| DecisionId::parse(id).unwrap())
+                    .collect(),
+            )
+            .unwrap(),
+            command: "cargo test".to_string(),
+            proven: Proof::Never,
+        }
+    }
+
+    fn knowledge() -> Knowledge {
+        let mut knowledge = Knowledge::default();
+        for decision in [
+            decision("D-0001", Status::Replaced, "billing", &[]),
+            decision("D-0002", Status::Accepted, "billing", &["D-0001"]),
+            decision("D-0003", Status::Proposed, "cross-cutting", &["D-0001"]),
+            decision("D-0004", Status::Rejected, "billing", &[]),
+        ] {
+            knowledge.add_decision(decision).unwrap();
+        }
+        knowledge.add_gate(gate("tests", &["D-0002"])).unwrap();
+        knowledge
+            .add_gate(gate("lint", &["D-0002", "D-0004"]))
+            .unwrap();
+        knowledge
+    }
+
+    fn ids<'a>(items: impl IntoIterator<Item = &'a Decision>) -> Vec<&'a str> {
+        items
+            .into_iter()
+            .map(|decision| decision.id.as_str())
+            .collect()
+    }
+
+    fn id(text: &str) -> DecisionId {
+        DecisionId::parse(text).unwrap()
+    }
+
+    #[test]
+    fn the_gates_enforcing_a_decision_come_in_id_order() {
+        let knowledge = knowledge();
+        let gates: Vec<&str> = knowledge
+            .gates_enforcing(&id("D-0002"))
+            .into_iter()
+            .map(|gate| gate.id.as_str())
+            .collect();
+        assert_eq!(gates, ["lint", "tests"]);
+        assert!(knowledge.gates_enforcing(&id("D-0003")).is_empty());
+    }
+
+    #[test]
+    fn a_decision_in_force_that_no_gate_enforces_is_marked() {
+        let knowledge = knowledge();
+        let marked: Vec<&str> = ids(knowledge
+            .decisions()
+            .filter(|decision| knowledge.is_in_force_without_gate(decision)));
+        assert_eq!(marked, ["D-0003"]);
+        assert_eq!(marked, ids(knowledge.decisions_without_gate()));
+    }
+
+    #[test]
+    fn the_decisions_replacing_one_are_those_that_list_it() {
+        let knowledge = knowledge();
+        assert_eq!(
+            ids(knowledge.decisions_replacing(&id("D-0001"))),
+            ["D-0002", "D-0003"]
+        );
+        assert!(knowledge.decisions_replacing(&id("D-0002")).is_empty());
+    }
+
+    #[test]
+    fn the_decisions_in_force_in_a_scope_leave_out_the_replaced_and_the_rejected() {
+        let knowledge = knowledge();
+        assert_eq!(
+            ids(knowledge.decisions_in_force_in(&ScopeId::parse("billing").unwrap())),
+            ["D-0002"]
+        );
     }
 }

@@ -146,6 +146,7 @@ mod tests {
 
     use super::*;
     use crate::application::Reading;
+    use crate::domain::TicketText;
     use crate::domain::{AtLeastOne, Scope, ScopeId, Ticket};
 
     struct FixedDay;
@@ -160,7 +161,7 @@ mod tests {
     enum Step {
         Began,
         Read,
-        Created(NewTicket),
+        Created(Box<NewTicket>),
         Changed(TicketId, StatusEdit),
         Ended,
     }
@@ -234,7 +235,7 @@ mod tests {
 
     impl ExclusiveSession for Held<'_> {
         fn create(&self, ticket: &NewTicket) -> Result<PathBuf, WriteFailure> {
-            self.0.note(Step::Created(ticket.clone()));
+            self.0.note(Step::Created(Box::new(ticket.clone())));
             Ok(PathBuf::from(format!("tickets/{}.md", ticket.ticket.id)))
         }
 
@@ -276,6 +277,7 @@ mod tests {
                 decisions: Vec::new(),
                 after: Vec::new(),
                 abandoned_for: Vec::new(),
+                text: TicketText::default(),
             })
             .unwrap();
         reading
@@ -304,6 +306,7 @@ mod tests {
                 decisions: Vec::new(),
                 after: Vec::new(),
                 abandoned_for: vec![line("Superseded.")],
+                text: TicketText::default(),
             })
             .unwrap();
         reading

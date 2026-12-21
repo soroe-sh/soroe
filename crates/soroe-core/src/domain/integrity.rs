@@ -287,6 +287,7 @@ fn a_ticket_comes_after_other_tickets(knowledge: &Knowledge) -> Vec<Violation> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::TicketText;
     use crate::domain::{
         AtLeastOne, Day, DecisionText, Gate, GateId, Origin, Proof, Scope, Ticket, TicketId,
         TicketStatus,
@@ -349,6 +350,7 @@ mod tests {
                 .map(|earlier| TicketId::parse(earlier).unwrap())
                 .collect(),
             abandoned_for: Vec::new(),
+            text: TicketText::default(),
         }
     }
 

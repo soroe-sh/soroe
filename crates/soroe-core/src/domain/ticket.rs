@@ -73,6 +73,12 @@ impl TryFrom<&str> for TicketStatus {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TicketText {
+    pub goal: String,
+    pub done_when: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
     pub id: TicketId,
@@ -83,6 +89,7 @@ pub struct Ticket {
     pub decisions: Vec<DecisionId>,
     pub after: Vec<TicketId>,
     pub abandoned_for: Vec<TextLine>,
+    pub text: TicketText,
 }
 
 #[cfg(test)]
