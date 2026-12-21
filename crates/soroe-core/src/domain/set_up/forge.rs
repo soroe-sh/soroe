@@ -35,7 +35,7 @@ impl fmt::Display for UnknownForge {
         let names: Vec<&str> = Forge::ALL.iter().map(|forge| forge.name()).collect();
         write!(
             f,
-            "`{}` is not a forge soroe supports: write {}",
+            "`{}` is not a forge soroe supports yet: write {}",
             self.0,
             names.join(" or ")
         )
@@ -142,7 +142,7 @@ mod tests {
         assert_eq!(Forge::parse("github"), Ok(Forge::GitHub));
         assert_eq!(
             Forge::parse("gitlab").unwrap_err().to_string(),
-            "`gitlab` is not a forge soroe supports: write github"
+            "`gitlab` is not a forge soroe supports yet: write github"
         );
     }
 }

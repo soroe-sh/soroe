@@ -416,7 +416,7 @@ fn problems(report: &Report) -> Option<Outcome> {
     (!report.is_clean()).then(|| problems_in(&report.findings))
 }
 
-fn problems_in(findings: &[Finding]) -> Outcome {
+pub fn problems_in(findings: &[Finding]) -> Outcome {
     let mut text = String::new();
     for finding in findings {
         let _ = writeln!(text, "{finding}");

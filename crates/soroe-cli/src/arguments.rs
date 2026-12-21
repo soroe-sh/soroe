@@ -5,7 +5,8 @@ use clap::error::ErrorKind;
 use clap::{ArgMatches, Error};
 use soroe_core::application::Revisions;
 use soroe_core::domain::{
-    AtLeastOne, DecisionId, Revision, ScopeId, TextLine, TicketDraft, TicketId, TicketStatus,
+    AtLeastOne, DecisionId, Forge, Harness, Owner, Revision, ScopeId, SetUpRequest, TextLine,
+    TicketDraft, TicketId, TicketStatus,
 };
 
 use crate::grammar::{self, *};
@@ -22,6 +23,11 @@ pub type NamedRoot = Option<PathBuf>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
+    Init {
+        root: NamedRoot,
+        request: SetUpRequest,
+        dry_run: bool,
+    },
     Check(NamedRoot),
     Gates(NamedRoot),
     Board(NamedRoot),
@@ -146,6 +152,7 @@ fn parse_command(words: &[String]) -> Result<Command, Error> {
     let arguments = std::iter::once(NAME.to_string()).chain(options_before_the_paths(words));
     let matches = grammar::command().try_get_matches_from(arguments)?;
     match matches.subcommand() {
+        Some((INIT, found)) => init(found),
         Some((CHECK, found)) => Ok(Command::Check(root(found)?)),
         Some((GATES, found)) => Ok(Command::Gates(root(found)?)),
         Some((BOARD, found)) => Ok(Command::Board(root(found)?)),
@@ -165,6 +172,27 @@ fn defect(what: &str) -> Error {
         ErrorKind::InvalidValue,
         format!("this is a defect of soroe, not a mistake of yours: {what}\n"),
     )
+}
+
+fn init(found: &ArgMatches) -> Result<Command, Error> {
+    let mut harnesses = many::<Harness>(found, HARNESS)?;
+    harnesses.sort();
+    harnesses.dedup();
+    let mut owners = Vec::new();
+    for owner in many::<Owner>(found, OWNER)? {
+        if !owners.contains(&owner) {
+            owners.push(owner);
+        }
+    }
+    Ok(Command::Init {
+        root: root(found)?,
+        request: SetUpRequest {
+            owners,
+            harnesses,
+            forge: optional::<Forge>(found, FORGE)?,
+        },
+        dry_run: found.get_flag(DRY_RUN),
+    })
 }
 
 fn ui(found: &ArgMatches) -> Result<Command, Error> {
@@ -382,6 +410,68 @@ mod tests {
             Ok(Command::Mcp(Some(PathBuf::from("/repo"))))
         );
         refused_naming(&["mcp", "--stdio"], "--stdio");
+    }
+
+    #[test]
+    fn parses_the_init_command() {
+        assert_eq!(
+            parse(&words(&["init"])),
+            Ok(Command::Init {
+                root: None,
+                request: SetUpRequest::default(),
+                dry_run: false
+            })
+        );
+        assert_eq!(
+            parse(&words(&[
+                "init",
+                "--owner",
+                "ana",
+                "--owner",
+                "acme/core",
+                "--owner",
+                "ana",
+                "--harness",
+                "claude-code",
+                "--forge",
+                "github",
+                "--dry-run",
+                "--root",
+                "/repo"
+            ])),
+            Ok(Command::Init {
+                root: Some(PathBuf::from("/repo")),
+                request: SetUpRequest {
+                    owners: vec![
+                        Owner::parse("ana").unwrap(),
+                        Owner::parse("acme/core").unwrap()
+                    ],
+                    harnesses: vec![Harness::ClaudeCode],
+                    forge: Some(Forge::GitHub),
+                },
+                dry_run: true
+            })
+        );
+        refused_naming(
+            &["init", "--owner", "@ana"],
+            "`@ana` is not an owner: write the login without `@`, as `ana`",
+        );
+        refused_naming(
+            &["init", "--harness", "codex"],
+            "`codex` is not a harness soroe has a hook for: write claude-code",
+        );
+        refused_naming(
+            &["init", "--forge", "gitlab"],
+            "`gitlab` is not a forge soroe supports yet: write github",
+        );
+        refused_naming(
+            &["init", "--owner", "--dry-run"],
+            "is the name of an option",
+        );
+        refused_naming(
+            &["init", "--forge", "github", "--forge", "github"],
+            "--forge",
+        );
     }
 
     #[test]

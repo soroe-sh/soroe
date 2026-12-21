@@ -1,0 +1,304 @@
+use std::fmt::Write as _;
+use std::path::Path;
+
+use soroe_core::application::{
+    Done, HooksDirectory, PlannedSetUp, SetUpDone, SetUpNotPossible, SourceUnavailable,
+};
+use soroe_core::domain::{
+    ForgeOfOrigin, HookPlan, HookRefusal, Item, KNOWLEDGE_FOLDERS, LeftOut, Outcome as Planned,
+    SET_ASIDE_HOOK, SOROE_INSTALL, SetUpRefusal,
+};
+use soroe_hooks::claude_code::{PROJECT_FOLDER, SETTINGS_FILE};
+
+use crate::presentation::{Outcome, problems_in};
+
+const NAME: &str = "soroe init";
+const WRITTEN: &str = "written";
+const WOULD_WRITE: &str = "would write";
+const KEPT: &str = "kept";
+const LEFT_OUT: &str = "left out";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    DryRun,
+    Done,
+}
+
+pub fn planned(root: &Path, planned: &PlannedSetUp) -> Outcome {
+    let lines: Vec<(Item, Line)> = planned
+        .plan
+        .steps
+        .iter()
+        .map(|step| {
+            let line = match &step.outcome {
+                Planned::Write => Line::Write,
+                Planned::Keep => Line::Kept,
+                Planned::LeaveOut(left_out) => Line::LeftOut(left_out.clone()),
+            };
+            (step.item, line)
+        })
+        .collect();
+    Outcome {
+        text: report(root, planned, &lines, Mode::DryRun),
+        ok: true,
+    }
+}
+
+pub fn done(root: &Path, done: SetUpDone) -> Result<Outcome, SourceUnavailable> {
+    let lines: Vec<(Item, Line)> = done
+        .steps
+        .iter()
+        .map(|step| {
+            let line = match &step.done {
+                Done::Written => Line::Write,
+                Done::Kept => Line::Kept,
+                Done::AppearedMeanwhile => Line::AppearedMeanwhile,
+                Done::LeftOut(left_out) => Line::LeftOut(left_out.clone()),
+            };
+            (step.item, line)
+        })
+        .collect();
+    let text = report(root, &done.planned, &lines, Mode::Done);
+    match done.failure {
+        None => Ok(Outcome { text, ok: true }),
+        Some(failure) => Err(SourceUnavailable(format!(
+            "{NAME} stopped at {}: {}. What it did before that:\n{}",
+            shown_item(root, &done.planned.hooks_directory, failure.item),
+            failure.error,
+            items_text(root, &done.planned.hooks_directory, &lines, Mode::Done)
+        ))),
+    }
+}
+
+pub fn not_possible(
+    root: &Path,
+    not_possible: SetUpNotPossible,
+) -> Result<Outcome, SourceUnavailable> {
+    let root_shown = root.display();
+    Err(SourceUnavailable(match not_possible {
+        SetUpNotPossible::KnowledgeHasProblems(findings) => {
+            let mut outcome = problems_in(&findings);
+            outcome.text.push_str(&format!(
+                "{NAME}: the knowledge already in {root_shown} has problems, and soroe writes only into knowledge that holds together (D-0033). Nothing was written. Correct them and run `soroe init` again.\n"
+            ));
+            return Ok(outcome);
+        }
+        SetUpNotPossible::Refused(SetUpRefusal::OwnerNeeded) => format!(
+            "{root_shown} holds no scope yet, so soroe init would write the scope `cross-cutting` over every path, and a scope needs at least one owner, who validates the knowledge in it. soroe cannot guess an owner. Name each with `--owner`, as a forge login, for instance `soroe init --owner ana --owner acme/core`. Nothing was written"
+        ),
+        SetUpNotPossible::Refused(SetUpRefusal::NotAFolder(path)) => format!(
+            "{path} is in {root_shown} and is not a folder, or a folder on its way is a file, so soroe cannot set up the knowledge there. Nothing was written. Move it away and run `soroe init` again"
+        ),
+        SetUpNotPossible::Refused(SetUpRefusal::NotAFile(path)) => format!(
+            "{path} is in {root_shown} and is not a file, or a folder on its way is a file, so soroe neither keeps it nor writes it. Nothing was written. Move it away and run `soroe init` again"
+        ),
+        SetUpNotPossible::Knowledge(error) => format!("{error}. Nothing was written"),
+        SetUpNotPossible::Git(error) => format!(
+            "{error}. soroe init needs git to find where the hooks go and which forge `origin` is on. Nothing was written"
+        ),
+        SetUpNotPossible::HookFiles { error, .. } => format!("{error}. Nothing was written"),
+        SetUpNotPossible::Tree(error) => format!("{error}. Nothing was written"),
+    }))
+}
+
+pub fn not_a_working_tree(directory: &Path) -> SourceUnavailable {
+    SourceUnavailable(format!(
+        "{} is not in the working tree of a git repository. soroe init sets up a git repository and never runs git for you: run `git init` first, then `soroe init` again. Nothing was written",
+        directory.display()
+    ))
+}
+
+pub fn below_the_top(named: &Path, top: &Path) -> SourceUnavailable {
+    SourceUnavailable(format!(
+        "`--root` names {}, a directory inside the repository at {}, and soroe init sets up the top of a working tree. Name it with `--root {}`, or leave `--root` out. Nothing was written",
+        named.display(),
+        top.display(),
+        top.display()
+    ))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Line {
+    Write,
+    Kept,
+    AppearedMeanwhile,
+    LeftOut(LeftOut),
+}
+
+fn report(root: &Path, planned: &PlannedSetUp, lines: &[(Item, Line)], mode: Mode) -> String {
+    let hooks = &planned.hooks_directory;
+    let mut text = format!("{NAME}: {}\n", root.display());
+    text.push_str(&items_text(root, hooks, lines, mode));
+    let written = |item: &Item| {
+        lines
+            .iter()
+            .any(|(listed, line)| listed == item && *line == Line::Write)
+    };
+    let present = |item: &Item| {
+        lines
+            .iter()
+            .any(|(listed, line)| listed == item && matches!(line, Line::Write | Line::Kept))
+    };
+    let mut notes = Vec::new();
+    if !planned.plan.unused_owners.is_empty() {
+        let owners: Vec<String> = planned
+            .plan
+            .unused_owners
+            .iter()
+            .map(|owner| format!("`--owner {owner}`"))
+            .collect();
+        notes.push(format!(
+            "Unused: {}. docs/scopes already holds a scope, so no scope was written and no owner was applied. Owners are changed in the `owners` key of a scope.",
+            owners.join(", ")
+        ));
+    }
+    if KNOWLEDGE_FOLDERS
+        .iter()
+        .any(|folder| written(&Item::KnowledgeFolder(folder)))
+    {
+        notes.push(
+            "Git keeps no empty folder, so a clone has only the folders that hold a file. soroe reads an absent docs/decisions, docs/gates or docs/tickets as empty wherever docs/scopes holds a scope.".to_string(),
+        );
+    }
+    if written(&Item::Workflow) {
+        notes.push(format!(
+            "The workflow installs soroe with `{SOROE_INSTALL}`. soroe has no release yet, so CI compiles it on each run, which takes a few minutes, until a release exists."
+        ));
+    }
+    if present(&Item::GitHook) {
+        notes.push(
+            "The git hook is local to this clone: git does not share hooks, so every teammate runs `soroe init` or `soroe hook install git` once in their clone.".to_string(),
+        );
+    }
+    if !planned.soroe_on_the_path {
+        notes.push(format!(
+            "`soroe` is not on the PATH, so the hooks do nothing until it is: both run `soroe` from the PATH. Install it with `{SOROE_INSTALL}`."
+        ));
+    }
+    let count = lines
+        .iter()
+        .filter(|(_, line)| *line == Line::Write)
+        .count();
+    notes.push(match (mode, count) {
+        (Mode::DryRun, 0) => {
+            "Dry run: nothing would be written, the repository already holds what soroe init gives."
+                .to_string()
+        }
+        (Mode::DryRun, count) => format!(
+            "Dry run: nothing was written. {count} item{} would be written.",
+            plural(count)
+        ),
+        (Mode::Done, 0) => {
+            "Nothing was written: the repository already holds what soroe init gives.".to_string()
+        }
+        (Mode::Done, count) => format!(
+            "Wrote {count} item{}. Commit the files, so that every clone gets them.",
+            plural(count)
+        ),
+    });
+    for note in notes {
+        let _ = write!(text, "\n{note}\n");
+    }
+    text
+}
+
+fn plural(count: usize) -> &'static str {
+    if count == 1 { "" } else { "s" }
+}
+
+fn items_text(root: &Path, hooks: &HooksDirectory, lines: &[(Item, Line)], mode: Mode) -> String {
+    let mut text = String::new();
+    for (item, line) in lines {
+        let path = shown_item(root, hooks, *item);
+        let _ = match line {
+            Line::Write => writeln!(
+                text,
+                "  {:<12}{path}",
+                if mode == Mode::DryRun {
+                    WOULD_WRITE
+                } else {
+                    WRITTEN
+                }
+            ),
+            Line::Kept => writeln!(text, "  {KEPT:<12}{path}: already there, left as it is"),
+            Line::AppearedMeanwhile => writeln!(
+                text,
+                "  {KEPT:<12}{path}: it appeared while soroe was working, left as it is"
+            ),
+            Line::LeftOut(left_out) => {
+                writeln!(text, "  {LEFT_OUT:<12}{path}: {}", reason(*item, left_out))
+            }
+        };
+    }
+    text
+}
+
+fn shown_item(root: &Path, hooks: &HooksDirectory, item: Item) -> String {
+    match item {
+        Item::KnowledgeFolder(folder) => format!("{folder}/"),
+        Item::GitHook => {
+            let hook = hooks.hook_shown();
+            Path::new(&hook)
+                .strip_prefix(root)
+                .map_or(hook.clone(), |relative| relative.display().to_string())
+        }
+        Item::HarnessHook(_) => SETTINGS_FILE.to_string(),
+        Item::FirstScope | Item::AgentsFile | Item::PullRequestTemplate | Item::Workflow => {
+            item.path().unwrap_or_default().to_string()
+        }
+    }
+}
+
+fn reason(item: Item, left_out: &LeftOut) -> String {
+    match left_out {
+        LeftOut::AnotherScopeIsThere => {
+            "docs/scopes already holds a scope, so the repository needs no first one".to_string()
+        }
+        LeftOut::NoOrigin => {
+            "there is no `origin` remote, so soroe cannot tell the forge: pass `--forge github` if the repository is on GitHub".to_string()
+        }
+        LeftOut::OriginNotOnGitHub(ForgeOfOrigin::GitLab) => {
+            "the `origin` remote is on GitLab, which soroe does not support yet".to_string()
+        }
+        LeftOut::OriginNotOnGitHub(ForgeOfOrigin::Host(host)) => format!(
+            "the `origin` remote is on {host}, and soroe writes these files for GitHub only: pass `--forge github` if {host} is a GitHub server"
+        ),
+        LeftOut::OriginNotOnGitHub(ForgeOfOrigin::NoHost(url)) => format!(
+            "the `origin` remote, {url}, names no forge: pass `--forge github` if the repository is on GitHub"
+        ),
+        LeftOut::OriginNotOnGitHub(ForgeOfOrigin::GitHub) => {
+            "the `origin` remote is on GitHub".to_string()
+        }
+        LeftOut::HarnessNotFound => match item {
+            Item::HarnessHook(harness) => format!(
+                "the root holds no `{PROJECT_FOLDER}` folder: to install the hook of Claude Code later, run `soroe hook install claude-code`, or `soroe init --harness {}`",
+                harness.name()
+            ),
+            _ => "the harness is not used here".to_string(),
+        },
+        LeftOut::GitHookNeedsItsCommand(HookPlan::SetAsideThenCreate) => format!(
+            "a `prepare-commit-msg` hook that is not soroe's is there, and soroe init changes nothing that exists: `soroe hook install git` keeps it under the name {SET_ASIDE_HOOK} and runs it first"
+        ),
+        LeftOut::GitHookNeedsItsCommand(HookPlan::ReplaceEarlierVersion) => {
+            "it holds the hook of an earlier version of soroe, and soroe init changes nothing that exists: `soroe hook install git` replaces it".to_string()
+        }
+        LeftOut::GitHookNeedsItsCommand(_) => {
+            "an install of the hook stopped half-way: `soroe hook install git` finishes it".to_string()
+        }
+        LeftOut::GitHookRefused(HookRefusal::EditedSoroeHook) => {
+            "it holds an edited copy of the hook of soroe, which soroe leaves alone: `soroe hook install git` says what to do".to_string()
+        }
+        LeftOut::GitHookRefused(HookRefusal::HookIsNotAFile) => {
+            "it is not a file that soroe can read: `soroe hook install git` says what to do".to_string()
+        }
+        LeftOut::GitHookRefused(HookRefusal::SetAsideNameTaken) => format!(
+            "a hook that is not soroe's is there and {SET_ASIDE_HOOK} is taken: `soroe hook install git` says what to do"
+        ),
+        LeftOut::SettingsHoldOtherSettings => {
+            "it holds settings without the hook of soroe, and soroe init changes no file that exists: `soroe hook install claude-code` adds the hook to it".to_string()
+        }
+        LeftOut::SettingsUnusable(why) => format!(
+            "soroe cannot read it as settings of Claude Code ({why}), and leaves it as it is"
+        ),
+    }
+}

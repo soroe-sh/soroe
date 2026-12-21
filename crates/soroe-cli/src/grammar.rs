@@ -3,9 +3,13 @@ use std::path::PathBuf;
 
 use clap::builder::TypedValueParser;
 use clap::{Arg, ArgAction, Command as Node};
-use soroe_core::domain::{DecisionId, Revision, ScopeId, TextLine, TicketId, TicketStatus};
+use soroe_core::domain::{
+    DecisionId, Forge, Harness, Owner, Revision, SOROE_INSTALL, ScopeId, TextLine, TicketId,
+    TicketStatus,
+};
 
 pub const NAME: &str = "soroe";
+pub const INIT: &str = "init";
 pub const CHECK: &str = "check";
 pub const GATES: &str = "gates";
 pub const BOARD: &str = "board";
@@ -37,6 +41,10 @@ pub const TICKET_ID: &str = "ticket-id";
 pub const NEW_STATUS: &str = "new-status";
 pub const REASON: &str = "reason";
 pub const PORT: &str = "port";
+pub const OWNER: &str = "owner";
+pub const HARNESS: &str = "harness";
+pub const FORGE: &str = "forge";
+pub const DRY_RUN: &str = "dry-run";
 
 const ID_SEPARATOR: char = ',';
 const SPACE: char = ' ';
@@ -58,6 +66,32 @@ they never block the agent or the commit. Each command says its own exit codes i
 `--help`.
 
 Run `soroe help <command>` or `soroe <command> --help` for what a command does.";
+
+const INIT_ABOUT: &str = "Set up the repository for soroe, writing only what is missing";
+fn init_long() -> String {
+    format!(
+        "\
+Set up the git repository it runs in for soroe: the folders of knowledge and tickets,
+a first scope `cross-cutting` over every path when there is no scope yet, AGENTS.md,
+and, for GitHub, the pull request template and the workflow .github/workflows/soroe.yml.
+It installs the git hook, and the hook of Claude Code when the root holds `.claude` or
+`--harness claude-code` asks for it. It first plans everything and checks every
+precondition, then writes. It never changes a file that is there, and a second run
+writes nothing. It prints one line per item: written, kept or left out, and why.
+
+The forge is read from the URL of the `origin` remote. A scope needs an owner that soroe
+cannot guess: give `--owner` when there is no scope yet. soroe never runs `git init`.
+The workflow installs soroe with `{SOROE_INSTALL}`, so it compiles soroe on each run
+until soroe has a release. The git hook is local to each clone: every teammate runs
+`soroe init` or `soroe hook install git` once.
+
+Exit codes: 0 when the repository holds what init gives, also when it held it already,
+1 when the knowledge already there has problems, which it prints, and nothing is
+written, 2 when it could not run: not in a git repository, no `--owner` where a scope
+must be written, something in the way of a file or folder, git missing from the PATH or
+a file that cannot be read or written."
+    )
+}
 
 const CHECK_ABOUT: &str = "Check the knowledge files under docs/";
 const CHECK_LONG: &str = "\
@@ -239,6 +273,7 @@ pub fn command() -> Node {
             .about(TOP_LEVEL_ABOUT)
             .after_long_help(TOP_LEVEL_AFTER)
             .subcommand_required(true)
+            .subcommand(init())
             .subcommand(rooted(CHECK, CHECK_ABOUT, CHECK_LONG))
             .subcommand(rooted(GATES, GATES_ABOUT, GATES_LONG))
             .subcommand(rooted(BOARD, BOARD_ABOUT, BOARD_LONG))
@@ -267,6 +302,47 @@ fn root() -> Arg {
             "The root of the repository, instead of the one found from the current directory.\n\
              It names the root itself, not a directory inside it.",
         )
+}
+
+fn init() -> Node {
+    let harnesses: Vec<&str> = Harness::ALL.iter().map(|harness| harness.name()).collect();
+    let forges: Vec<&str> = Forge::ALL.iter().map(|forge| forge.name()).collect();
+    Node::new(INIT)
+        .about(INIT_ABOUT)
+        .long_about(init_long())
+        .arg(
+            Arg::new(OWNER)
+                .long(OWNER)
+                .value_name("LOGIN")
+                .action(ArgAction::Append)
+                .allow_hyphen_values(true)
+                .value_parser(value(owner))
+                .help("An owner of the first scope, as a forge login such as ana or a team such as acme/core. Repeat it for each owner. Needed only when there is no scope yet"),
+        )
+        .arg(
+            Arg::new(HARNESS)
+                .long(HARNESS)
+                .value_name(harnesses.join("|"))
+                .action(ArgAction::Append)
+                .allow_hyphen_values(true)
+                .value_parser(value(harness))
+                .help("A harness whose hook to install even when the root shows no trace of it. Can be repeated"),
+        )
+        .arg(
+            Arg::new(FORGE)
+                .long(FORGE)
+                .value_name(forges.join("|"))
+                .allow_hyphen_values(true)
+                .value_parser(value(forge))
+                .help("The forge of the repository, instead of the one read from the `origin` remote"),
+        )
+        .arg(
+            Arg::new(DRY_RUN)
+                .long(DRY_RUN)
+                .action(ArgAction::SetTrue)
+                .help("Print the plan and write nothing"),
+        )
+        .arg(root())
 }
 
 fn context() -> Node {
@@ -548,6 +624,24 @@ fn port_number(text: &str) -> Result<u16, String> {
         })
 }
 
+fn owner(text: &str) -> Result<Owner, String> {
+    Owner::try_from(text).map_err(|refusal| refusal.to_string())
+}
+
+fn harness(text: &str) -> Result<Harness, String> {
+    Harness::parse(text).ok_or_else(|| {
+        let names: Vec<&str> = Harness::ALL.iter().map(|harness| harness.name()).collect();
+        format!(
+            "`{text}` is not a harness soroe has a hook for: write {}",
+            names.join(" or ")
+        )
+    })
+}
+
+fn forge(text: &str) -> Result<Forge, String> {
+    Forge::parse(text).map_err(|refusal| refusal.to_string())
+}
+
 fn text_line(text: &str) -> Result<TextLine, String> {
     TextLine::try_from(text).map_err(|refusal| refusal.to_string())
 }
@@ -739,7 +833,8 @@ mod tests {
             assert!(node.is_some_and(|node| !takes_a_root(node)), "{path:?}");
         }
         for path in [
-            &[CHECK][..],
+            &[INIT][..],
+            &[CHECK],
             &[GATES],
             &[BOARD],
             &[CONTEXT],

@@ -96,8 +96,9 @@ fn exits_with_2_on_a_usage_error() {
     );
 }
 
-const EVERY_COMMAND: [&[&str]; 17] = [
+const EVERY_COMMAND: [&[&str]; 18] = [
     &[],
+    &["init"],
     &["check"],
     &["gates"],
     &["board"],
@@ -202,6 +203,7 @@ fn the_top_level_help_lists_each_command_and_explains_the_root_and_the_exit_code
     let output = soroe(&["--help"]);
     let text = stdout(&output);
     for name in [
+        "init",
         "check",
         "gates",
         "board",
@@ -1042,7 +1044,7 @@ fn an_unknown_subcommand_shows_the_valid_ones_and_exits_with_2() {
         (&["hook", "uninstall", "bogus"], "<git>"),
         (
             &["deploy"],
-            "<check|gates|board|context|intent|amendments|ticket|mcp|ui|hook>",
+            "<init|check|gates|board|context|intent|amendments|ticket|mcp|ui|hook>",
         ),
     ] {
         let output = soroe(line);
