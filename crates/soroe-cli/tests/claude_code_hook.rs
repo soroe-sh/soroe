@@ -197,6 +197,7 @@ fn given_in(record: &str) -> Vec<String> {
     record
         .lines()
         .filter(|line| line.starts_with("D-"))
+        .filter_map(|line| line.split(' ').next())
         .map(str::to_string)
         .collect()
 }
@@ -447,7 +448,28 @@ fn edits_of_one_session_at_once_deliver_each_decision_once() {
     let records = records_of(&scratch, "session-1");
     assert_eq!(records.len(), 1);
     assert_eq!(given_in(&records[0]), ["D-0001"]);
-    assert!(records[0].starts_with("soroe delivered decisions, version 2\nrepository: "));
+    assert!(records[0].starts_with("soroe delivered decisions, version 3\nrepository: "));
+}
+
+#[test]
+fn a_decision_whose_text_changed_during_the_session_comes_again_once() {
+    let scratch = Scratch::new("amended");
+    let path = "docs/decisions/D-0003-amounts.md";
+    let write = |text: &str| {
+        scratch.write(
+            path,
+            &decision_file("D-0003", "Amounts", "accepted", "", text),
+        )
+    };
+    write("Amounts are in cents.");
+    assert!(context_of(&scratch.edit("s", "src/lib.rs")).contains("> Amounts are in cents."));
+    silent(&scratch.edit("s", "src/lib.rs"));
+
+    write("Amounts are in mills.");
+    let amended = context_of(&scratch.edit("s", "src/lib.rs"));
+    assert!(amended.contains("> Amounts are in mills."), "{amended}");
+    assert!(!amended.contains("D-0001 (accepted"), "{amended}");
+    silent(&scratch.edit("s", "src/lib.rs"));
 }
 
 fn decision_file(id: &str, title: &str, status: &str, replaces: &str, text: &str) -> String {

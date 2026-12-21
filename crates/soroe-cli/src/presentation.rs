@@ -275,8 +275,15 @@ pub fn amendments(review: Result<AmendmentReview, NoAnswer>) -> Result<Outcome, 
         Err(NoAnswer::KnowledgeHasProblems(findings)) => return Ok(problems_in(&findings)),
         Err(NoAnswer::Unavailable(error)) => return Err(error),
     };
+    let not_compared: String = review
+        .not_compared
+        .iter()
+        .map(|file| format!("  not compared: {file}\n"))
+        .collect();
     if !review.is_accepted() {
-        return Ok(problems_in(&review.refused));
+        let mut outcome = problems_in(&review.refused);
+        outcome.text.push_str(&not_compared);
+        return Ok(outcome);
     }
     let amended: Vec<&str> = review.amended.iter().map(|id| id.as_str()).collect();
     let text = match amended.as_slice() {
@@ -289,7 +296,10 @@ pub fn amendments(review: Result<AmendmentReview, NoAnswer>) -> Result<Outcome, 
             many.join(", ")
         ),
     };
-    Ok(Outcome { text, ok: true })
+    Ok(Outcome {
+        text: text + &not_compared,
+        ok: true,
+    })
 }
 
 fn describe(shortfall: Shortfall) -> String {
