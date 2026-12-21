@@ -11,6 +11,21 @@ impl DecisionId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    pub fn all_named_in(text: &str) -> Vec<Self> {
+        const LENGTH: usize = 6;
+        let is_part_of_a_word = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
+        text.match_indices("D-")
+            .filter_map(|(start, _)| {
+                let before = text[..start].chars().next_back();
+                let candidate = text.get(start..start + LENGTH)?;
+                let after = text[start + LENGTH..].chars().next();
+                let stands_alone =
+                    !before.is_some_and(is_part_of_a_word) && !after.is_some_and(is_part_of_a_word);
+                stands_alone.then(|| Self::parse(candidate)).flatten()
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -205,6 +220,20 @@ mod tests {
         for text in ["D-7", "D-00071", "d-0007", "D-000x", "0007", ""] {
             assert_eq!(DecisionId::parse(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn the_decision_ids_named_in_a_text_are_the_whole_words_that_are_ids() {
+        let named: Vec<String> = DecisionId::all_named_in(
+            "D-0042, and (D-0007). D-00071 xD-0001 D-0002x D-0003-a D-12 é D-0004\nD-0005",
+        )
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+        assert_eq!(named, ["D-0042", "D-0007", "D-0004", "D-0005"]);
+        assert!(DecisionId::all_named_in("None.").is_empty());
+        assert!(DecisionId::all_named_in("D-").is_empty());
+        assert!(DecisionId::all_named_in("D-00é").is_empty());
     }
 
     #[test]

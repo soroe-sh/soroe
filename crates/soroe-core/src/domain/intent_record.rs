@@ -1,5 +1,7 @@
 use std::fmt;
 
+use super::DecisionId;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum IntentSection {
     Intent,
@@ -88,12 +90,19 @@ impl Description {
             .collect()
     }
 
-    fn shortfall_of(&self, section: IntentSection) -> Option<Shortfall> {
-        let written = self
-            .sections
+    pub fn names_as_amended(&self, decision: &DecisionId) -> bool {
+        self.written(IntentSection::DecisionsAmended)
+            .is_some_and(|written| DecisionId::all_named_in(&written.content).contains(decision))
+    }
+
+    fn written(&self, section: IntentSection) -> Option<&WrittenSection> {
+        self.sections
             .iter()
-            .find(|written| written.title == section.title());
-        match written {
+            .find(|written| written.title == section.title())
+    }
+
+    fn shortfall_of(&self, section: IntentSection) -> Option<Shortfall> {
+        match self.written(section) {
             None => Some(Shortfall::Missing(section)),
             Some(written) if !written.says_something() => Some(Shortfall::Empty(section)),
             Some(_) => None,
@@ -210,6 +219,20 @@ mod tests {
             Description::new(sections).shortfalls(),
             [Shortfall::Empty(IntentSection::Intent)]
         );
+    }
+
+    #[test]
+    fn a_decision_is_named_as_amended_only_under_its_own_heading() {
+        let id = |text| DecisionId::parse(text).unwrap();
+        let description = Description::new(vec![
+            WrittenSection::new("Decisions applied", "D-0001"),
+            WrittenSection::new("Decisions amended", "D-0042, to date the change."),
+            WrittenSection::new("Decisions amended", "D-0007"),
+        ]);
+        assert!(description.names_as_amended(&id("D-0042")));
+        assert!(!description.names_as_amended(&id("D-0001")));
+        assert!(!description.names_as_amended(&id("D-0007")));
+        assert!(!Description::default().names_as_amended(&id("D-0042")));
     }
 
     #[test]
