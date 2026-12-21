@@ -6,7 +6,7 @@ use crate::domain::{
     TicketStatus, TicketText,
 };
 
-const DECISION: &str = "## Decision";
+pub(super) const DECISION: &str = "## Decision";
 const WHY: &str = "## Why";
 const CHECK: &str = "## Check";
 const DECISION_SECTIONS: [&str; 3] = [DECISION, WHY, CHECK];

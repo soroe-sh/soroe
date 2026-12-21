@@ -1,4 +1,5 @@
 mod fields;
+mod history;
 mod record;
 mod ticket_text;
 mod ticket_writing;
@@ -13,6 +14,7 @@ use crate::application::{Finding, KnowledgeSource, Location, Reading, SourceUnav
 use crate::domain::{AlreadyKnown, Decision, Gate, Scope, Ticket};
 
 use fields::Fields;
+pub use history::GitHistory;
 use record::Record;
 use tickets_lock::TicketsLock;
 

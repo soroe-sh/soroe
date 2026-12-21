@@ -17,7 +17,7 @@ pub use commit_message_file::CommitMessageFile;
 pub use environment_file::EnvironmentFile;
 pub use git::Git;
 pub use git_hook_files::GitHookFiles;
-pub use knowledge_files::KnowledgeFiles;
+pub use knowledge_files::{GitHistory, KnowledgeFiles};
 pub use pull_request_description::{StandardInput, TextDescription};
 pub use replaced_file::replace_whole_file;
 pub use session_files::{HeldFile, MemoryPlaces, SessionFiles};

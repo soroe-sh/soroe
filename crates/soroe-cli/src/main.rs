@@ -11,8 +11,8 @@ use std::process::ExitCode;
 use soroe_core::application::{self, Report, SourceUnavailable};
 use soroe_core::domain::{MessageSource, SESSION_VARIABLE};
 use soroe_core::infrastructure::{
-    Checkouts, CommitMessageFile, EnvironmentFile, Git, GitHookFiles, KnowledgeFiles, MemoryPlaces,
-    SessionFiles, StandardInput, SystemClock, replace_whole_file,
+    Checkouts, CommitMessageFile, EnvironmentFile, Git, GitHistory, GitHookFiles, KnowledgeFiles,
+    MemoryPlaces, SessionFiles, StandardInput, SystemClock, replace_whole_file,
 };
 use soroe_hooks::claude_code;
 
@@ -57,6 +57,14 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
             paths.as_slice(),
         ))?,
         Command::Intent => presentation::intent(&application::check_intent_record(&StandardInput)?),
+        Command::Amendments { root, revisions } => {
+            presentation::amendments(application::review_amendments(
+                &KnowledgeFiles::at(root),
+                &GitHistory::at(root),
+                &StandardInput,
+                revisions,
+            ))?
+        }
         Command::NewTicket { root, draft } => {
             let files = KnowledgeFiles::at(root);
             let created = application::open_ticket(&SystemClock, &files, draft.clone());

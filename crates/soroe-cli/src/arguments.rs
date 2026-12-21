@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 
+use soroe_core::application::Revisions;
 use soroe_core::domain::{
-    AtLeastOne, DecisionId, RepositoryPath, ScopeId, TextLine, TicketDraft, TicketId, TicketStatus,
+    AtLeastOne, DecisionId, RepositoryPath, Revision, ScopeId, TextLine, TicketDraft, TicketId,
+    TicketStatus,
 };
 
 pub const USAGE: &str = "\
@@ -18,6 +20,12 @@ Usage:
                                is a path
   soroe intent                 Check that a pull request description, read on standard
                                input, carries the intent record
+  soroe amendments --base <revision> --main <revision> [--root <dir>]
+                               Check that each decision of the main branch whose
+                               `## Decision` section differs between the base revision
+                               and the working tree is dated in its `amended` key and
+                               named under `## Decisions amended` in the pull request
+                               description, read on standard input
   soroe ticket new --title <text> --scope <scope id> --goal <text>
                    --done-when <text> [--done-when <text> ...]
                    [--decisions <ids>] [--after <ids>] [--root <dir>]
@@ -61,6 +69,7 @@ Usage:
 Exit codes: 0 when everything holds, 1 when a problem was found or a rule refused the
 change, 2 when the command could not run: a usage error, such as a path outside the
 repository, an unreadable or unwritable repository or unreadable standard input.
+`amendments` exits with 2 when git cannot read a revision.
 `context` exits with 0 when it could answer, also for a path that belongs to no scope.
 `mcp` exits with 0 when standard input ends, and with 2 when it cannot write its answers.
 `ui` runs until it is stopped, and exits with 2 when it cannot listen on its port.
@@ -90,6 +99,7 @@ const END_OF_OPTIONS: &str = "--";
 const ID_SEPARATOR: char = ',';
 const SPACE: char = ' ';
 const CONTEXT_OPTIONS: [&str; 1] = ["--root"];
+const AMENDMENTS_OPTIONS: [&str; 3] = ["--root", "--base", "--main"];
 const UI_OPTIONS: [&str; 2] = ["--root", "--port"];
 const HOOK_INSTALL_OPTIONS: [&str; 1] = ["--root"];
 const HARNESS: &str = "claude-code";
@@ -111,6 +121,10 @@ pub enum Command {
         paths: AtLeastOne<RepositoryPath>,
     },
     Intent,
+    Amendments {
+        root: PathBuf,
+        revisions: Revisions,
+    },
     NewTicket {
         root: PathBuf,
         draft: TicketDraft,
@@ -144,6 +158,7 @@ pub fn parse(words: &[String]) -> Result<Command, String> {
             });
         }
         "ticket" => return ticket(&mut words),
+        "amendments" => return amendments(&mut words),
         "context" => return context(&mut words),
         "ui" => return ui(&mut words),
         "hook" => return hook(&mut words),
@@ -166,6 +181,35 @@ pub fn parse(words: &[String]) -> Result<Command, String> {
         }
     }
     Ok(command_on(root))
+}
+
+fn amendments<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, String> {
+    let mut root = None;
+    let mut base = None;
+    let mut main = None;
+    while let Some(option) = words.next() {
+        let value = value_of(option, words, &AMENDMENTS_OPTIONS, "amendments")?;
+        match option {
+            "--root" => once(&mut root, option, PathBuf::from(value))?,
+            "--base" => once(&mut base, option, revision(option, value)?)?,
+            "--main" => once(&mut main, option, revision(option, value)?)?,
+            other => return Err(format!("unknown option `{other}` for `amendments`")),
+        }
+    }
+    let needs = |option: &str| format!("`amendments` needs `{option}`");
+    Ok(Command::Amendments {
+        root: root.unwrap_or_else(|| PathBuf::from(CURRENT_DIRECTORY)),
+        revisions: Revisions {
+            base: base.ok_or_else(|| needs("--base"))?,
+            main: main.ok_or_else(|| needs("--main"))?,
+        },
+    })
+}
+
+fn revision(option: &str, text: &str) -> Result<Revision, String> {
+    Revision::parse(text).ok_or_else(|| {
+        format!("`{option}` takes a revision that git can read, such as `origin/main` or a commit id, in one word that does not start with `-` and holds no `:`; `{text}` is not one")
+    })
 }
 
 fn ui<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, String> {
@@ -479,6 +523,38 @@ mod tests {
         assert_eq!(
             parse(&words(&["mcp", "--stdio"])),
             Err("unexpected argument `--stdio` after `mcp`".to_string())
+        );
+    }
+
+    #[test]
+    fn parses_the_amendments_command() {
+        assert_eq!(
+            parse(&words(&[
+                "amendments",
+                "--main",
+                "origin/main",
+                "--base",
+                "abc123"
+            ])),
+            Ok(Command::Amendments {
+                root: PathBuf::from("."),
+                revisions: Revisions {
+                    base: Revision::parse("abc123").unwrap(),
+                    main: Revision::parse("origin/main").unwrap(),
+                },
+            })
+        );
+        assert_eq!(
+            parse(&words(&["amendments", "--base", "abc123"])),
+            Err("`amendments` needs `--main`".to_string())
+        );
+        assert_eq!(
+            parse(&words(&["amendments", "--main", "main", "--base", "-n"])),
+            Err("`--base` takes a revision that git can read, such as `origin/main` or a commit id, in one word that does not start with `-` and holds no `:`; `-n` is not one".to_string())
+        );
+        assert_eq!(
+            parse(&words(&["amendments", "--main", "main", "--main", "main"])),
+            Err("`--main` is given twice".to_string())
         );
     }
 

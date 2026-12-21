@@ -294,13 +294,13 @@ mod tests {
     }
 
     fn refusals_of(
-        main: &[RecordedDecision],
-        base: &[RecordedDecision],
+        main: &RecordedDecision,
+        base: &RecordedDecision,
         head: RecordedDecision,
         description: &Description,
     ) -> Vec<AmendmentRefusal> {
-        let main = decisions(main);
-        let base = decisions(base);
+        let main = decisions(std::slice::from_ref(main));
+        let base = decisions(std::slice::from_ref(base));
         let head = decisions(&[head]);
         let change = Change {
             main: &main,
@@ -317,8 +317,8 @@ mod tests {
         let before = recorded("D-0001", None, "Cents.");
         assert!(
             refusals_of(
-                &[before.clone()],
-                &[before],
+                &before,
+                &before,
                 recorded("D-0001", Some("2026-12-21"), "Mills."),
                 &naming("D-0001")
             )
@@ -331,8 +331,8 @@ mod tests {
         let before = recorded("D-0001", None, "Cents.");
         assert_eq!(
             refusals_of(
-                &[before.clone()],
-                &[before],
+                &before,
+                &before,
                 recorded("D-0001", None, "Mills."),
                 &naming("None.")
             ),
@@ -345,8 +345,8 @@ mod tests {
         let before = recorded("D-0001", Some("2026-12-10"), "Cents.");
         assert_eq!(
             refusals_of(
-                &[before.clone()],
-                &[before],
+                &before,
+                &before,
                 recorded("D-0001", Some("2026-12-10"), "Mills."),
                 &naming("D-0001")
             ),
@@ -359,8 +359,8 @@ mod tests {
         let before = recorded("D-0001", Some("2026-12-10"), "Cents.");
         assert_eq!(
             refusals_of(
-                &[before.clone()],
-                &[before],
+                &before,
+                &before,
                 recorded("D-0001", Some("2026-12-09"), "Mills."),
                 &naming("D-0001")
             ),
@@ -372,8 +372,8 @@ mod tests {
         let never_amended = recorded("D-0001", None, "Cents.");
         assert_eq!(
             refusals_of(
-                &[never_amended.clone()],
-                &[never_amended],
+                &never_amended,
+                &never_amended,
                 recorded("D-0001", Some("2026-11-30"), "Mills."),
                 &naming("D-0001")
             ),
@@ -390,8 +390,8 @@ mod tests {
         let amended_below = recorded("D-0001", Some("2026-12-21"), "Mills.");
         assert!(
             refusals_of(
-                &[on_main],
-                &[amended_below],
+                &on_main,
+                &amended_below,
                 recorded("D-0001", Some("2026-12-21"), "Tenths of mills."),
                 &naming("D-0001")
             )

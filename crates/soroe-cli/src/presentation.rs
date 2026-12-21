@@ -3,8 +3,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use soroe_core::application::{
-    Created, Finding, GitHookInstalled, GitHookNotChanged, GitHookRemoved, KeptBy, Marked,
-    NoAnswer, Report, SourceUnavailable, StatusRecorded, TicketNotWritten,
+    AmendmentReview, Created, Finding, GitHookInstalled, GitHookNotChanged, GitHookRemoved, KeptBy,
+    Marked, NoAnswer, Report, SourceUnavailable, StatusRecorded, TicketNotWritten,
 };
 use soroe_core::domain::{
     Context, HOOK_SCRIPT, HookPlan, HookRefusal, RemovalPlan, Shortfall, Ticket, TicketStatus,
@@ -281,6 +281,27 @@ pub fn intent(shortfalls: &[Shortfall]) -> Outcome {
         let _ = writeln!(text, "soroe intent: {}", describe(*shortfall));
     }
     Outcome { text, ok: false }
+}
+
+pub fn amendments(review: Result<AmendmentReview, NoAnswer>) -> Result<Outcome, SourceUnavailable> {
+    let review = match review {
+        Ok(review) => review,
+        Err(NoAnswer::KnowledgeHasProblems(findings)) => return Ok(problems_in(&findings)),
+        Err(NoAnswer::Unavailable(error)) => return Err(error),
+    };
+    if !review.is_accepted() {
+        return Ok(problems_in(&review.refused));
+    }
+    let amended: Vec<&str> = review.amended.iter().map(|id| id.as_str()).collect();
+    let text = match amended.as_slice() {
+        [] => "soroe amendments: this change amends no decision of the main branch\n".to_string(),
+        [one] => format!("soroe amendments: {one} is amended, dated and named\n"),
+        many => format!(
+            "soroe amendments: {} are amended, dated and named\n",
+            many.join(", ")
+        ),
+    };
+    Ok(Outcome { text, ok: true })
 }
 
 fn describe(shortfall: Shortfall) -> String {
