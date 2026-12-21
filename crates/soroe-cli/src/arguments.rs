@@ -30,6 +30,11 @@ Usage:
   soroe mcp [--root <dir>]     Serve the knowledge to agents over the Model Context
                                Protocol, on standard input and output, until standard
                                input ends. A harness starts it as a child process
+  soroe ui [--root <dir>] [--port <number>]
+                               Serve a read-only page that shows the knowledge, on
+                               127.0.0.1 only, until it is stopped. It prints its
+                               address. The port defaults to 7313, and 0 asks the
+                               system for a free one
   soroe --version
   soroe --help
 
@@ -39,7 +44,8 @@ Exit codes: 0 when everything holds, 1 when a problem was found or a rule refuse
 change, 2 when the command could not run: a usage error, such as a path outside the
 repository, an unreadable or unwritable repository or unreadable standard input.
 `context` exits with 0 when it could answer, also for a path that belongs to no scope.
-`mcp` exits with 0 when standard input ends, and with 2 when it cannot write its answers.";
+`mcp` exits with 0 when standard input ends, and with 2 when it cannot write its answers.
+`ui` runs until it is stopped, and exits with 2 when it cannot listen on its port.";
 
 const CURRENT_DIRECTORY: &str = ".";
 const NEW_TICKET_OPTIONS: [&str; 7] = [
@@ -56,6 +62,7 @@ const END_OF_OPTIONS: &str = "--";
 const ID_SEPARATOR: char = ',';
 const SPACE: char = ' ';
 const CONTEXT_OPTIONS: [&str; 1] = ["--root"];
+const UI_OPTIONS: [&str; 2] = ["--root", "--port"];
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
@@ -63,6 +70,10 @@ pub enum Command {
     Gates(PathBuf),
     Board(PathBuf),
     Mcp(PathBuf),
+    Ui {
+        root: PathBuf,
+        port: u16,
+    },
     Context {
         root: PathBuf,
         paths: AtLeastOne<RepositoryPath>,
@@ -95,6 +106,7 @@ pub fn parse(words: &[String]) -> Result<Command, String> {
         }
         "ticket" => return ticket(&mut words),
         "context" => return context(&mut words),
+        "ui" => return ui(&mut words),
         "check" => Command::Check,
         "gates" => Command::Gates,
         "board" => Command::Board,
@@ -114,6 +126,33 @@ pub fn parse(words: &[String]) -> Result<Command, String> {
         }
     }
     Ok(command_on(root))
+}
+
+fn ui<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, String> {
+    let mut root = None;
+    let mut port = None;
+    while let Some(option) = words.next() {
+        let value = value_of(option, words, &UI_OPTIONS, "ui")?;
+        match option {
+            "--root" => once(&mut root, option, PathBuf::from(value))?,
+            "--port" => once(&mut port, option, port_number(value)?)?,
+            other => return Err(format!("unknown option `{other}` for `ui`")),
+        }
+    }
+    Ok(Command::Ui {
+        root: root.unwrap_or_else(|| PathBuf::from(CURRENT_DIRECTORY)),
+        port: port.unwrap_or(soroe_ui::DEFAULT_PORT),
+    })
+}
+
+fn port_number(text: &str) -> Result<u16, String> {
+    let is_digits = !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+    is_digits
+        .then(|| text.parse::<u16>().ok())
+        .flatten()
+        .ok_or_else(|| {
+            format!("`{text}` is not a port: write a number from 0 to 65535, where 0 asks the system for a free one")
+        })
 }
 
 fn context<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, String> {
@@ -323,6 +362,41 @@ mod tests {
         assert_eq!(
             parse(&words(&["mcp", "--stdio"])),
             Err("unexpected argument `--stdio` after `mcp`".to_string())
+        );
+    }
+
+    #[test]
+    fn parses_the_page_command() {
+        assert_eq!(
+            parse(&words(&["ui"])),
+            Ok(Command::Ui {
+                root: PathBuf::from("."),
+                port: 7313
+            })
+        );
+        assert_eq!(
+            parse(&words(&["ui", "--port", "0", "--root", "/repo"])),
+            Ok(Command::Ui {
+                root: PathBuf::from("/repo"),
+                port: 0
+            })
+        );
+        for port in ["65536", "-1", "+80", "http", ""] {
+            assert_eq!(
+                parse(&words(&["ui", "--port", port])),
+                Err(format!(
+                    "`{port}` is not a port: write a number from 0 to 65535, where 0 asks the system for a free one"
+                )),
+                "{port}"
+            );
+        }
+        assert_eq!(
+            parse(&words(&["ui", "--host", "0.0.0.0"])),
+            Err("unknown option `--host` for `ui`".to_string())
+        );
+        assert_eq!(
+            parse(&words(&["ui", "--port", "1", "--port", "2"])),
+            Err("`--port` is given twice".to_string())
         );
     }
 

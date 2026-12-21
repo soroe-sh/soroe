@@ -1,7 +1,7 @@
 ---
 id: T-0013
 title: Show the knowledge in a local page
-status: todo
+status: done
 scope: cross-cutting
 date: 2026-12-21
 decisions: [D-0009, D-0010, D-0034]

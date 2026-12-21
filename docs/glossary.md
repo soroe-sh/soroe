@@ -33,5 +33,8 @@ One meaning per term, used the same way in the code and in the documents.
 | Git ref | A named pointer in a repository. Dedicated refs live outside the code branches |
 | Violation | An integrity rule broken by an item of knowledge, before anyone knows where that item is written |
 | Finding | One problem reported by `soroe check`, with its file and line |
+| Local page | The read-only page that `soroe ui` serves on `127.0.0.1`, which shows the knowledge of a repository in a browser |
+| Loopback interface | The network interface that only programs on the same machine can reach, at the address `127.0.0.1` |
+| DNS rebinding | An attack in which a website makes its own name point at `127.0.0.1`, so that the browser lets it read a local server. Checking the `Host` header stops it |
 | Port | What a use case needs from the outside, stated as an interface that the use case owns |
 | Adapter | The code that fulfils a port with a real technology, such as files on disk |

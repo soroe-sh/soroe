@@ -2,7 +2,7 @@ mod arguments;
 mod presentation;
 
 use std::env;
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -67,6 +67,7 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
             presentation::ticket_status(recorded)?
         }
         Command::Mcp(root) => serve_over_mcp(root)?,
+        Command::Ui { root, port } => serve_the_page(root, *port)?,
         Command::Version => presentation::version(soroe_core::VERSION),
         Command::Help => presentation::help(arguments::USAGE),
     })
@@ -83,6 +84,20 @@ fn serve_over_mcp(root: &Path) -> Result<Outcome, SourceUnavailable> {
     )
     .map_err(|error| SourceUnavailable(format!("mcp: cannot go on serving: {error}")))?;
     Ok(presentation::served())
+}
+
+fn serve_the_page(root: &Path, port: u16) -> Result<Outcome, SourceUnavailable> {
+    let server = soroe_ui::LocalServer::bind(port).map_err(|error| {
+        SourceUnavailable(format!(
+            "ui: cannot listen on 127.0.0.1 port {port}: {error}"
+        ))
+    })?;
+    let mut output = io::stdout().lock();
+    writeln!(output, "{}", server.url())
+        .and_then(|()| output.flush())
+        .map_err(|error| SourceUnavailable(format!("ui: cannot print the address: {error}")))?;
+    drop(output);
+    server.serve(&KnowledgeFiles::at(root))
 }
 
 fn report_on(root: &Path) -> Result<Report, SourceUnavailable> {

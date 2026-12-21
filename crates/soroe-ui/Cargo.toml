@@ -1,0 +1,13 @@
+[package]
+name = "soroe-ui"
+description = "Local page of soroe: shows the knowledge of a repository in a browser, read-only, on the loopback interface."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+soroe-core = { path = "../soroe-core" }
+
+[lints]
+workspace = true

@@ -73,6 +73,22 @@ const SURFACE_WITHOUT_A_COMPOSITION_ROOT: Layer = Layer {
     ],
 };
 
+const LOCAL_PAGE: Layer = Layer {
+    directory: "crates/soroe-ui/src",
+    decisions: "D-0009, D-0027, D-0039",
+    must_not_name: &[
+        "infrastructure::",
+        "soroe_core::infrastructure",
+        "soroe_core::{",
+        "std::{",
+        "std::fs",
+        "std::path",
+        "std::env",
+        "std::process",
+        "File::",
+    ],
+};
+
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -157,6 +173,11 @@ fn a_surface_reaches_the_infrastructure_only_where_it_wires_things_together() {
 #[test]
 fn the_mcp_server_reaches_knowledge_only_through_the_application() {
     assert_respected(&SURFACE_WITHOUT_A_COMPOSITION_ROOT, None);
+}
+
+#[test]
+fn the_local_page_reaches_knowledge_only_through_the_application() {
+    assert_respected(&LOCAL_PAGE, None);
 }
 
 #[test]

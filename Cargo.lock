@@ -81,6 +81,7 @@ dependencies = [
  "serde_json",
  "soroe-core",
  "soroe-mcp",
+ "soroe-ui",
 ]
 
 [[package]]
@@ -92,6 +93,13 @@ name = "soroe-mcp"
 version = "0.0.0"
 dependencies = [
  "serde_json",
+ "soroe-core",
+]
+
+[[package]]
+name = "soroe-ui"
+version = "0.0.0"
+dependencies = [
  "soroe-core",
 ]
 

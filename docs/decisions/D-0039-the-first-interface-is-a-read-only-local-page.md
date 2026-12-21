@@ -1,0 +1,36 @@
+---
+id: D-0039
+title: The first interface is a read-only page served on the loopback interface
+status: proposed
+scope: cross-cutting
+origin: inferred
+date: 2026-12-21
+---
+
+# D-0039: The first interface is a read-only page served on the loopback interface
+
+## Decision
+
+The first interface of soroe for people is a page in the browser, served by `soroe ui` from the crate `soroe-ui`. It shows the board, each ticket, the decisions, each decision, the gates, the scopes and the problems that `soroe check` finds. It reads the knowledge through `soroe-core` again on every request, as the MCP server does, so a page is never older than the files, and it stores nothing beside git. It decides nothing: a rule, such as which decisions are in force in a scope or which gates enforce a decision, is a query of the domain, and the page only shows its answer. When the knowledge has problems, every page says so at the top and shows what could be read.
+
+A local server is reachable by any program on the machine and by any website the user opens, so the page follows these rules:
+
+- It listens on `127.0.0.1` only. There is no option to listen elsewhere. The default port is 7313, `--port 0` asks the system for a free one, and the address actually bound is printed on standard output as one line.
+- It is read-only. It answers `GET` and `HEAD`, and anything else gets `405` with `Allow: GET, HEAD`. Nothing in `soroe-ui` writes to the repository.
+- It answers only a request whose `Host` header names `127.0.0.1` or `localhost` with the bound port. Another host gets `421`, a missing one `400`. This stops a website from reaching the server through DNS rebinding.
+- Every text that comes from a knowledge file is escaped where it enters HTML, in element text and in attribute values.
+- Every response carries a `Content-Security-Policy` that allows only the stylesheet and the icon the server serves itself and no script at all, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, a `Content-Type` with its charset, and `Connection: close`.
+- A client cannot hold the server: each connection has its own thread, a request head is read for at most 5 seconds and 16 KiB, at most 32 connections are served at once, and one bad connection never ends the loop.
+- The page needs no external resource of any kind and no JavaScript: the navigation collapses with a checkbox and CSS.
+
+`soroe-ui` keeps three parts apart: HTTP (reading a request and writing a response), routing (which address shows what), and views (domain data to HTML). Each view is a `Page` that names its section and the addresses it answers, and a new one is added to the list beside the others.
+
+## Why
+
+The ticket T-0013 asks people to see the board, the decisions, the gates and the scopes without reading files. The architecture plans a desktop application for that. A page served by the `soroe` binary itself reaches the same readers with no new toolchain, no packaging, no signing and no third-party crate: the standard library has the network, and HTML is built from the domain. A desktop application can come later and show the same views, or wrap this page.
+
+A server on the local machine is a known target: a website the user visits can send requests to `127.0.0.1`, and with DNS rebinding it can read the answers. Checking `Host`, refusing every method that could change something, escaping every text and forbidding scripts through the content security policy close the ways this page could be used against its user. Listening on the loopback interface only keeps the knowledge off the network, which a team can still share through git. soroe governs and does not host (D-0001): the page is a view of the repository, not a service.
+
+## Check
+
+The gate `layering` keeps `soroe-ui` from naming the infrastructure of `soroe-core` and from reading files by its own means. The unit tests of `soroe-ui` check the request parser, the `Host` check, the refused methods, the safety headers and the escaping of a title and a body that hold `<script>`, quotes and `&`. The test `crates/soroe-cli/tests/ui.rs` starts `soroe ui --port 0` and checks over a real connection that it listens on the loopback interface, serves every page, refuses a `POST` and a foreign `Host`, lets go of a client that sends nothing and shows a changed file on the next request. Nothing checks that a new view escapes what it shows other than its own tests and review.

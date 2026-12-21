@@ -187,6 +187,7 @@ cargo run --package soroe-cli -- intent   # reads a pull request description on 
 cargo run --package soroe-cli -- ticket new --title <text> --scope <id> --goal <text> --done-when <text>
 cargo run --package soroe-cli -- ticket status <ticket id> <status> [--reason <text>]
 cargo run --package soroe-cli -- mcp   # serves the knowledge to agents, see below
+cargo run --package soroe-cli -- ui    # shows the knowledge in a local page, see below
 ```
 
 `check` exits with 0 when the knowledge holds together, 1 when it found problems, and 2 when it could not run, for instance because the repository cannot be read. `gates` and `board` exit with 0 when they list what they read, 1 when the knowledge has problems, which they print instead of the list, and 2 when they could not run. `context` takes paths relative to the repository root, such as `crates/soroe-core/src/lib.rs`. A path does not have to exist, so an agent can ask before it creates a file. `./` and empty segments are dropped and `..` is resolved without looking at the disk. For each path, it prints the scopes it belongs to and, under each scope, the decisions in force with their id, status and title, or says that the path belongs to no scope. It exits with 0 when it could answer, also for a path that belongs to no scope, 1 when the knowledge has problems, which it prints instead of an answer, and 2 when it could not run: a usage error, a path that is not a path in the repository because it is absolute, holds `\`, names nothing or leaves the repository through `..`, or a repository that cannot be read. `intent` reads a pull request description on standard input and checks that it carries the five sections of the intent record. It exits with 0 when the record is complete, 1 when a section is missing or empty, and 2 when it could not run: a usage error, or standard input that cannot be read, such as text that is not valid UTF-8. `ticket new` and `ticket status` exit with 0 when the ticket is written, or already had the status asked for, 1 when a rule refused the change or the knowledge has problems, with nothing written, and 2 when they could not run: a usage error, such as an unknown status, or a repository that cannot be read or written. Every command exits with 2 on a usage error.
@@ -212,6 +213,24 @@ It serves the protocol revision `2026-07-28`, which carries its version in the `
 
 Each answer is text written for an agent, with the same content as structured JSON beside it. When the knowledge has problems, when a decision does not exist, when an argument is wrong or a path leaves the repository, the tool answers with a result marked as an error and a message that says what to do, so that the agent can correct itself. A request that names no known tool, or that the server cannot read as a call, gets a JSON-RPC error.
 
+## Showing the knowledge in a local page
+
+`soroe ui [--root <dir>] [--port <number>]` serves a page that shows the knowledge of the repository in a browser, and prints its address, such as `http://127.0.0.1:7313/`, as one line on standard output. It serves until it is stopped, for instance with Ctrl+C. The port is 7313 unless `--port` names another, and `--port 0` asks the system for a free one. It exits with 2 when it cannot listen on the port, for instance because another program holds it.
+
+| Address | Shows |
+| --- | --- |
+| `/` | The board: the tickets in columns by status, in the order of `soroe board`, each with its id, title and scope |
+| `/tickets/<id>` | One ticket: its status, scope and date, the decisions it relies on, the tickets it comes after, its goal, its conditions and, when abandoned, its reasons |
+| `/decisions` | Every decision with its id, title, status, scope and the gates that enforce it. A decision in force that no gate enforces is marked "No gate" |
+| `/decisions/<id>` | One decision: its status, scope, origin, date, gates, what it replaces and what replaces it, and the text of its three sections |
+| `/gates` | Every gate with its command, the decisions it enforces and the day it was last seen failing. A gate never seen failing is marked "Never proven" |
+| `/scopes` | Every scope with its owners, its path patterns, the scope it inherits from and the decisions in force in it |
+| `/problems` | What `soroe check` finds, as `path:line: message` |
+
+Each id is a link to the page or the line that shows it. Every request reads the knowledge again, so a page is never older than the files. When the knowledge has problems, every page says so at the top and shows what could be read, which may be incomplete.
+
+The page is local and read-only ([D-0039](decisions/D-0039-the-first-interface-is-a-read-only-local-page.md), proposed). It listens on `127.0.0.1` only, and no option changes that. It answers `GET` and `HEAD`, and any other method gets `405`. It answers only a request addressed to `127.0.0.1` or `localhost` with its own port, so that another website cannot reach it, and writes nothing to the repository. It uses no script and fetches nothing from elsewhere. The navigation sits on the left and collapses with the button at its top. On a narrow screen it becomes a bar at the top, which opens with the same button. Light and dark follow the setting of the system.
+
 ## What is not built yet
 
-The journal, threads, candidates and their promotion queue, delivery to harnesses beyond the MCP server, and the delivery canary are described in [architecture.md](architecture.md) and do not exist yet. Until they do, a pull request plays the part of the promotion queue and its description carries the intent record ([D-0021](decisions/D-0021-every-pull-request-carries-an-intent-record.md)), which the gate `intent-record` checks.
+The journal, threads, candidates and their promotion queue, delivery to harnesses beyond the MCP server, the delivery canary and the desktop application are described in [architecture.md](architecture.md) and do not exist yet. Until they do, a pull request plays the part of the promotion queue and its description carries the intent record ([D-0021](decisions/D-0021-every-pull-request-carries-an-intent-record.md)), which the gate `intent-record` checks.
