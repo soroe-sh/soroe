@@ -333,6 +333,30 @@ fn refuses_decisions_that_do_not_hold_together() {
         "no accepted decision replaces it",
     );
     expect_finding(
+        "amended-is-not-a-day",
+        |repo| {
+            repo.edit(
+                CENTS,
+                "date: 2026-12-20\n",
+                "date: 2026-12-20\namended: soon\n",
+            )
+        },
+        CENTS,
+        "`soon` is not a date: write YYYY-MM-DD",
+    );
+    expect_finding(
+        "amended-before-written",
+        |repo| {
+            repo.edit(
+                CENTS,
+                "date: 2026-12-20\n",
+                "date: 2026-12-20\namended: 2026-12-19\n",
+            )
+        },
+        CENTS,
+        "it is amended on 2026-12-19, earlier than 2026-12-20, the `date` on which it was written",
+    );
+    expect_finding(
         "replaced-by-a-proposal-only",
         |repo| repo.edit(CURSOR, "status: accepted", "status: proposed"),
         OFFSET,
@@ -436,6 +460,18 @@ fn refuses_gates_that_enforce_nothing() {
         |repo| repo.edit(GATE_CURSOR, "proven: never", "proven: yesterday"),
         GATE_CURSOR,
         "`yesterday` is not a date",
+    );
+    expect_finding(
+        "proven-before-an-amendment",
+        |repo| {
+            repo.edit(
+                CENTS,
+                "date: 2026-12-20\n",
+                "date: 2026-12-20\namended: 2026-12-21\n",
+            )
+        },
+        GATE_MONEY,
+        "it enforces D-0001, amended on 2026-12-21, but it was last seen failing on 2026-11-12",
     );
     expect_finding(
         "gate-id-and-name-differ",
@@ -625,6 +661,37 @@ fn a_path_pattern_with_surrounding_whitespace_is_refused() {
         },
         SCOPE_BILLING,
         "starts or ends with whitespace",
+    );
+}
+
+#[test]
+fn an_amended_decision_keeps_its_day_and_is_reported_on_that_line() {
+    let repo = Repo::valid("amended-day");
+    repo.edit(
+        CENTS,
+        "date: 2026-12-20\n",
+        "date: 2026-12-20\namended: 2026-12-21\n",
+    );
+    repo.edit(GATE_MONEY, "proven: 2026-11-12", "proven: 2026-12-21");
+    let report = repo.check();
+    assert!(report.is_clean(), "{:#?}", report.findings);
+    let cents = report
+        .knowledge
+        .decisions()
+        .find(|decision| decision.id.as_str() == "D-0001")
+        .unwrap();
+    assert_eq!(
+        cents.amended.as_ref().map(ToString::to_string).as_deref(),
+        Some("2026-12-21")
+    );
+    repo.edit(GATE_MONEY, "proven: 2026-12-21", "proven: 2026-12-20");
+    let report = repo.check();
+    let lines: Vec<String> = report.findings.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        lines,
+        [
+            "docs/gates/no-float-money.md:6: it enforces D-0001, amended on 2026-12-21, but it was last seen failing on 2026-12-20: inject a violation of the amended rule, watch the gate fail and record that day in `proven` (D-0005, D-0042)"
+        ]
     );
 }
 

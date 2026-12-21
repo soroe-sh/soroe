@@ -63,6 +63,7 @@ fn decision(id: &str, title: &str, status: Status, scope: &str, replaces: &[&str
         scope: scope_id(scope),
         origin: Origin::Stated,
         date: day("2026-12-20"),
+        amended: None,
         replaces: replaces.iter().map(|id| decision_id(id)).collect(),
         text: DecisionText {
             decision: format!("The text of {id}."),

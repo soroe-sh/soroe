@@ -110,6 +110,10 @@ impl Record for Decision {
         let date = fields
             .scalar("date")
             .and_then(|text| fields.day("date", &text));
+        let amended = match fields.optional_scalar("amended") {
+            Some(text) => fields.day("amended", &text).map(Some),
+            None => Some(None),
+        };
         let replaces = fields
             .optional_list("replaces")
             .unwrap_or_default()
@@ -130,6 +134,7 @@ impl Record for Decision {
             scope: scope?,
             origin: origin?,
             date: date?,
+            amended: amended?,
             replaces: replaces?,
             text,
         })

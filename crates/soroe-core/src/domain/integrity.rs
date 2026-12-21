@@ -1,14 +1,16 @@
 use std::collections::BTreeSet;
 
-use super::{Decision, Knowledge, Reference, ScopeId, Status};
+use super::{Decision, Knowledge, Proof, Reference, ScopeId, Status};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Attribute {
     Scope,
     Status,
+    Amended,
     Replaces,
     Inherits,
     Enforces,
+    Proven,
     Decisions,
     After,
 }
@@ -18,9 +20,11 @@ impl Attribute {
         match self {
             Self::Scope => "scope",
             Self::Status => "status",
+            Self::Amended => "amended",
             Self::Replaces => "replaces",
             Self::Inherits => "inherits",
             Self::Enforces => "enforces",
+            Self::Proven => "proven",
             Self::Decisions => "decisions",
             Self::After => "after",
         }
@@ -36,14 +40,16 @@ pub struct Violation {
 
 type Rule = fn(&Knowledge) -> Vec<Violation>;
 
-const RULES: [Rule; 10] = [
+const RULES: [Rule; 12] = [
     a_scope_inherits_from_a_scope,
     scope_inheritance_does_not_loop,
     a_decision_applies_to_a_scope,
+    a_decision_is_amended_after_it_was_written,
     a_decision_replaces_another_decision,
     an_accepted_decision_marks_what_it_replaces_as_replaced,
     a_replaced_decision_has_an_accepted_successor,
     a_gate_enforces_decisions_in_force,
+    a_gate_is_proven_again_after_an_amendment,
     a_ticket_applies_to_a_scope,
     a_ticket_names_decisions_that_exist,
     a_ticket_comes_after_other_tickets,
@@ -125,6 +131,25 @@ fn a_decision_applies_to_a_scope(knowledge: &Knowledge) -> Vec<Violation> {
                 Attribute::Scope,
                 format!("`{}` is not a scope", decision.scope),
             )
+        })
+        .collect()
+}
+
+fn a_decision_is_amended_after_it_was_written(knowledge: &Knowledge) -> Vec<Violation> {
+    knowledge
+        .decisions()
+        .filter_map(|decision| {
+            let amended = decision.amended.as_ref()?;
+            (*amended < decision.date).then(|| {
+                violation(
+                    decision.id.clone(),
+                    Attribute::Amended,
+                    format!(
+                        "it is amended on {amended}, earlier than {}, the `date` on which it was written",
+                        decision.date
+                    ),
+                )
+            })
         })
         .collect()
 }
@@ -226,6 +251,35 @@ fn a_gate_enforces_decisions_in_force(knowledge: &Knowledge) -> Vec<Violation> {
     violations
 }
 
+fn a_gate_is_proven_again_after_an_amendment(knowledge: &Knowledge) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    for gate in knowledge.gates() {
+        for target in gate.enforces.as_slice() {
+            let Some(amended) = knowledge
+                .decision(target)
+                .and_then(|decision| decision.amended.as_ref())
+            else {
+                continue;
+            };
+            if gate.was_seen_failing_since(amended) {
+                continue;
+            }
+            let last_seen = match &gate.proven {
+                Proof::Never => "it was never seen failing".to_string(),
+                Proof::On(day) => format!("it was last seen failing on {day}"),
+            };
+            violations.push(violation(
+                gate.id.clone(),
+                Attribute::Proven,
+                format!(
+                    "it enforces {target}, amended on {amended}, but {last_seen}: inject a violation of the amended rule, watch the gate fail and record that day in `proven` (D-0005, D-0042)"
+                ),
+            ));
+        }
+    }
+    violations
+}
+
 fn a_ticket_applies_to_a_scope(knowledge: &Knowledge) -> Vec<Violation> {
     knowledge
         .tickets()
@@ -307,6 +361,7 @@ mod tests {
             scope: ScopeId::parse(scope).unwrap(),
             origin: Origin::Stated,
             date: Day::parse("2026-12-20").unwrap(),
+            amended: None,
             replaces: replaces
                 .iter()
                 .map(|target| DecisionId::parse(target).unwrap())
@@ -496,6 +551,73 @@ mod tests {
             messages(&knowledge),
             ["T-0003: a ticket cannot come after itself"]
         );
+    }
+
+    fn amended(id: &str, status: Status, on: &str) -> Decision {
+        Decision {
+            amended: Some(Day::parse(on).unwrap()),
+            ..decision(id, status, "billing", &[])
+        }
+    }
+
+    fn proven(id: &str, enforces: &[&str], proof: &str) -> Gate {
+        Gate {
+            proven: Proof::parse(proof).unwrap(),
+            ..gate(id, enforces)
+        }
+    }
+
+    #[test]
+    fn a_decision_cannot_be_amended_before_it_was_written() {
+        let mut knowledge = sound_knowledge();
+        knowledge
+            .add_decision(amended("D-0003", Status::Proposed, "2026-12-19"))
+            .unwrap();
+        knowledge
+            .add_decision(amended("D-0004", Status::Proposed, "2026-12-20"))
+            .unwrap();
+        assert_eq!(
+            messages(&knowledge),
+            [
+                "D-0003: it is amended on 2026-12-19, earlier than 2026-12-20, the `date` on which it was written"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_gate_is_proven_again_once_a_decision_it_enforces_is_amended() {
+        let mut knowledge = sound_knowledge();
+        knowledge
+            .add_decision(amended("D-0003", Status::Accepted, "2026-12-21"))
+            .unwrap();
+        knowledge
+            .add_gate(proven("stale", &["D-0003"], "2026-12-20"))
+            .unwrap();
+        knowledge
+            .add_gate(proven("unproven", &["D-0002", "D-0003"], "never"))
+            .unwrap();
+        knowledge
+            .add_gate(proven("same-day", &["D-0003"], "2026-12-21"))
+            .unwrap();
+        knowledge
+            .add_gate(proven("later", &["D-0003"], "2026-12-22"))
+            .unwrap();
+        assert_eq!(
+            messages(&knowledge),
+            [
+                "stale: it enforces D-0003, amended on 2026-12-21, but it was last seen failing on 2026-12-20: inject a violation of the amended rule, watch the gate fail and record that day in `proven` (D-0005, D-0042)",
+                "unproven: it enforces D-0003, amended on 2026-12-21, but it was never seen failing: inject a violation of the amended rule, watch the gate fail and record that day in `proven` (D-0005, D-0042)"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_gate_enforcing_a_decision_never_amended_may_stay_unproven() {
+        let mut knowledge = sound_knowledge();
+        knowledge
+            .add_gate(proven("unproven", &["D-0002"], "never"))
+            .unwrap();
+        assert_eq!(messages(&knowledge), Vec::<String>::new());
     }
 
     #[test]

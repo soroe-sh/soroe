@@ -50,6 +50,9 @@ fn shown(knowledge: &Knowledge, decision: &Decision) -> Html {
             decision_links_with_titles(knowledge, &replaced_by),
         ),
     ];
+    if let Some(amended) = &decision.amended {
+        rows.insert(4, ("Amended", Html::text(&amended.to_string())));
+    }
     if !proposed_replacements.is_empty() {
         rows.push((
             "Proposed replacement",
@@ -155,6 +158,27 @@ mod tests {
         );
         assert!(proposes.contains("status accepted"), "{proposes}");
         assert!(!own.contains("<dt>Replaces</dt>"), "{own}");
+    }
+
+    #[test]
+    fn an_amended_decision_shows_the_day_of_its_amendment_after_its_date() {
+        let report = sound();
+        let id = DecisionId::parse("D-0003").unwrap();
+        let mut decision = report.knowledge.decision(&id).cloned().unwrap();
+        assert!(
+            !page("/decisions/D-0003")
+                .unwrap()
+                .content
+                .into_string()
+                .contains("<dt>Amended</dt>")
+        );
+        decision.amended = soroe_core::domain::Day::parse("2026-12-22");
+        let html = shown(&report.knowledge, &decision).into_string();
+        assert_eq!(row(&html, "Amended"), "2026-12-22");
+        assert!(
+            html.find("<dt>Date</dt>") < html.find("<dt>Amended</dt>"),
+            "{html}"
+        );
     }
 
     #[test]

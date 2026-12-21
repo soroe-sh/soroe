@@ -177,6 +177,7 @@ mod tests {
             scope: ScopeId::parse("billing").unwrap(),
             origin: Origin::Stated,
             date: Day::parse("2026-12-20").unwrap(),
+            amended: None,
             replaces: Vec::new(),
             text: DecisionText::default(),
         }
