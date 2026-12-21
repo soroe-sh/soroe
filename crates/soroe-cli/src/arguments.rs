@@ -14,7 +14,8 @@ Usage:
   soroe context <path> [<path> ...] [--root <dir>]
                                List the scopes each path belongs to and the decisions
                                in force there. A path is relative to the repository
-                               root and does not have to exist
+                               root and does not have to exist. After `--` every word
+                               is a path
   soroe intent                 Check that a pull request description, read on standard
                                input, carries the intent record
   soroe ticket new --title <text> --scope <scope id> --goal <text>
@@ -47,6 +48,7 @@ const NEW_TICKET_OPTIONS: [&str; 7] = [
     "--after",
 ];
 const TICKET_STATUS_OPTIONS: [&str; 2] = ["--root", "--reason"];
+const END_OF_OPTIONS: &str = "--";
 const CONTEXT_OPTIONS: [&str; 1] = ["--root"];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -110,7 +112,11 @@ fn context<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, Str
     let mut root = None;
     let mut paths = Vec::new();
     while let Some(word) = words.next() {
-        if word.starts_with("--") {
+        if word == END_OF_OPTIONS {
+            for path in words.by_ref() {
+                paths.push(repository_path(path)?);
+            }
+        } else if word.starts_with("--") {
             let value = value_of(word, words, &CONTEXT_OPTIONS, "context")?;
             once(&mut root, word, PathBuf::from(value))?;
         } else {
@@ -528,6 +534,23 @@ mod tests {
         ] {
             assert!(parse(&words(wrong)).is_err(), "{wrong:?}");
         }
+    }
+
+    #[test]
+    fn a_double_dash_ends_the_options_of_a_context_command() {
+        let Ok(Command::Context { root, paths }) = parse(&words(&[
+            "context", "--root", "/repo", "--", "--odd.rs", "--root", "b",
+        ])) else {
+            panic!("not a context command");
+        };
+        assert_eq!(root, PathBuf::from("/repo"));
+        let paths: Vec<&str> = paths.as_slice().iter().map(|path| path.as_str()).collect();
+        assert_eq!(paths, ["--odd.rs", "--root", "b"]);
+        assert_eq!(
+            parse(&words(&["context", "--"])),
+            Err("`context` needs at least one path".to_string())
+        );
+        assert!(parse(&words(&["context", "--", "../out"])).is_err());
     }
 
     #[test]

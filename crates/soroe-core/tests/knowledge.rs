@@ -591,3 +591,39 @@ fn a_path_pattern_with_a_trailing_slash_is_refused() {
         "write `<directory>/**` for everything under a directory",
     );
 }
+
+#[test]
+fn every_path_pattern_that_cannot_be_read_is_reported() {
+    let repo = Repo::valid("two-unreadable-patterns");
+    repo.edit(
+        SCOPE_BILLING,
+        "paths: [\"billing/**\"]",
+        "paths: [\"docs/\", \"a/**.rs\", \"{x}\"]",
+    );
+    let report = repo.check();
+    let findings: Vec<String> = report.findings.iter().map(ToString::to_string).collect();
+    assert_eq!(findings.len(), 3, "{findings:#?}");
+    for pattern in ["docs/", "a/**.rs", "{x}"] {
+        let expected = format!("`{pattern}` is not a path pattern");
+        assert!(
+            findings.iter().any(|finding| finding.contains(&expected)),
+            "{pattern}: {findings:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_path_pattern_with_surrounding_whitespace_is_refused() {
+    expect_finding(
+        "whitespace-pattern",
+        |repo| {
+            repo.edit(
+                SCOPE_BILLING,
+                "\"billing/**\"",
+                "\"billing/**\", \"docs/*.md \"",
+            )
+        },
+        SCOPE_BILLING,
+        "starts or ends with whitespace",
+    );
+}

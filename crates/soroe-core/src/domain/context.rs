@@ -31,7 +31,7 @@ impl Knowledge {
             .into_iter()
             .filter_map(|id| self.scope(id))
             .collect();
-        scopes.sort_by_key(|scope| (Reverse(self.lineage(scope).len()), &scope.id));
+        scopes.sort_by_cached_key(|scope| (Reverse(self.lineage(scope).len()), &scope.id));
         Context {
             path: path.clone(),
             scopes: scopes
@@ -158,7 +158,7 @@ mod tests {
     }
 
     #[test]
-    fn the_most_specific_scope_comes_first() {
+    fn a_scope_comes_before_the_scope_it_inherits_from() {
         assert_eq!(
             summary(&knowledge(), "src/billing/invoices/pdf.rs"),
             [
@@ -166,6 +166,21 @@ mod tests {
                 entry("billing", &["D-0003"]),
                 entry("cross-cutting", &["D-0001"])
             ]
+        );
+    }
+
+    #[test]
+    fn two_unrelated_scopes_that_match_one_file_come_in_the_order_of_their_ids() {
+        let mut knowledge = Knowledge::default();
+        knowledge
+            .add_scope(scope("broad", &["src/**"], None))
+            .unwrap();
+        knowledge
+            .add_scope(scope("narrow", &["src/billing/**"], None))
+            .unwrap();
+        assert_eq!(
+            summary(&knowledge, "src/billing/a.rs"),
+            [entry("broad", &[]), entry("narrow", &[])]
         );
     }
 

@@ -30,6 +30,7 @@ pub enum PatternRefusal {
     Negation,
     UnsupportedCharacter(char),
     DoubleStarInsideSegment,
+    WhitespaceAroundSegment(String),
 }
 
 impl PathPattern {
@@ -55,6 +56,10 @@ impl PathPattern {
             .split(SEPARATOR)
             .map(segment)
             .collect::<Result<Vec<PatternSegment>, PatternRefusal>>()?;
+        let mut segments = segments;
+        segments.dedup_by(|current, previous| {
+            current == &PatternSegment::AnySegments && previous == &PatternSegment::AnySegments
+        });
         Ok(Self {
             text: text.to_string(),
             segments,
@@ -74,6 +79,7 @@ impl PathPattern {
 fn segment(text: &str) -> Result<PatternSegment, PatternRefusal> {
     match text {
         "" => Err(PatternRefusal::EmptySegment),
+        _ if text.trim() != text => Err(PatternRefusal::WhitespaceAroundSegment(text.to_string())),
         "." | ".." => Err(PatternRefusal::RelativeSegment(text.to_string())),
         ANY_SEGMENTS => Ok(PatternSegment::AnySegments),
         _ if text.contains(ANY_SEGMENTS) => Err(PatternRefusal::DoubleStarInsideSegment),
@@ -82,20 +88,34 @@ fn segment(text: &str) -> Result<PatternSegment, PatternRefusal> {
 }
 
 fn segments_match(pattern: &[PatternSegment], path: &[&str]) -> bool {
-    match pattern.split_first() {
-        None => path.is_empty(),
-        Some((PatternSegment::AnySegments, rest)) => {
-            let mut tails = std::iter::successors(Some(path), |tail| {
-                tail.split_first().map(|(_, others)| others)
-            });
-            tails.any(|tail| segments_match(rest, tail))
-        }
-        Some((PatternSegment::Segment(expected), rest)) => {
-            path.split_first().is_some_and(|(first, others)| {
-                segment_matches(expected, first) && segments_match(rest, others)
-            })
+    let mut pattern_index = 0;
+    let mut path_index = 0;
+    let mut last_any: Option<(usize, usize)> = None;
+    while path_index < path.len() {
+        match pattern.get(pattern_index) {
+            Some(PatternSegment::AnySegments) => {
+                last_any = Some((pattern_index, path_index));
+                pattern_index += 1;
+            }
+            Some(PatternSegment::Segment(expected))
+                if segment_matches(expected, path[path_index]) =>
+            {
+                pattern_index += 1;
+                path_index += 1;
+            }
+            _ => match last_any {
+                Some((any_index, any_path_index)) => {
+                    pattern_index = any_index + 1;
+                    path_index = any_path_index + 1;
+                    last_any = Some((any_index, path_index));
+                }
+                None => return false,
+            },
         }
     }
+    pattern[pattern_index..]
+        .iter()
+        .all(|segment| *segment == PatternSegment::AnySegments)
 }
 
 fn segment_matches(pattern: &str, segment: &str) -> bool {
@@ -144,6 +164,9 @@ impl fmt::Display for PatternRefusal {
                 format!("`{}` is not allowed", character.escape_default())
             }
             Self::DoubleStarInsideSegment => "`**` is allowed only as a whole segment".to_string(),
+            Self::WhitespaceAroundSegment(text) => {
+                format!("the segment `{text}` starts or ends with whitespace")
+            }
         };
         write!(f, "{reason}; {}", PathPattern::SYNTAX)
     }
@@ -261,6 +284,18 @@ mod tests {
             ("src\\a.rs", PatternRefusal::UnsupportedCharacter('\\')),
             ("src/**.rs", PatternRefusal::DoubleStarInsideSegment),
             ("src/a**", PatternRefusal::DoubleStarInsideSegment),
+            (
+                "docs/*.md ",
+                PatternRefusal::WhitespaceAroundSegment("*.md ".to_string()),
+            ),
+            (
+                " src/**",
+                PatternRefusal::WhitespaceAroundSegment(" src".to_string()),
+            ),
+            (
+                "src/ /a",
+                PatternRefusal::WhitespaceAroundSegment(" ".to_string()),
+            ),
         ] {
             assert_eq!(PathPattern::parse(text), Err(refusal.clone()), "{text}");
             assert!(
@@ -268,6 +303,43 @@ mod tests {
                 "{refusal}"
             );
         }
+    }
+
+    #[test]
+    fn whitespace_inside_a_segment_is_kept() {
+        assert_matches("docs/a b.md", &["docs/a b.md"], &["docs/ab.md"]);
+    }
+
+    fn deep_path(depth: usize, last: &str) -> String {
+        let mut segments = vec!["a"; depth - 1];
+        segments.push(last);
+        segments.join("/")
+    }
+
+    #[test]
+    fn many_double_stars_in_a_row_match_in_polynomial_time() {
+        let text = format!("{}x", "**/".repeat(20));
+        let pattern = pattern(&text);
+        assert_eq!(pattern.segments.len(), 2);
+        assert!(!pattern.matches(&path(&deep_path(60, "y"))));
+        assert!(pattern.matches(&path(&deep_path(60, "x"))));
+    }
+
+    #[test]
+    fn alternating_double_stars_match_in_polynomial_time() {
+        let text = format!("**/{}x", "a/**/".repeat(20));
+        let pattern = pattern(&text);
+        assert!(!pattern.matches(&path(&deep_path(60, "y"))));
+        assert!(pattern.matches(&path(&deep_path(60, "x"))));
+    }
+
+    #[test]
+    fn many_stars_in_a_segment_match_in_polynomial_time() {
+        let text = format!("{}x", "*a".repeat(30));
+        let pattern = pattern(&text);
+        let name = "a".repeat(200);
+        assert!(!pattern.matches(&path(&name)));
+        assert!(pattern.matches(&path(&format!("{name}x"))));
     }
 
     #[test]

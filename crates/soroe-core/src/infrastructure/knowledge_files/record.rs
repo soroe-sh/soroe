@@ -43,12 +43,12 @@ impl Record for Scope {
         let title = fields.scalar("title");
         let owners = fields.at_least_one("owners");
         let paths = fields.at_least_one("paths").and_then(|patterns| {
-            let patterns = patterns
+            let parsed: Vec<Option<PathPattern>> = patterns
                 .as_slice()
                 .iter()
                 .map(|pattern| fields.path_pattern("paths", pattern))
-                .collect::<Option<Vec<PathPattern>>>()?;
-            AtLeastOne::from_vec(patterns)
+                .collect();
+            AtLeastOne::from_vec(parsed.into_iter().collect::<Option<Vec<PathPattern>>>()?)
         });
         let inherits = match fields.optional_scalar("inherits") {
             Some(parent) => Some(fields.scope_id("inherits", &parent, |parent| {
