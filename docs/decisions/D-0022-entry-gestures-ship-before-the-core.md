@@ -11,7 +11,7 @@ date: 2026-12-20
 
 ## Decision
 
-The roadmap has six steps, in this order: entry gestures, core, memory and decisions, threads and tickets, server mode, execution. The first step ships the delivery canary and the gate proof in the CLI alone, before the journal exists. Two weeks of incident logging on a real project come before any product code, and their result may change the order.
+The roadmap has six steps, in this order: entry gestures, core, memory and decisions, threads and tickets, server mode, execution. The first step ships the delivery canary and the gate proof in the CLI alone, before the journal exists. Misalignment incidents are logged in this repository as they happen, with no fixed duration and no outside project, and what they show may change the order.
 
 ## Why
 

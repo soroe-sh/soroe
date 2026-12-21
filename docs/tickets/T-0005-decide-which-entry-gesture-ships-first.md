@@ -12,7 +12,7 @@ after: [T-0003]
 
 ## Goal
 
-Step 1 ships the delivery canary and the gate proof. Only one can come first, and the incident log should say which problem is the more frequent.
+Step 1 ships the delivery canary and the gate proof. Only one can come first. The choice is made on what the incident log holds when it is due, which is the best view available of which problem is the more frequent.
 
 ## Done when
 
