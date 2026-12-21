@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::existing_path::resolved;
 use crate::application::{GitRepository, GitUnavailable, HooksDirectory, Trailers};
 use crate::domain::SessionTrailer;
 
@@ -188,27 +189,8 @@ impl GitRepository for Git {
 }
 
 fn is_inside(path: &Path, top: &Path) -> bool {
-    let canonical = |path: &Path| {
-        let mut existing = path.to_path_buf();
-        let mut rest = Vec::new();
-        loop {
-            if let Ok(found) = existing.canonicalize() {
-                return rest
-                    .into_iter()
-                    .rev()
-                    .fold(found, |path, part| path.join(part));
-            }
-            match (existing.file_name().map(OsString::from), existing.parent()) {
-                (Some(name), Some(parent)) => {
-                    rest.push(name);
-                    existing = parent.to_path_buf();
-                }
-                _ => return path.to_path_buf(),
-            }
-        }
-    };
-    let path = canonical(path);
-    let top = canonical(top);
+    let path = resolved(path);
+    let top = resolved(top);
     path.starts_with(&top) && !path.starts_with(top.join(".git"))
 }
 
