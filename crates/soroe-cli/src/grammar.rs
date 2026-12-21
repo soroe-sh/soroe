@@ -76,9 +76,10 @@ a first scope `cross-cutting` over every path when there is no scope yet, AGENTS
 and, for GitHub, the pull request template and the workflow .github/workflows/soroe.yml.
 It installs the git hook in the `.git/hooks` of the clone, and leaves it out, naming the
 directory, where the configuration of git sends the hooks elsewhere. It installs the
-hook of Claude Code when the root holds `.claude` or `--harness claude-code` asks for it. It first plans everything and checks every
-precondition, then writes. It never changes a file that is there, and a second run
-writes nothing. It prints one line per item: written, kept or left out, and why.
+hook of Claude Code when the root holds `.claude` or `--harness claude-code` asks for it.
+It first plans everything and checks every precondition, then writes. It never changes a
+file that is there, and a second run writes nothing. It prints one line per item:
+written, kept or left out, and why.
 
 The forge is read from the URL of the `origin` remote. A scope needs an owner that soroe
 cannot guess: give `--owner` when there is no scope yet. soroe never runs `git init`.
@@ -95,8 +96,7 @@ Exit codes: 0 when the repository holds what init gives, also when it held it al
 1 when the knowledge already there has problems, which it prints, and nothing is
 written, 2 when it could not run: not in a git repository, no `--owner` where a scope
 must be written, something in the way of a file or folder, such as a symbolic link at
-or on the way to it, git missing from the PATH or
-a file that cannot be read or written."
+or on the way to it, git missing from the PATH or a file that cannot be read or written."
     )
 }
 
