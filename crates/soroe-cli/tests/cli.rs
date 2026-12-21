@@ -79,7 +79,7 @@ fn exits_with_2_when_the_repository_cannot_be_read() {
     let missing = std::env::temp_dir().join(format!("soroe-cli-{}-missing", std::process::id()));
     let output = soroe(&["check", "--root", missing.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot read the repository"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("which does not exist"));
 }
 
 #[test]
@@ -311,7 +311,13 @@ fn a_new_ticket_takes_the_number_after_the_highest_and_passes_the_check() {
     assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
     assert_eq!(
         stdout(&output),
-        "soroe ticket: T-0006 created in docs/tickets/T-0006-write-tickets-through-the-core.md\n"
+        format!(
+            "soroe ticket: T-0006 created in {}\n",
+            scratch
+                .root
+                .join("docs/tickets/T-0006-write-tickets-through-the-core.md")
+                .display()
+        )
     );
     let text = scratch.read("docs/tickets/T-0006-write-tickets-through-the-core.md");
     assert!(
@@ -416,7 +422,10 @@ fn a_status_change_rewrites_only_the_status_line() {
     assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
     assert_eq!(
         stdout(&output),
-        "soroe ticket: T-0005 is now in-progress in docs/tickets/T-0005-fifth.md\n"
+        format!(
+            "soroe ticket: T-0005 is now in-progress in {}\n",
+            scratch.root.join("docs/tickets/T-0005-fifth.md").display()
+        )
     );
     assert_eq!(
         scratch.read("docs/tickets/T-0005-fifth.md"),
@@ -794,5 +803,5 @@ fn context_exits_with_2_when_the_repository_cannot_be_read() {
         std::env::temp_dir().join(format!("soroe-cli-{}-context-missing", std::process::id()));
     let output = soroe(&["context", "a.rs", "--root", missing.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot read the repository"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("which does not exist"));
 }

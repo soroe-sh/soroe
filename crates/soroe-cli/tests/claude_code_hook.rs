@@ -641,7 +641,7 @@ fn install_refuses_a_root_that_does_not_exist_and_warns_about_one_without_knowle
         b"",
     );
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("is not a directory"));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("does not exist"));
     assert!(!missing.exists());
 
     let bare = scratch.root.join("bare");

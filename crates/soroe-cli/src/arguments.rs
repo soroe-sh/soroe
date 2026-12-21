@@ -65,9 +65,11 @@ Usage:
   soroe --version
   soroe --help
 
-Without `--root`, soroe reads the repository it runs in, found as git finds it: the
-current directory or the nearest one above it that holds `.git`. `--root` names the
-root of the repository itself, not a directory inside it.
+Without `--root`, soroe reads the repository it runs in: the current directory or the
+nearest one above it that holds an entry named `.git`, which soroe does not check, and
+`GIT_DIR` and `GIT_WORK_TREE` are ignored. A directory with knowledge files but no
+`.git` inside another working tree is refused: name the one you mean with `--root`.
+`--root` names the root of the repository itself, not a directory inside it.
 
 Exit codes: 0 when everything holds, 1 when a problem was found or a rule refused the
 change, 2 when the command could not run: a usage error, a directory in no repository,

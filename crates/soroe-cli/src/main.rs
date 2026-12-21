@@ -2,10 +2,11 @@ mod arguments;
 mod presentation;
 
 use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::panic::{self, AssertUnwindSafe};
-use std::path::{Path, PathBuf};
+use std::path::{self, Path, PathBuf};
 use std::process::ExitCode;
 
 use soroe_core::application::{self, FoundRoot, Report, RootRequest, SourceUnavailable};
@@ -23,7 +24,20 @@ const EXIT_PROBLEM_FOUND: u8 = 1;
 const EXIT_COULD_NOT_RUN: u8 = 2;
 
 fn main() -> ExitCode {
-    let words: Vec<String> = env::args().skip(1).collect();
+    let raw: Vec<OsString> = env::args_os().skip(1).collect();
+    let Ok(words) = raw
+        .iter()
+        .map(|word| word.to_str().map(str::to_string).ok_or(()))
+        .collect::<Result<Vec<String>, ()>>()
+    else {
+        eprintln!("soroe: an argument is not UTF-8, and soroe reads paths and words as UTF-8");
+        let is_a_hook = raw.first().is_some_and(|word| word == "hook");
+        return if is_a_hook {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(EXIT_COULD_NOT_RUN)
+        };
+    };
     let command = match arguments::parse(&words) {
         Ok(command) => command,
         Err(message) => {
@@ -72,9 +86,10 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
             ))?
         }
         Command::NewTicket { root, draft } => {
-            let files = KnowledgeFiles::at(root_directory(root)?);
+            let root = absolute(root_directory(root)?);
+            let files = KnowledgeFiles::at(&root);
             let created = application::open_ticket(&SystemClock, &files, draft.clone());
-            presentation::ticket_created(created)?
+            presentation::ticket_created(&root, created)?
         }
         Command::TicketStatus {
             root,
@@ -82,10 +97,11 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
             status,
             reason,
         } => {
-            let files = KnowledgeFiles::at(root_directory(root)?);
+            let root = absolute(root_directory(root)?);
+            let files = KnowledgeFiles::at(&root);
             let recorded =
                 application::change_ticket_status(&files, ticket, *status, reason.clone());
-            presentation::ticket_status(recorded)?
+            presentation::ticket_status(&root, recorded)?
         }
         Command::Mcp(root) => serve_over_mcp(&root_directory(root)?)?,
         Command::Ui { root, port } => serve_the_page(&root_directory(root)?, *port)?,
@@ -95,14 +111,14 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
         Command::InstallGitHook(root) => {
             let root = root_directory(root)?;
             presentation::git_hook_installed(application::install_git_hook(
-                &Git::in_directory(a_directory(&root)?),
+                &Git::in_directory(&root),
                 &GitHookFiles,
             ))?
         }
         Command::UninstallGitHook(root) => {
             let root = root_directory(root)?;
             presentation::git_hook_removed(application::uninstall_git_hook(
-                &Git::in_directory(a_directory(&root)?),
+                &Git::in_directory(&root),
                 &GitHookFiles,
             ))?
         }
@@ -147,17 +163,6 @@ fn serve_the_page(root: &Path, port: u16) -> Result<Outcome, SourceUnavailable> 
 }
 
 const CLAUDE_ENV_FILE: &str = "CLAUDE_ENV_FILE";
-
-fn a_directory(root: &Path) -> Result<&Path, SourceUnavailable> {
-    if root.is_dir() {
-        Ok(root)
-    } else {
-        Err(SourceUnavailable(format!(
-            "{} is not a directory, so there is no repository whose git hook soroe could change. Nothing was written",
-            root.display()
-        )))
-    }
-}
 
 fn answer_the_git_hook(words: &[String]) {
     let answered = panic::catch_unwind(AssertUnwindSafe(|| {
@@ -253,12 +258,6 @@ fn session_memory() -> SessionFiles {
 }
 
 fn install_the_claude_code_hook(root: &Path) -> Result<Outcome, SourceUnavailable> {
-    if !root.is_dir() {
-        return Err(SourceUnavailable(format!(
-            "{} is not a directory, so there is no repository to add the hook to. Nothing was written",
-            root.display()
-        )));
-    }
     let settings = root.join(claude_code::SETTINGS_FILE);
     let shown = settings.display().to_string();
     let existing = match fs::read_to_string(&settings) {
@@ -321,6 +320,10 @@ fn root_of(named: &NamedRoot) -> Result<FoundRoot, SourceUnavailable> {
     };
     application::find_root(&checkouts(), request)
         .map_err(|no_root| SourceUnavailable(no_root.to_string()))
+}
+
+fn absolute(directory: PathBuf) -> PathBuf {
+    path::absolute(&directory).unwrap_or(directory)
 }
 
 fn root_directory(named: &NamedRoot) -> Result<PathBuf, SourceUnavailable> {

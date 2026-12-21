@@ -374,11 +374,15 @@ fn context(context: &Context) -> String {
 }
 
 pub fn ticket_created(
+    root: &Path,
     created: Result<Created, TicketNotWritten>,
 ) -> Result<Outcome, SourceUnavailable> {
     match created {
         Ok(Created { id, path }) => Ok(Outcome {
-            text: format!("soroe ticket: {id} created in {}\n", path.display()),
+            text: format!(
+                "soroe ticket: {id} created in {}\n",
+                root.join(path).display()
+            ),
             ok: true,
         }),
         Err(not_written) => not_written_because(not_written),
@@ -386,11 +390,15 @@ pub fn ticket_created(
 }
 
 pub fn ticket_status(
+    root: &Path,
     recorded: Result<StatusRecorded, TicketNotWritten>,
 ) -> Result<Outcome, SourceUnavailable> {
     match recorded {
         Ok(StatusRecorded::Written { id, status, path }) => Ok(Outcome {
-            text: format!("soroe ticket: {id} is now {status} in {}\n", path.display()),
+            text: format!(
+                "soroe ticket: {id} is now {status} in {}\n",
+                root.join(path).display()
+            ),
             ok: true,
         }),
         Ok(StatusRecorded::AlreadySet { id, status }) => Ok(Outcome {

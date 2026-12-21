@@ -427,7 +427,10 @@ fn tickets_are_written_at_the_root_from_a_subdirectory() {
         .succeeded();
     assert_eq!(
         changed,
-        "soroe ticket: T-0001 is now in-progress in docs/tickets/T-0001-first.md\n"
+        format!(
+            "soroe ticket: T-0001 is now in-progress in {}\n",
+            root.join("docs/tickets/T-0001-first.md").display()
+        )
     );
     assert!(
         fs::read_to_string(root.join("docs/tickets/T-0001-first.md"))
@@ -451,7 +454,13 @@ fn tickets_are_written_at_the_root_from_a_subdirectory() {
             ],
         )
         .succeeded();
-    assert!(created.contains("T-0002 created in docs/tickets/T-0002-second.md"));
+    assert!(
+        created.contains(&format!(
+            "T-0002 created in {}",
+            root.join("docs/tickets/T-0002-second.md").display()
+        )),
+        "{created}"
+    );
     assert!(root.join("docs/tickets/T-0002-second.md").is_file());
     assert!(!inside.join("docs").exists());
 }
@@ -574,4 +583,260 @@ fn the_local_page_reads_the_repository_it_was_started_in() {
     let _ = child.wait();
     assert!(page.starts_with("HTTP/1.1 200"), "{page}");
     assert!(page.contains("T-0001"), "{page}");
+}
+
+fn files_under(directory: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    let mut waiting = vec![directory.to_path_buf()];
+    while let Some(next) = waiting.pop() {
+        for entry in fs::read_dir(&next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                waiting.push(path);
+            } else {
+                found.push((path.clone(), fs::read(&path).unwrap()));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+fn a_vendored_folder(lab: &Lab) -> (PathBuf, PathBuf) {
+    let outer = lab.committed_repository("outer");
+    lab.knowledge_in("outer/vendor/proj");
+    fs::create_dir_all(lab.path("outer/vendor/proj/src/deep")).unwrap();
+    (outer.clone(), outer.join("vendor/proj"))
+}
+
+fn hook_input(file: &Path) -> String {
+    serde_json::json!({
+        "session_id": "session-1",
+        "transcript_path": "/home/user/.claude/projects/x/t.jsonl",
+        "cwd": "/",
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Write",
+        "tool_input": { "file_path": file, "content": "text" },
+        "tool_response": { "filePath": file, "type": "create" },
+        "tool_use_id": "toolu_01",
+        "duration_ms": 3
+    })
+    .to_string()
+}
+
+fn the_claude_code_hook(lab: &Lab, memory: &str, file: &Path) -> Output {
+    let mut child = lab
+        .command(env!("CARGO_BIN_EXE_soroe"), &lab.base)
+        .args(["hook", "claude-code"])
+        .env("SOROE_SESSION_MEMORY", lab.path(memory))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(hook_input(file).as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn a_folder_with_knowledge_and_no_git_inside_a_repository_is_refused_by_every_command() {
+    let lab = Lab::new("vendored");
+    let (outer, inner) = a_vendored_folder(&lab);
+    let before = files_under(&outer);
+    let new_ticket = [
+        "ticket",
+        "new",
+        "--title",
+        "Probe",
+        "--scope",
+        "cross-cutting",
+        "--goal",
+        "g",
+        "--done-when",
+        "x",
+    ];
+    let commands: [&[&str]; 10] = [
+        &["check"],
+        &["board"],
+        &["gates"],
+        &["context", "src/a.rs"],
+        &new_ticket,
+        &["ticket", "status", "T-0001", "in-progress"],
+        &["hook", "install", "claude-code"],
+        &["hook", "install", "git"],
+        &["hook", "uninstall", "git"],
+        &["amendments", "--base", "HEAD", "--main", "HEAD"],
+    ];
+    for directory in [inner.clone(), inner.join("src/deep")] {
+        for words in commands {
+            let refused = lab.soroe(&directory, words).could_not_run();
+            assert!(
+                refused.contains(&inner.display().to_string())
+                    && refused.contains(&format!("the git repository at {}", outer.display()))
+                    && refused.contains(&format!("`--root {}`", inner.display()))
+                    && refused.contains(&format!("`--root {}`", outer.display())),
+                "{words:?} from {}: {refused}",
+                directory.display()
+            );
+        }
+    }
+    assert_eq!(files_under(&outer), before);
+}
+
+#[test]
+fn a_vendored_folder_is_read_and_written_when_it_or_the_outer_repository_is_named() {
+    let lab = Lab::new("vendored-named");
+    let (outer, inner) = a_vendored_folder(&lab);
+    let ticket = [
+        "ticket",
+        "new",
+        "--title",
+        "Probe",
+        "--scope",
+        "cross-cutting",
+        "--goal",
+        "g",
+        "--done-when",
+        "x",
+    ];
+    for named in [&inner, &outer] {
+        let root = named.to_str().unwrap();
+        for words in [&["check"][..], &["board"][..]] {
+            let mut words = words.to_vec();
+            words.extend(["--root", root]);
+            lab.soroe(&inner, &words).succeeded();
+        }
+        let mut words = ticket.to_vec();
+        words.extend(["--root", root]);
+        let created = lab.soroe(&inner, &words).succeeded();
+        assert!(
+            created.contains(&format!("{}/docs/tickets/", named.display())),
+            "{created}"
+        );
+    }
+    assert_eq!(fs::read_dir(inner.join("docs/tickets")).unwrap().count(), 2);
+    assert_eq!(fs::read_dir(outer.join("docs/tickets")).unwrap().count(), 2);
+}
+
+#[test]
+fn the_claude_code_hook_delivers_nothing_for_a_file_of_a_vendored_folder() {
+    let lab = Lab::new("vendored-hook");
+    let (outer, inner) = a_vendored_folder(&lab);
+    lab.write(
+        "outer/docs/scopes/core.md",
+        &CORE_SCOPE.replace("src/core/**", "**"),
+    );
+    let delivered = the_claude_code_hook(&lab, "memory-outer", &outer.join("src/core/a.rs"));
+    assert_eq!(delivered.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&delivered.stdout).contains("D-0001"));
+    for file in [
+        inner.join("src/a.rs"),
+        inner.join("src/core/a.rs"),
+        inner.join("docs/decisions/D-0001-one-write-path.md"),
+    ] {
+        let silent = the_claude_code_hook(&lab, "memory-inner", &file);
+        assert_eq!(silent.status.code(), Some(0), "{}", file.display());
+        assert!(
+            silent.stdout.is_empty(),
+            "{}: {}",
+            file.display(),
+            String::from_utf8_lossy(&silent.stdout)
+        );
+    }
+}
+
+#[test]
+fn an_empty_path_is_refused_from_every_directory() {
+    let lab = Lab::new("empty-path");
+    let root = lab.repository("repo");
+    for directory in [root.clone(), root.join("src"), root.join("src/core")] {
+        let refused = lab.soroe(&directory, &["context", ""]).could_not_run();
+        assert_eq!(
+            refused,
+            "soroe: `` is not a path in the repository: it names no file or directory inside the repository\n",
+            "{}",
+            directory.display()
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_directory_whose_name_is_not_utf8_gives_no_invented_path() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let lab = Lab::new("not-utf8");
+    let root = lab.repository("repo");
+    let odd = root.join(OsStr::from_bytes(b"\xff"));
+    fs::create_dir_all(&odd).unwrap();
+    let refused = lab.soroe(&odd, &["context", "x.rs"]).could_not_run();
+    assert!(refused.contains("is not UTF-8"), "{refused}");
+    assert!(refused.contains("`x.rs`"), "{refused}");
+    lab.soroe(&odd, &["check"]).succeeded();
+}
+
+#[test]
+fn a_named_root_that_is_a_file_or_missing_is_not_called_a_directory_in_the_repository() {
+    let lab = Lab::new("named-kinds");
+    let root = lab.repository("repo");
+    let file = root.join("src/core/lib.rs");
+    fs::write(&file, "").unwrap();
+    let missing = root.join("missing");
+    for (named, why) in [
+        (&file, "which is not a directory"),
+        (&missing, "which does not exist"),
+    ] {
+        for words in [
+            &["check"][..],
+            &["context", "a.rs"][..],
+            &["hook", "install", "claude-code"][..],
+            &["hook", "install", "git"][..],
+        ] {
+            let mut words = words.to_vec();
+            words.extend(["--root", named.to_str().unwrap()]);
+            let refused = lab.soroe(&root, &words).could_not_run();
+            assert_eq!(
+                refused,
+                format!(
+                    "soroe: `--root` names {}, {why}. Name the root of a repository with `--root <dir>`\n",
+                    named.display()
+                ),
+                "{words:?}"
+            );
+        }
+    }
+    assert!(!root.join(".claude").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_argument_that_is_not_utf8_is_refused_and_a_hook_still_exits_0() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let lab = Lab::new("argument-not-utf8");
+    let root = lab.repository("repo");
+    let odd = OsStr::from_bytes(b"\xff");
+    let refused = lab
+        .command(env!("CARGO_BIN_EXE_soroe"), &root)
+        .args(["context"])
+        .arg(odd)
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("is not UTF-8"));
+    let hook = lab
+        .command(env!("CARGO_BIN_EXE_soroe"), &root)
+        .args(["hook", "git"])
+        .arg(odd)
+        .output()
+        .unwrap();
+    assert_eq!(hook.status.code(), Some(0));
+    assert!(hook.stdout.is_empty());
 }
