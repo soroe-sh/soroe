@@ -1,7 +1,7 @@
 ---
 id: T-0019
 title: Find the repository from any subdirectory
-status: todo
+status: done
 scope: cross-cutting
 date: 2026-12-21
 decisions: [D-0013, D-0016]
