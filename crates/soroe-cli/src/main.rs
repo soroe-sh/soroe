@@ -1,26 +1,36 @@
 mod arguments;
+mod grammar;
 mod presentation;
 
 use std::env;
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-use soroe_core::application::{self, Report, SourceUnavailable};
-use soroe_core::infrastructure::KnowledgeFiles;
+use soroe_core::application::{self, FoundRoot, Report, RootRequest, SourceUnavailable};
+use soroe_core::infrastructure::{Checkouts, KnowledgeFiles};
 
-use arguments::Command;
+use arguments::{Command, NamedRoot, Parsed};
 use presentation::Outcome;
 
 const EXIT_PROBLEM_FOUND: u8 = 1;
-const EXIT_USAGE_ERROR: u8 = 2;
+const EXIT_COULD_NOT_RUN: u8 = 2;
 
 fn main() -> ExitCode {
-    let words: Vec<String> = env::args().skip(1).collect();
+    let raw: Vec<OsString> = env::args_os().skip(1).collect();
+    let Ok(words) = raw
+        .iter()
+        .map(|word| word.to_str().map(str::to_string).ok_or(()))
+        .collect::<Result<Vec<String>, ()>>()
+    else {
+        eprintln!("soroe: an argument is not UTF-8, and soroe reads paths and words as UTF-8");
+        return ExitCode::from(EXIT_COULD_NOT_RUN);
+    };
     let command = match arguments::parse(&words) {
-        Ok(command) => command,
-        Err(message) => {
-            eprintln!("soroe: {message}\n\n{}", arguments::USAGE);
-            return ExitCode::from(EXIT_USAGE_ERROR);
+        Parsed::Run(command) => command,
+        Parsed::Print(printed) => {
+            printed.print();
+            return ExitCode::from(printed.exit_code());
         }
     };
     match run(&command) {
@@ -33,8 +43,8 @@ fn main() -> ExitCode {
             }
         }
         Err(error) => {
-            eprintln!("soroe: cannot read the repository: {error}");
-            ExitCode::from(EXIT_PROBLEM_FOUND)
+            eprintln!("soroe: {error}");
+            ExitCode::from(EXIT_COULD_NOT_RUN)
         }
     }
 }
@@ -44,11 +54,36 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
         Command::Check(root) => presentation::check(&report_on(root)?),
         Command::Gates(root) => presentation::gates(&report_on(root)?),
         Command::Board(root) => presentation::board(&report_on(root)?),
-        Command::Version => presentation::version(soroe_core::VERSION),
-        Command::Help => presentation::help(arguments::USAGE),
     })
 }
 
-fn report_on(root: &Path) -> Result<Report, SourceUnavailable> {
-    application::check(&KnowledgeFiles::at(root))
+fn report_on(root: &NamedRoot) -> Result<Report, SourceUnavailable> {
+    application::check(&KnowledgeFiles::at(root_directory(root)?))
+}
+
+const CEILING_DIRECTORIES: &str = "GIT_CEILING_DIRECTORIES";
+
+fn checkouts() -> Checkouts {
+    Checkouts::bounded_by(
+        env::var_os(CEILING_DIRECTORIES)
+            .map(|ceilings| env::split_paths(&ceilings).collect::<Vec<_>>())
+            .unwrap_or_default(),
+    )
+}
+
+fn root_of(named: &NamedRoot) -> Result<FoundRoot, SourceUnavailable> {
+    let request = match named {
+        Some(directory) => RootRequest::Named(directory.clone()),
+        None => RootRequest::FromHere(env::current_dir().map_err(|error| {
+            SourceUnavailable(format!(
+                "cannot tell which directory soroe runs in, so it cannot find the repository: {error}. Name its root with `--root <dir>`"
+            ))
+        })?),
+    };
+    application::find_root(&checkouts(), request)
+        .map_err(|no_root| SourceUnavailable(no_root.to_string()))
+}
+
+fn root_directory(named: &NamedRoot) -> Result<PathBuf, SourceUnavailable> {
+    root_of(named).map(|found| found.directory)
 }

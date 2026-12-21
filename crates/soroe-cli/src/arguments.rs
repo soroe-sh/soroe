@@ -1,59 +1,104 @@
+use std::any::Any;
 use std::path::PathBuf;
 
-pub const USAGE: &str = "\
-soroe keeps a team's decisions aligned with what its agents do.
+use clap::error::ErrorKind;
+use clap::{ArgMatches, Error};
 
-Usage:
-  soroe check [--root <dir>]   Check the knowledge files under docs/
-  soroe gates [--root <dir>]   List the gates and when each was last seen failing
-  soroe board [--root <dir>]   List the tickets by status
-  soroe --version
-  soroe --help
+use crate::grammar::{self, *};
 
-`--root` is the repository to read. It defaults to the current directory.
+const EXIT_COULD_NOT_RUN: u8 = 2;
+const EXIT_NOTHING_TO_REFUSE: u8 = 0;
 
-Exit codes: 0 when everything holds, 1 when a problem was found, 2 on a usage error.";
-
-const CURRENT_DIRECTORY: &str = ".";
+pub type NamedRoot = Option<PathBuf>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
-    Check(PathBuf),
-    Gates(PathBuf),
-    Board(PathBuf),
-    Version,
-    Help,
+    Check(NamedRoot),
+    Gates(NamedRoot),
+    Board(NamedRoot),
 }
 
-pub fn parse(words: &[String]) -> Result<Command, String> {
-    let mut words = words.iter().map(String::as_str);
-    let Some(name) = words.next() else {
-        return Ok(Command::Help);
-    };
-    let command_on: fn(PathBuf) -> Command = match name {
-        "check" => Command::Check,
-        "gates" => Command::Gates,
-        "board" => Command::Board,
-        "--version" | "-V" => return Ok(Command::Version),
-        "--help" | "-h" | "help" => return Ok(Command::Help),
-        other => return Err(format!("unknown command `{other}`")),
-    };
-    let mut root = PathBuf::from(CURRENT_DIRECTORY);
-    while let Some(word) = words.next() {
-        match word {
-            "--root" => match words.next() {
-                Some(directory) => root = PathBuf::from(directory),
-                None => return Err("`--root` needs a directory".into()),
-            },
-            other => return Err(format!("unexpected argument `{other}` after `{name}`")),
+#[derive(Debug)]
+pub enum Printed {
+    Help(String),
+    Clap(Error),
+}
+
+impl Printed {
+    pub fn print(&self) {
+        match self {
+            Self::Help(text) => print!("{text}"),
+            Self::Clap(error) => {
+                let _ = error.print();
+            }
         }
     }
-    Ok(command_on(root))
+
+    pub fn exit_code(&self) -> u8 {
+        match self {
+            Self::Clap(error) if error.use_stderr() => EXIT_COULD_NOT_RUN,
+            Self::Help(_) | Self::Clap(_) => EXIT_NOTHING_TO_REFUSE,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum Parsed {
+    Run(Command),
+    Print(Printed),
+}
+
+pub fn parse(words: &[String]) -> Parsed {
+    match words {
+        [] => Parsed::Print(Printed::Help(
+            grammar::command().render_long_help().to_string(),
+        )),
+        _ => match parse_command(words) {
+            Ok(command) => Parsed::Run(command),
+            Err(error) => Parsed::Print(Printed::Clap(error)),
+        },
+    }
+}
+
+fn parse_command(words: &[String]) -> Result<Command, Error> {
+    let arguments = std::iter::once(NAME.to_string()).chain(words.iter().cloned());
+    let matches = grammar::command().try_get_matches_from(arguments)?;
+    match matches.subcommand() {
+        Some((CHECK, found)) => Ok(Command::Check(root(found)?)),
+        Some((GATES, found)) => Ok(Command::Gates(root(found)?)),
+        Some((BOARD, found)) => Ok(Command::Board(root(found)?)),
+        _ => Err(defect("a command is required and none was matched")),
+    }
+}
+
+fn defect(what: &str) -> Error {
+    Error::raw(
+        ErrorKind::InvalidValue,
+        format!("this is a defect of soroe, not a mistake of yours: {what}\n"),
+    )
+}
+
+fn root(found: &ArgMatches) -> Result<NamedRoot, Error> {
+    optional::<PathBuf>(found, ROOT)
+}
+
+fn optional<T: Any + Clone + Send + Sync + 'static>(
+    found: &ArgMatches,
+    name: &str,
+) -> Result<Option<T>, Error> {
+    found
+        .try_get_one::<T>(name)
+        .map(|value| value.cloned())
+        .map_err(|error| Error::raw(ErrorKind::InvalidValue, error.to_string()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse(words: &[String]) -> Result<Command, String> {
+        parse_command(words).map_err(|error| error.to_string())
+    }
 
     fn words(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| word.to_string()).collect()
@@ -61,20 +106,12 @@ mod tests {
 
     #[test]
     fn parses_commands() {
-        assert_eq!(parse(&words(&[])), Ok(Command::Help));
-        assert_eq!(parse(&words(&["--version"])), Ok(Command::Version));
-        assert_eq!(
-            parse(&words(&["check"])),
-            Ok(Command::Check(PathBuf::from(".")))
-        );
+        assert_eq!(parse(&words(&["check"])), Ok(Command::Check(None)));
         assert_eq!(
             parse(&words(&["gates", "--root", "/repo"])),
-            Ok(Command::Gates(PathBuf::from("/repo")))
+            Ok(Command::Gates(Some(PathBuf::from("/repo"))))
         );
-        assert_eq!(
-            parse(&words(&["board"])),
-            Ok(Command::Board(PathBuf::from(".")))
-        );
+        assert_eq!(parse(&words(&["board"])), Ok(Command::Board(None)));
     }
 
     #[test]
@@ -83,9 +120,26 @@ mod tests {
             &["deploy"][..],
             &["check", "--root"],
             &["check", "--fast"],
+            &["check", "--root", "/a", "--root", "/b"],
             &["check", "extra"],
         ] {
             assert!(parse(&words(unknown)).is_err(), "{unknown:?}");
+        }
+    }
+
+    #[test]
+    fn something_to_print_carries_the_exit_code_of_what_it_says() {
+        for (line, code) in [
+            (&[][..], 0),
+            (&["--help"], 0),
+            (&["--version"], 0),
+            (&["deploy"], 2),
+            (&["check", "--fast"], 2),
+        ] {
+            let Parsed::Print(printed) = super::parse(&words(line)) else {
+                panic!("{line:?} was not something to print");
+            };
+            assert_eq!(printed.exit_code(), code, "{line:?}");
         }
     }
 }
