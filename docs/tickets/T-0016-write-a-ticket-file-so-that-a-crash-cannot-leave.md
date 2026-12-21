@@ -4,7 +4,7 @@ title: Write a ticket file so that a crash cannot leave it empty
 status: todo
 scope: cross-cutting
 date: 2026-12-21
-decisions: [D-0029, D-0033, D-0038]
+decisions: [D-0012, D-0033, D-0038]
 after: [T-0012]
 ---
 
