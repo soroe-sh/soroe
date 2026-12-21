@@ -35,4 +35,4 @@ Tools that capture agent sessions already work this way: they install hooks, lin
 
 ## Check
 
-None yet: neither the capture nor the journal is built. The gate to write is the one described above, a required check that every merge request carries an intent record. Until then D-0021 covers the record by hand, in the pull request description.
+The gate `intent-record` covers the enforcement on the pull request: it refuses a description that has no intent record. Neither the capture nor the journal is built yet, so the check looks at the description of the pull request only, not at a record on the journal ref or a `Soroe-Session` trailer. The gate runs in CI, and it is a required check on the merge only once a person sets it so in the forge.

@@ -8,6 +8,7 @@ pub const NAME: &str = "soroe";
 pub const CHECK: &str = "check";
 pub const GATES: &str = "gates";
 pub const BOARD: &str = "board";
+pub const INTENT: &str = "intent";
 
 pub const ROOT: &str = "root";
 
@@ -21,8 +22,8 @@ nearest one above it that holds an entry named `.git`, which soroe does not chec
 `--root` names the root of the repository itself, not a directory inside it.
 
 Exit codes: 0 when everything holds, 1 when a problem was found, 2 when the command
-could not run: a usage error, a directory in no repository or an unreadable repository.
-Each command says its own exit codes in its `--help`.
+could not run: a usage error, a directory in no repository, an unreadable repository or
+unreadable standard input. Each command says its own exit codes in its `--help`.
 
 Run `soroe help <command>` or `soroe <command> --help` for what a command does.";
 
@@ -48,6 +49,14 @@ List the tickets by status.
 Exit codes: 0 when everything holds, 1 when a problem was found, 2 when the command
 could not run.";
 
+const INTENT_ABOUT: &str = "Check the intent record of a pull request description";
+const INTENT_LONG: &str = "\
+Check that a pull request description, read on standard input, carries the intent
+record.
+
+Exit codes: 0 when it does, 1 when a section is missing or empty, 2 when standard input
+cannot be read.";
+
 pub fn command() -> Node {
     choosing(
         Node::new(NAME)
@@ -58,7 +67,8 @@ pub fn command() -> Node {
             .subcommand_required(true)
             .subcommand(rooted(CHECK, CHECK_ABOUT, CHECK_LONG))
             .subcommand(rooted(GATES, GATES_ABOUT, GATES_LONG))
-            .subcommand(rooted(BOARD, BOARD_ABOUT, BOARD_LONG)),
+            .subcommand(rooted(BOARD, BOARD_ABOUT, BOARD_LONG))
+            .subcommand(intent()),
     )
 }
 
@@ -77,6 +87,12 @@ fn root() -> Arg {
             "The root of the repository, instead of the one found from the current directory.\n\
              It names the root itself, not a directory inside it.",
         )
+}
+
+fn intent() -> Node {
+    Node::new(INTENT)
+        .about(INTENT_ABOUT)
+        .long_about(INTENT_LONG)
 }
 
 #[derive(Clone)]
@@ -247,6 +263,22 @@ mod tests {
                     node.get_name()
                 );
             }
+        }
+    }
+
+    #[test]
+    fn the_commands_that_read_no_root_do_not_take_one() {
+        let tree = command();
+        let takes_a_root = |node: &Node| node.get_arguments().any(|a| a.get_id() == ROOT);
+        let find = |path: &[&str]| {
+            path.iter()
+                .try_fold(&tree, |node, name| node.find_subcommand(name))
+        };
+        let node = find(&[INTENT]);
+        assert!(node.is_some_and(|node| !takes_a_root(node)), "{INTENT}");
+        for path in [&[CHECK][..], &[GATES], &[BOARD]] {
+            let node = find(path);
+            assert!(node.is_some_and(takes_a_root), "{path:?}");
         }
     }
 }

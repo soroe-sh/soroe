@@ -1,7 +1,7 @@
 ---
 id: T-0008
 title: Refuse a pull request with no intent record
-status: todo
+status: done
 scope: cross-cutting
 date: 2026-12-21
 decisions: [D-0021, D-0028]

@@ -16,6 +16,7 @@ pub enum Command {
     Check(NamedRoot),
     Gates(NamedRoot),
     Board(NamedRoot),
+    Intent,
 }
 
 #[derive(Debug)]
@@ -67,6 +68,7 @@ fn parse_command(words: &[String]) -> Result<Command, Error> {
         Some((CHECK, found)) => Ok(Command::Check(root(found)?)),
         Some((GATES, found)) => Ok(Command::Gates(root(found)?)),
         Some((BOARD, found)) => Ok(Command::Board(root(found)?)),
+        Some((INTENT, _)) => Ok(Command::Intent),
         _ => Err(defect("a command is required and none was matched")),
     }
 }
@@ -112,6 +114,7 @@ mod tests {
             Ok(Command::Gates(Some(PathBuf::from("/repo"))))
         );
         assert_eq!(parse(&words(&["board"])), Ok(Command::Board(None)));
+        assert_eq!(parse(&words(&["intent"])), Ok(Command::Intent));
     }
 
     #[test]
@@ -122,6 +125,8 @@ mod tests {
             &["check", "--fast"],
             &["check", "--root", "/a", "--root", "/b"],
             &["check", "extra"],
+            &["intent", "--root", "/repo"],
+            &["intent", "extra"],
         ] {
             assert!(parse(&words(unknown)).is_err(), "{unknown:?}");
         }
