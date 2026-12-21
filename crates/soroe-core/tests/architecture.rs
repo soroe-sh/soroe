@@ -1,0 +1,163 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+struct Layer {
+    directory: &'static str,
+    must_not_name: &'static [&'static str],
+}
+
+const DOMAIN: Layer = Layer {
+    directory: "crates/soroe-core/src/domain",
+    must_not_name: &[
+        "application::",
+        "crate::application",
+        "infrastructure::",
+        "crate::infrastructure",
+        "std::{",
+        "std::path",
+        "std::fs",
+        "std::io",
+        "std::env",
+        "std::process",
+        "std::net",
+    ],
+};
+
+const APPLICATION: Layer = Layer {
+    directory: "crates/soroe-core/src/application",
+    must_not_name: &[
+        "infrastructure::",
+        "crate::infrastructure",
+        "std::{",
+        "std::fs",
+        "std::io",
+        "std::env",
+        "std::process",
+        "std::net",
+    ],
+};
+
+const SURFACE_OUTSIDE_ITS_COMPOSITION_ROOT: Layer = Layer {
+    directory: "crates/soroe-cli/src",
+    must_not_name: &[
+        "infrastructure::",
+        "soroe_core::infrastructure",
+        "soroe_core::{",
+        "std::{",
+        "std::fs",
+        "std::net",
+    ],
+};
+
+const COMPOSITION_ROOT: &str = "crates/soroe-cli/src/main.rs";
+
+fn repository() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn rust_files_under(directory: &Path, files: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> = fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            rust_files_under(&path, files);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            files.push(path);
+        }
+    }
+}
+
+fn names_it_must_not(source: &str, layer: &Layer) -> Vec<String> {
+    source
+        .lines()
+        .enumerate()
+        .flat_map(|(index, line)| {
+            layer
+                .must_not_name
+                .iter()
+                .filter(move |forbidden| line.contains(**forbidden))
+                .map(move |forbidden| format!("line {}: {forbidden}", index + 1))
+        })
+        .collect()
+}
+
+fn breaches_of(layer: &Layer, exempt: Option<&str>) -> Vec<String> {
+    let root = repository();
+    let mut files = Vec::new();
+    rust_files_under(&root.join(layer.directory), &mut files);
+    assert!(!files.is_empty(), "{} holds no Rust file", layer.directory);
+    let mut breaches = Vec::new();
+    for file in files {
+        let relative = file.strip_prefix(&root).unwrap().display().to_string();
+        if exempt == Some(relative.as_str()) {
+            continue;
+        }
+        let source = fs::read_to_string(&file).unwrap();
+        for breach in names_it_must_not(&source, layer) {
+            breaches.push(format!("{relative}, {breach}"));
+        }
+    }
+    breaches
+}
+
+fn assert_respected(layer: &Layer, exempt: Option<&str>) {
+    let breaches = breaches_of(layer, exempt);
+    assert!(
+        breaches.is_empty(),
+        "{} reaches outwards (D-0027):\n{}",
+        layer.directory,
+        breaches.join("\n")
+    );
+}
+
+#[test]
+fn the_domain_depends_on_nothing_but_itself() {
+    assert_respected(&DOMAIN, None);
+}
+
+#[test]
+fn the_application_depends_on_the_domain_and_its_own_ports() {
+    assert_respected(&APPLICATION, None);
+}
+
+#[test]
+fn a_surface_reaches_the_infrastructure_only_where_it_wires_things_together() {
+    assert_respected(
+        &SURFACE_OUTSIDE_ITS_COMPOSITION_ROOT,
+        Some(COMPOSITION_ROOT),
+    );
+}
+
+#[test]
+fn a_forbidden_name_is_found_with_its_line() {
+    let source = "use std::fmt;\nuse std::fs;\nuse crate::infrastructure::KnowledgeFiles;\n";
+    assert_eq!(
+        names_it_must_not(source, &DOMAIN),
+        [
+            "line 2: std::fs",
+            "line 3: infrastructure::",
+            "line 3: crate::infrastructure"
+        ]
+    );
+}
+
+#[test]
+fn a_grouped_import_cannot_hide_a_forbidden_name() {
+    assert_eq!(
+        names_it_must_not("use std::{fmt, fs};\n", &DOMAIN),
+        ["line 1: std::{"]
+    );
+}
+
+#[test]
+fn an_allowed_import_is_left_alone() {
+    assert_eq!(
+        names_it_must_not("use std::collections::{BTreeMap, BTreeSet};\n", &DOMAIN),
+        Vec::<String>::new()
+    );
+}

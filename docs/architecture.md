@@ -1,0 +1,190 @@
+# Architecture
+
+This file explains. The decisions in [`decisions/`](decisions) rule. Most of what is described here is not built yet: the last section says what exists.
+
+A single core receives every write. Git stores, projections rebuild, and execution is optional.
+
+```mermaid
+flowchart TB
+  subgraph surfaces [Surfaces]
+    cli[CLI]
+    mcp[MCP]
+    hooks[Hooks]
+    app[Desktop app]
+    chat[Project conversation]
+    art[Artefacts]
+  end
+  core[Core library: knowledge model, integrity rules, one write path]
+  subgraph git [Git, the source of truth]
+    files[Knowledge files in the repository]
+    refs[Journal on dedicated refs]
+  end
+  proj[(Projections: board, search, graph)]
+  exec[Execution on a cluster, optional]
+  surfaces --> core
+  core --> files
+  core --> refs
+  refs --> proj
+  files --> proj
+  core -. later .-> exec
+```
+
+The surfaces write through the same core, so the integrity rules apply the same way everywhere ([D-0009](decisions/D-0009-one-write-path.md)). soroe works locally with no server. A server and a cluster add real time, web access and agent runs.
+
+## Domain model
+
+The scope is the central object: every piece of knowledge belongs to a scope, and the scope carries authority ([D-0011](decisions/D-0011-scopes-carry-authority.md)).
+
+### Scopes
+
+| Scope | Typical content | Authority |
+| --- | --- | --- |
+| Cross-cutting | Stack, conventions, security, CI | Architect |
+| Bounded context | Business rules, language, invariants | Owner of the context |
+| Platform | Deployment, environments, observability | Operations |
+| Personal | Preferences, way of working | Oneself |
+
+- A scope defines who validates, where it applies (paths in the repository) and who receives it.
+- A context inherits from the cross-cutting scope. Departing from it takes an explicit waiver, never an overwrite.
+- A contract between two contexts belongs to both owners.
+- Knowledge with no scope goes up to the cross-cutting scope.
+- The context to push to an agent is deduced from the files it touches.
+
+### Relations
+
+| Source | Relation | Target |
+| --- | --- | --- |
+| Decision | applies to | Scope |
+| Decision | replaces | Decision |
+| Gate | enforces | Decision |
+| Skill | derives from | Decision |
+| Thread | produced | Commit, merge request, artefact |
+| Intent record | relies on | Decision |
+| Candidate | is promoted to | Decision, procedure or fact |
+
+The schema is small and closed. An edge is declared by a person or derived mechanically. An edge proposed by AI goes through promotion.
+
+### Integrity queries
+
+- Which decisions have no gate?
+- Which skills derive from a replaced decision?
+- If this decision changes, which scopes and which code are affected?
+- Which gates have never failed on a known violation?
+- Which rules has a given harness not loaded?
+
+### Life cycle of a piece of knowledge
+
+1. **Capture**: an agent session, a plan annotation, a ticket comment, a conversation message.
+2. **Candidate**: proposed with its origin and, if possible, with its check already written.
+3. **Review**: by an owner of the scope. Recurrence across people orders the queue.
+4. **Promotion**: the knowledge enters team memory.
+5. **Distribution**: pushed to every harness in the scope.
+6. **Verification**: a check in CI, with drift reported.
+
+### Thread states
+
+To do, in progress, needs a human, done, abandoned with its reason. An abandoned thread keeps the option that was discarded and why.
+
+The state of a ticket belongs to the journal. Until the journal exists, a ticket carries its state in its own file, and `soroe board` lists the tickets by state. Deriving the state from events, so that nobody moves a card, waits for the journal too.
+
+## Storage
+
+Git is the source of truth, and any database beside it is a disposable index ([D-0010](decisions/D-0010-everything-rebuilds-from-git.md), [D-0012](decisions/D-0012-knowledge-in-files-journal-on-git-refs.md)).
+
+| Data | Location | Reason |
+| --- | --- | --- |
+| Decisions, rules, skills, scopes | Files in the repository | Reviewed by merge request. A decision changes in the same merge request as the code it governs |
+| Ticket text | Markdown files in the repository | Readable with no tool, reviewed like the rest |
+| Journal: events, messages, threads, ticket state | Dedicated git refs, append-only | Many writers append continuously, and their state must not fork with the code branches |
+| Raw session transcripts | The machine, or a separate private repository | Large, possibly holding secrets, and git does not forget. Only the distillate is shared |
+| Test screenshots and videos | Object storage, with the hash in git | Too heavy for git |
+| Projections (board, search, graph) | SQLite or Postgres | Rebuildable at any time |
+
+- **Concurrency.** Each writer appends to its own ref. Reading is taking the union. There is no conflict.
+- **No data merge.** Events are immutable, and state is recomputed.
+- **Time travel.** The state of the rules at a given date can be replayed, which helps in an audit.
+- **Confidentiality.** One repository per level. The boundary between personal and team is a repository boundary.
+- **Personal data.** It never enters the journal.
+- **Semantic search and graph.** Two derived indexes. The graph carries integrity, search helps to find.
+
+**Plan B.** If concurrency between agents becomes a measured problem, another adapter plugs in behind the journal port, which has three operations: append, read from a position, subscribe.
+
+**Accepted limit.** The git commit is the point of truth, so the board lags by a few seconds.
+
+## Surfaces
+
+One Rust library, six surfaces, one write path ([D-0013](decisions/D-0013-a-rust-core-with-the-cli-and-mcp-first.md)).
+
+| Surface | Audience | Role | Needs a server |
+| --- | --- | --- | --- |
+| CLI | Developers, scripts, CI | Queries, history, state diff, blame, integrity checks | No |
+| MCP | Agents, in every harness | Read the context of the scope, propose a candidate, write in a thread | No |
+| Hooks | Harnesses | Push context at the start of a session, capture its end | No |
+| Desktop app | Developers | Board, thread view, decision graph. Read-only first | No |
+| Project conversation | The whole team | A thread with several authors and an LLM, from which tickets and merge requests come | Yes, a real-time relay |
+| Artefacts | Non-developers | Reports, maps and presentations generated from the journal | Yes, web access |
+
+### Hooks per harness
+
+Gathered in December 2026. Harnesses change fast: check each line again before relying on it.
+
+| Harness | Mechanism | Pitfall |
+| --- | --- | --- |
+| Claude Code | JSON hooks on session and tool events | The `@AGENTS.md` import is only expanded in the launch directory |
+| Codex | `.codex/hooks.json`, with equivalent events | An unmanaged hook must be approved by the user, and `AGENTS.md` has a size budget |
+| Cursor | `.cursor/hooks.json`, and it also loads Claude Code hooks | Imported gates can be bypassed silently |
+| OpenCode | TypeScript or JavaScript plugins, with no JSON configuration | It takes code |
+
+A hook stays local: it is fast feedback, not a guarantee. The only control point that does not depend on the harness is git and CI.
+
+This is why soroe does not wrap or forbid git commands. Hooks capture the session and link it to the commit, and a required check on the merge request refuses work that has no intent record ([D-0028](decisions/D-0028-agents-keep-using-git.md)).
+
+### Tickets and chat
+
+- **Native.** A ticket is a Markdown file that soroe reads and writes. For a team free to choose its tools, soroe replaces the tracker.
+- **Mirror.** The tool in place stays the front for non-developers. One direction per field, never two writers on the same field.
+- **Closing.** A closed ticket triggers the distillation of its comments into candidates.
+
+### Endless conversation
+
+A project has one conversation, and it splits along scopes only. A subject is a thread, never a second conversation ([D-0030](decisions/D-0030-one-conversation-per-scope-one-thread-per-subject.md)).
+
+The context of each reply is assembled from the decisions of the scope, the state of the thread, the latest exchanges and recalls from search. The agent answers when mentioned. Authority by scope decides what a request can trigger.
+
+| Moment | What happens |
+| --- | --- |
+| Someone asks for something | soroe proposes a thread in the conversation, with its scope, its goal and what done means |
+| A thread like it already exists | soroe proposes to join it instead |
+| An owner of the scope confirms | The thread exists as a ticket, as an event in the journal and as a card in the conversation |
+| The same question deserves several attempts | The threads are declared as alternatives. One is kept, the others are abandoned with their reason |
+| The thread ends | One line returns to the conversation with the result and its merge request |
+
+## What exists today
+
+| Part | State |
+| --- | --- |
+| `crates/soroe-core` | Reads decisions, scopes, gates and tickets from files and checks that they hold together |
+| `crates/soroe-cli` | `soroe check`, `soroe gates` and `soroe board` |
+| Everything else on this page | Not built |
+
+The model in the code is smaller than the one above on purpose: it has decisions, scopes and gates, and the relations `applies to`, `replaces`, `enforces` and `inherits`. The rest arrives with the step of the [roadmap](roadmap.md) that needs it.
+
+## How the code is laid out
+
+The code follows domain-driven design first, then SOLID, then design patterns where a problem calls for one ([D-0026](decisions/D-0026-code-follows-ddd-then-solid-then-design-patterns.md)). Dependencies point inward ([D-0027](decisions/D-0027-the-core-has-layers-and-dependencies-point-inward.md)), and the gate `layering` refuses anything else.
+
+| Layer | Holds | Depends on |
+| --- | --- | --- |
+| `soroe-core`, `domain` | Decisions, scopes and gates, the knowledge they form together, and the integrity rules | Nothing |
+| `soroe-core`, `application` | The use cases, such as the check, and the ports they need | The domain |
+| `soroe-core`, `infrastructure` | The adapters behind the ports: the knowledge files and their front matter, the checkouts that say which repository holds the directory a command runs in, found by walking up to the nearest `.git` without running git | The application and the domain |
+| `soroe-cli` | Arguments, read with `clap` through its builder ([D-0044](decisions/D-0044-the-command-line-is-parsed-with-clap.md), proposed) and turned into one `Command` value, presentation, and the composition root that chooses the adapters, where it reads the current directory and `GIT_CEILING_DIRECTORIES`, to find the root of the repository when `--root` does not name it | The application, and the infrastructure in `main.rs` only |
+
+| Pattern | Where | Why |
+| --- | --- | --- |
+| Value object | `DecisionId`, `ScopeId`, `GateId`, `Day`, `AtLeastOne` | An id, a date or a list that must not be empty is checked once, when it is built, and cannot be wrong afterwards |
+| Aggregate | `Knowledge` | It owns every decision, scope and gate, and refuses two items with the same identity |
+| Port and adapter | `KnowledgeSource`, implemented by `KnowledgeFiles`, and `RepositoryLayout`, implemented by `Checkouts` | The check does not know that knowledge lives in files. A test reads it from memory, and the journal can plug in later |
+| Strategy | The list of integrity rules, and the way each kind of file is read | A new rule or a new kind is added beside the others, without editing them |
+
+A broken rule leaves the domain as a violation, which names an item and one of its attributes. The application turns it into a finding with a file and a line, using the locations that the source recorded while reading.

@@ -1,0 +1,32 @@
+# Glossary
+
+One meaning per term, used the same way in the code and in the documents.
+
+| Term | Definition |
+| --- | --- |
+| Harness | A tool that runs a coding agent, such as Claude Code, Codex, OpenCode or Cursor |
+| Control plane | The layer that decides and verifies, without storing or executing itself |
+| Knowledge | What a team wants its people and agents to act on: preferences, facts, procedures, decisions |
+| Scope | The area where a piece of knowledge applies, with its owners and its paths in the repository |
+| Owner | A person with authority to validate knowledge in a scope |
+| Decision | A choice validated by the authority of a scope, with a rationale and, where possible, a form that can be checked |
+| Origin | Where a piece of knowledge comes from: stated by a person, observed in practice, or inferred by an agent |
+| Candidate | Captured knowledge, waiting for review |
+| Promotion | The move of a candidate into team memory after review |
+| Gate | A deterministic check whose failure blocks a step |
+| Proof | The trace that a gate has failed at least once on a known violation |
+| Delivery canary | A marker that verifies what a harness really loaded |
+| Journal | The sequence of a project's immutable events, append-only |
+| Projection | A view computed from the journal: board, search, graph |
+| Conversation | The one place where a project's people and agents talk. It splits along scopes only |
+| Thread | A unit of work on one subject, with its exchanges, its artefacts and its state |
+| Exploration | Several threads declared as alternatives of one question. One is kept, the others are abandoned with their reason |
+| Ticket | A piece of work to do, kept as a Markdown file that soroe reads and writes |
+| Intent record | The distillate of a piece of work: the problem targeted, the options discarded, the decisions applied |
+| Mirror | A one-way sync, per field, with a tool already in place |
+| Push, pull | Context arrives without being sought, or the agent has to go and get it |
+| Git ref | A named pointer in a repository. Dedicated refs live outside the code branches |
+| Violation | An integrity rule broken by an item of knowledge, before anyone knows where that item is written |
+| Finding | One problem reported by `soroe check`, with its file and line |
+| Port | What a use case needs from the outside, stated as an interface that the use case owns |
+| Adapter | The code that fulfils a port with a real technology, such as files on disk |

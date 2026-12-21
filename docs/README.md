@@ -1,0 +1,171 @@
+# Documentation map
+
+This directory holds two kinds of files, and they do not have the same weight.
+
+| Kind | Where | Weight |
+| --- | --- | --- |
+| Knowledge | [`decisions/`](decisions), [`scopes/`](scopes), [`gates/`](gates) | It rules. soroe reads it and checks it |
+| Tickets | [`tickets/`](tickets) | The work to do. soroe reads them and checks them, and will write them |
+| Explanation | The other `.md` files here | It explains. It restates decisions in prose and adds what is not decided yet |
+
+## Which source rules
+
+When two sources disagree, the first one in this list wins, and the other one is a bug to fix.
+
+1. A gate. What CI refuses is refused, whatever a text says.
+2. An `accepted` decision, then a `proposed` one. A `replaced` or `rejected` decision rules on nothing.
+3. [`AGENTS.md`](../AGENTS.md), which is a summary of the decisions for harnesses.
+4. The explanations in this directory.
+5. Anything outside the repository: a conversation, a ticket, a document, an agent's memory. It does not exist for soroe until it is a file here.
+
+## Where to find what
+
+| File | Answers |
+| --- | --- |
+| [thesis.md](thesis.md) | What problem soroe solves, and for whom |
+| [architecture.md](architecture.md) | How it is built: the core, the storage in git, the surfaces |
+| [roadmap.md](roadmap.md) | In what order, and what has to be validated first |
+| [positioning.md](positioning.md) | What exists already, and where soroe differs |
+| [glossary.md](glossary.md) | What each term means |
+| [open-questions.md](open-questions.md) | What is not decided |
+| [decisions/](decisions) | What is decided, one file each |
+| [scopes/](scopes) | Who has authority over what |
+| [gates/](gates) | Which checks enforce the decisions, and the proof that each one can fail |
+| [tickets/](tickets) | What is to be done next, one file each |
+
+## How knowledge changes
+
+1. Anyone, person or agent, proposes a decision as a new file with `status: proposed`. An agent that worked something out by itself sets `origin: inferred`.
+2. An owner of the scope rules. Merging the pull request that sets `status: accepted` is the validation. So is merging one that sets `rejected`.
+3. When the rule on a subject changes, the decision that holds it is amended in place and keeps its id ([D-0042](decisions/D-0042-a-decision-is-amended-in-place.md)). A pull request never holds two decisions on the same subject. Only when a subject splits or merges does a new decision list the old one under `replaces`, and the old one takes the status `replaced` in the same pull request.
+4. An open question that gets an answer becomes a decision and leaves [open-questions.md](open-questions.md).
+5. A decision that can be checked gets a gate. The gate is registered in [`gates/`](gates) once it has been seen failing on a known violation.
+
+## Knowledge file format, version 0
+
+A knowledge file is Markdown that opens with front matter. The format is deliberately narrow: a file that a lenient parser would half-read is refused here, because a rule that silently fails to load is the failure soroe exists to prevent. See [D-0017](decisions/D-0017-knowledge-files-are-markdown-with-strict-front-matter.md).
+
+```markdown
+---
+id: D-0042
+title: "Storage: one repository per level of confidentiality"
+status: proposed
+scope: cross-cutting
+origin: stated
+date: 2026-12-20
+replaces: [D-0007]
+---
+
+# D-0042: Storage: one repository per level of confidentiality
+```
+
+- The file starts with a `---` line, and a second `---` line closes the front matter.
+- Between them, every line is `key: value` with one space after the colon. No blank line, no indentation, no comment, no key twice.
+- A key is made of lowercase letters, digits and hyphens, and starts with a letter.
+- A value is plain text, text in double quotes, or a list on one line: `[a, b, "c, d"]`.
+- Plain text must be quoted when it holds `: `, ` #` or a comma, when it ends with a colon, or when it starts with a character that YAML reserves.
+- Quoted text cannot hold `"` or `\`.
+- A key that the kind of file does not define is an error. So is a missing required key.
+
+A link between two items is declared on one side only, so that it cannot contradict itself: a gate lists the decisions it `enforces`, a decision lists the ones it `replaces`, a scope names the one it `inherits` from.
+
+The knowledge directories and the tickets directory hold those files and nothing else, not even a `README.md`. A file whose name starts with a dot, such as `.DS_Store` or `.gitkeep`, is not read and is no problem. Their documentation is this file.
+
+### Decisions
+
+A decision is a choice that binds the people and the agents working in its scope. One file per decision, named `D-0000-short-title.md`. The number is never reused.
+
+| Key | Required | Value |
+| --- | --- | --- |
+| `id` | yes | `D-` and four digits, the same as in the file name |
+| `title` | yes | The decision in a few words |
+| `status` | yes | `proposed`, `accepted`, `replaced` or `rejected` |
+| `scope` | yes | The id of a scope |
+| `origin` | yes | `stated` by a person, `observed` in practice, or `inferred` by an agent |
+| `date` | yes | The day it was written, as `YYYY-MM-DD` |
+| `replaces` | no | List of the decision ids this one supersedes, when a subject was split or merged |
+
+The body has three sections: `## Decision`, `## Why` and `## Check`. The last one names the gate that enforces the decision, or says plainly that nothing does yet.
+
+| Status | Meaning |
+| --- | --- |
+| `proposed` | Applied for now, waiting for an owner of the scope to rule. Anyone, person or agent, may propose |
+| `accepted` | An owner of the scope validated it |
+| `replaced` | A later decision lists it under `replaces`, and is accepted or was itself replaced by one that leads to an accepted decision, because its subject was split or merged. The file stays, so that its id still leads somewhere |
+| `rejected` | Ruled out, and no other decision covers its subject. The file stays, so that nobody proposes it again without new facts |
+
+### Scopes
+
+A scope says where knowledge applies and who has authority over it. One file per scope, named `<id>.md`. A scope is referred to by its name, so the name is the id and there is no number.
+
+| Key | Required | Value |
+| --- | --- | --- |
+| `id` | yes | The file name without `.md` |
+| `title` | yes | A short name |
+| `owners` | yes | List of forge logins who validate knowledge in this scope. At least one |
+| `paths` | yes | List of glob patterns, relative to the repository root, where the scope applies. At least one |
+| `inherits` | no | The id of the scope it inherits from |
+
+The owners listed in a scope and the entries of `.github/CODEOWNERS` say the same thing in two places. Nothing checks that they agree yet, so change them together.
+
+### Gates
+
+A gate is a deterministic check that enforces one or more decisions. One file per gate, named `<id>.md`. The id is also the name of the CI step that runs the gate.
+
+| Key | Required | Value |
+| --- | --- | --- |
+| `id` | yes | The file name without `.md` |
+| `title` | yes | What the gate guarantees, in a few words |
+| `enforces` | yes | List of decision ids. At least one, and none of them replaced or rejected |
+| `command` | yes | The command that runs the gate from the repository root |
+| `proven` | yes | The date the gate was last seen failing on a known violation, as `YYYY-MM-DD`, or `never` |
+
+The body has two sections: `## What it checks` and `## Proof`. The proof says which violation was injected and what the gate answered.
+
+To add a gate:
+
+1. Write the check and add it as a step of `.github/workflows/gates.yml`. The step name is the gate id and its `run` line is the gate's `command`. A test refuses any difference.
+2. Inject a violation and watch the gate fail. A gate that has only ever passed proves nothing ([D-0005](decisions/D-0005-a-gate-is-proven-by-a-failure.md)).
+3. Record the date in `proven` and describe the violation under `## Proof`.
+
+### Tickets
+
+A ticket is a piece of work to do. One file per ticket, named `T-0000-short-title.md`. The number is never reused. See [D-0012](decisions/D-0012-knowledge-in-files-journal-on-git-refs.md).
+
+| Key | Required | Value |
+| --- | --- | --- |
+| `id` | yes | `T-` and four digits, the same as in the file name |
+| `title` | yes | The work in a few words |
+| `status` | yes | `todo`, `in-progress`, `needs-human`, `done` or `abandoned` |
+| `scope` | yes | The id of a scope |
+| `date` | yes | The day it was written, as `YYYY-MM-DD` |
+| `decisions` | no | List of the decision ids the work relies on or carries out |
+| `after` | no | List of the ticket ids that must be done first |
+
+The body has two sections: `## Goal` and `## Done when`. An abandoned ticket adds `## Why abandoned`, so that the discarded option and its reason are kept.
+
+The status changes in the same pull request as the work. `needs-human` means that an agent cannot go further without a person's ruling.
+
+## Checking
+
+```sh
+cargo run --package soroe-cli -- check   # every problem, as path:line: message
+cargo run --package soroe-cli -- gates   # the gate registry and its proofs
+cargo run --package soroe-cli -- board   # the tickets, by status
+```
+
+### Help and usage errors
+
+The command line is read with `clap` ([D-0044](decisions/D-0044-the-command-line-is-parsed-with-clap.md), proposed). `soroe --help` lists the commands, one line each, and explains how the root is found and what the exit codes mean. Every command and subcommand answers `--help` and `-h` on standard output with exit code 0 and says what it does. Each command says its exit codes in its help. `soroe help <command>` shows what `soroe <command> --help` shows. `soroe` with no argument prints the same as `soroe --help`. `soroe --version` and `-V` print the name and the version. A mistyped command or option is refused with exit code 2 and a suggestion, such as `a similar subcommand exists: 'check'`. A usage error is printed on standard error with exit code 2. It starts with `error:` and, for an unknown subcommand, ends with the usage of the command, which lists the valid subcommands. An unknown option is followed by the usage line, and a value that is refused by a hint to try `--help`, without a usage line. A value that begins with `-` is a value, unless it is the name of one of the options of the command. `--root=<dir>` is read like `--root <dir>`. An argument that is not UTF-8 is refused with exit code 2.
+
+### Finding the repository
+
+Every command that reads the repository finds its root from the directory it runs in, so it can run from any subdirectory ([D-0043](decisions/D-0043-the-root-is-the-nearest-working-tree-of-git.md), proposed). The root is the current directory or the nearest directory above it that holds an entry named `.git`, a directory or a file, so a linked worktree and a submodule are roots of their own, and so is a repository nested inside another, even without knowledge. The search stops at a directory where git keeps a repository, such as a bare repository or a `.git` directory, and does not go up into a directory that `GIT_CEILING_DIRECTORIES` names, absolute paths separated as in `PATH`. soroe does not run git for this, so it finds its root also when git is not on the `PATH`. It differs from git in two ways: it does not check that the `.git` it finds is a repository, so an empty `.git` file or a `.git` directory that is no repository stops the walk there, where git fails or goes on to the parent; and it reads neither `GIT_DIR` nor `GIT_WORK_TREE`. A directory that holds `docs/decisions` or `docs/scopes` but no `.git`, inside a working tree whose top is another directory, is refused with exit code 2 by every command that reads: the message names both directories and gives `--root` with each. When no working tree holds the current directory, the command says so, names a directory above that holds `docs/decisions` or `docs/scopes` when there is one, writes nothing and exits with 2. Inside a `.git` directory or a bare repository it does the same, since there is no working tree to read.
+
+`--root <dir>` names the root itself, and every command takes it. It is read as given, from any directory, and also when it is in no git repository, so a directory that holds the knowledge files can be read without git. A directory below the top of a working tree that holds neither `docs/decisions` nor `docs/scopes` is refused with exit code 2 and a message that names the root to give instead. A path that does not exist, or that is not a directory, is refused with exit code 2 and a message that says which. `--root` given twice is a usage error.
+
+`check` exits with 0 when the knowledge holds together, 1 when it found problems, and 2 when it could not run, for instance because the repository cannot be read. `gates` and `board` exit with 0 when they list what they read, 1 when the knowledge has problems, which they print instead of the list, and 2 when they could not run.
+
+## What is not built yet
+
+The journal, threads, candidates and their promotion queue, delivery to harnesses and the delivery canary are described in [architecture.md](architecture.md) and do not exist yet. Until they do, a pull request plays the part of the promotion queue and its description carries the intent record ([D-0021](decisions/D-0021-every-pull-request-carries-an-intent-record.md)).
