@@ -130,7 +130,7 @@ To add a gate:
 
 ### Tickets
 
-A ticket is a piece of work to do. One file per ticket, named `T-0000-short-title.md`. Two tickets never share a number. See [D-0029](decisions/D-0029-tickets-are-markdown-files-that-soroe-reads-and-writes.md).
+A ticket is a piece of work to do. One file per ticket, named `T-0000-short-title.md`. Two tickets never share a number. See [D-0012](decisions/D-0012-knowledge-in-files-journal-on-git-refs.md).
 
 | Key | Required | Value |
 | --- | --- | --- |
