@@ -7,9 +7,9 @@ use super::git_hook::{
     install_git_hook,
 };
 use crate::domain::{
-    AGENTS_FILE, FIRST_SCOPE_FILE, Harness, HarnessSurvey, Item, KNOWLEDGE_FOLDERS, Outcome,
-    PULL_REQUEST_TEMPLATE_FILE, SetUpPlan, SetUpRefusal, SetUpRequest, Step, Survey, WORKFLOW_FILE,
-    plan_set_up,
+    AGENTS_FILE, FILES_READ_IN_PLACE_OF_AGENTS, FIRST_SCOPE_FILE, Harness, HarnessSurvey, Item,
+    KNOWLEDGE_FOLDERS, Outcome, PULL_REQUEST_TEMPLATE_FILE, SetUpPlan, SetUpRefusal, SetUpRequest,
+    Step, Survey, WORKFLOW_FILE, plan_set_up,
 };
 use crate::domain::{LeftOut, Presence};
 
@@ -139,6 +139,12 @@ where
             .map(|harness| harness.survey())
             .collect::<Result<Vec<HarnessSurvey>, TreeUnavailable>>()
             .map_err(SetUpNotPossible::Tree)?;
+        let mut read_in_place_of_agents = Vec::new();
+        for file in FILES_READ_IN_PLACE_OF_AGENTS {
+            if presence(file)? != Presence::Absent {
+                read_in_place_of_agents.push(file);
+            }
+        }
         let survey = Survey {
             folders,
             holds_a_scope: not_set_up.is_empty(),
@@ -150,6 +156,7 @@ where
             git_hook: slots.plan(),
             git_hooks_of_this_clone: hooks_directory.of_this_clone,
             harnesses,
+            read_in_place_of_agents,
         };
         let plan = match plan_set_up(request, &survey) {
             Err(refusal) if refusal.is_something_in_the_way() => {

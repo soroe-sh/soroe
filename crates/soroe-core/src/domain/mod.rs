@@ -50,12 +50,12 @@ pub use path_pattern::{PathPattern, PatternRefusal};
 pub use repository_path::{PathRefusal, RepositoryPath, Standpoint};
 pub use scope::Scope;
 pub use set_up::{
-    AGENTS_FILE, AGENTS_TEXT, DECISIONS_FOLDER, FIRST_SCOPE_FILE, Forge, ForgeOfOrigin,
-    GATES_FOLDER, Harness, HarnessSettings, HarnessSurvey, Item, KNOWLEDGE_FOLDERS, LeftOut,
-    Outcome, PULL_REQUEST_TEMPLATE_FILE, PULL_REQUEST_TEMPLATE_TEXT, Presence, SCOPES_FOLDER,
-    SOROE_INSTALL, SetUpPlan, SetUpRefusal, SetUpRequest, Step, Survey, TICKETS_FOLDER,
-    UNTIL_A_RELEASE, UnknownForge, WORKFLOW_FILE, first_scope_text, forge_of, plan_set_up,
-    workflow_text,
+    AGENTS_FILE, AGENTS_TEXT, DECISIONS_FOLDER, FILES_READ_IN_PLACE_OF_AGENTS, FIRST_SCOPE_FILE,
+    Forge, ForgeOfOrigin, GATES_FOLDER, Harness, HarnessSettings, HarnessSurvey, Item,
+    KNOWLEDGE_FOLDERS, LeftOut, Outcome, PULL_REQUEST_TEMPLATE_FILE, PULL_REQUEST_TEMPLATE_TEXT,
+    Presence, SCOPES_FOLDER, SOROE_INSTALL, SetUpPlan, SetUpRefusal, SetUpRequest, Step, Survey,
+    TICKETS_FOLDER, UNTIL_A_RELEASE, UnknownForge, WORKFLOW_FILE, first_scope_text, forge_of,
+    plan_set_up, workflow_text,
 };
 pub use text_line::{NotOneLine, TextLine};
 pub use ticket::{Ticket, TicketStatus, TicketText, UnknownStatus};

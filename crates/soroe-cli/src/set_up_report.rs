@@ -5,8 +5,9 @@ use soroe_core::application::{
     Done, HooksDirectory, PlannedSetUp, SetUpDone, SetUpNotPossible, SourceUnavailable,
 };
 use soroe_core::domain::{
-    ForgeOfOrigin, GIT_HOOK_WITHOUT_SOROE, Harness, HookPlan, HookRefusal, Item, KNOWLEDGE_FOLDERS,
-    LeftOut, Outcome as Planned, SET_ASIDE_HOOK, SOROE_INSTALL, SetUpRefusal, UNTIL_A_RELEASE,
+    AGENTS_FILE, ForgeOfOrigin, GIT_HOOK_WITHOUT_SOROE, Harness, HookPlan, HookRefusal, Item,
+    KNOWLEDGE_FOLDERS, LeftOut, Outcome as Planned, SET_ASIDE_HOOK, SOROE_INSTALL, SetUpRefusal,
+    UNTIL_A_RELEASE,
 };
 use soroe_hooks::claude_code::{CLAUDE_CODE_HOOK_WITHOUT_SOROE, PROJECT_FOLDER, SETTINGS_FILE};
 
@@ -185,6 +186,9 @@ fn report(root: &Path, planned: &PlannedSetUp, lines: &[(Item, Line)], mode: Mod
             owners.join(", ")
         ));
     }
+    if let Some(note) = read_in_place_of_agents(&planned.plan.read_in_place_of_agents) {
+        notes.push(note);
+    }
     if KNOWLEDGE_FOLDERS
         .iter()
         .any(|folder| written(&Item::KnowledgeFolder(folder)))
@@ -249,6 +253,25 @@ fn report(root: &Path, planned: &PlannedSetUp, lines: &[(Item, Line)], mode: Mod
         let _ = write!(text, "\n{note}\n");
     }
     text
+}
+
+fn read_in_place_of_agents(files: &[&str]) -> Option<String> {
+    let (first, others) = files.split_first()?;
+    let named: Vec<String> = files.iter().map(|file| format!("`{file}`")).collect();
+    let (holds, them) = if others.is_empty() {
+        (format!("{first} holds"), "it")
+    } else {
+        ("they hold".to_string(), "them")
+    };
+    Some(format!(
+        "Kept as {} found: {}. The documentation of Claude Code says that, by default, Claude Code reads a `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` of its working directory in place of `AGENTS.md`, so, with that default, Claude Code does not read the {AGENTS_FILE} of this repository. Move what {holds} into {AGENTS_FILE} and remove {them}.",
+        if others.is_empty() {
+            "it was"
+        } else {
+            "they were"
+        },
+        named.join(", "),
+    ))
 }
 
 fn git_tracks(item: Item) -> bool {

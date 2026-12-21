@@ -16,6 +16,8 @@ pub const KNOWLEDGE_FOLDERS: [&str; 4] = [
 ];
 pub const FIRST_SCOPE_FILE: &str = "docs/scopes/cross-cutting.md";
 pub const AGENTS_FILE: &str = "AGENTS.md";
+pub const FILES_READ_IN_PLACE_OF_AGENTS: [&str; 3] =
+    ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"];
 pub const PULL_REQUEST_TEMPLATE_FILE: &str = ".github/pull_request_template.md";
 pub const WORKFLOW_FILE: &str = ".github/workflows/soroe.yml";
 
@@ -89,6 +91,7 @@ pub struct Survey {
     pub git_hook: Result<HookPlan, HookRefusal>,
     pub git_hooks_of_this_clone: bool,
     pub harnesses: Vec<HarnessSurvey>,
+    pub read_in_place_of_agents: Vec<&'static str>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -167,6 +170,7 @@ pub struct SetUpPlan {
     pub steps: Vec<Step>,
     pub scope_owners: Option<AtLeastOne<Owner>>,
     pub unused_owners: Vec<Owner>,
+    pub read_in_place_of_agents: Vec<&'static str>,
 }
 
 impl SetUpPlan {
@@ -287,6 +291,7 @@ pub fn plan_set_up(request: &SetUpRequest, survey: &Survey) -> Result<SetUpPlan,
         steps,
         scope_owners,
         unused_owners,
+        read_in_place_of_agents: survey.read_in_place_of_agents.clone(),
     })
 }
 
@@ -342,6 +347,7 @@ mod tests {
                 in_use: false,
                 settings: HarnessSettings::Absent,
             }],
+            read_in_place_of_agents: Vec::new(),
         }
     }
 

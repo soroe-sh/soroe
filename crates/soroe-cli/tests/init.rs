@@ -1220,3 +1220,30 @@ fn a_hooks_directory_that_the_configuration_sets_elsewhere_is_named_and_left_alo
         assert!(snapshot(&lab.root.join("shared-hooks")) == before);
     }
 }
+
+#[test]
+fn a_claude_md_is_kept_and_the_report_says_that_claude_code_reads_it_in_place_of_agents_md() {
+    let lab = Lab::new("claude-md");
+    let repository = lab.repository("repo", Some(GITHUB_HTTPS));
+    fs::write(repository.join("CLAUDE.md"), "# Ours\n").unwrap();
+    let ran = lab.soroe(&repository, &["init", "--owner", "ana"]);
+    ran.success();
+    assert!(
+        ran.stdout().contains(
+            "\nKept as it was found: `CLAUDE.md`. The documentation of Claude Code says that, by default, Claude Code reads a `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` of its working directory in place of `AGENTS.md`, so, with that default, Claude Code does not read the AGENTS.md of this repository. Move what CLAUDE.md holds into AGENTS.md and remove it.\n"
+        ),
+        "{}",
+        ran.stdout()
+    );
+    assert_eq!(
+        fs::read_to_string(repository.join("CLAUDE.md")).unwrap(),
+        "# Ours\n"
+    );
+    let without = lab.repository("without", Some(GITHUB_HTTPS));
+    let ran = lab.soroe(&without, &["init", "--owner", "ana"]);
+    assert!(
+        !ran.success().stdout().contains("CLAUDE.md`"),
+        "{}",
+        ran.stdout()
+    );
+}
