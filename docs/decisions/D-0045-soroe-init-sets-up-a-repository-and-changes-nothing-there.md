@@ -17,9 +17,13 @@ A repository is set up for soroe when `docs/scopes` holds a scope file. There, a
 
 The texts it writes live beside the domain module `set_up` of `soroe-core`. The template is this repository's own file.
 
+soroe is installed, by a person and by the written workflow, with one line kept in one constant: `git clone --depth 1 https://github.com/soroe-sh/soroe soroe && cd soroe && cargo install --locked --path crates/soroe-cli`, run outside the repository, in the temporary folder of the runner for the workflow. Until soroe has releases, it installs the head of the default branch of soroe.
+
 ## Why
 
 T-0021 asks for one command to adopt soroe. A clone holds no empty folder, so requiring the folders made every clone fail `check`; a `.gitkeep` would be a file soroe refuses in a knowledge folder. A repository without any scope has no owner, so it is not set up.
+
+soroe uses git's SHA-256 object format, and cargo cannot fetch such a repository, neither with its own git library nor with `net.git-fetch-with-cli`, so `cargo install --git` cannot install it. Installing from inside the clone makes the toolchain pinned in its `rust-toolchain.toml` build it, not whatever Rust the runner has.
 
 Writing only what is missing keeps a second run harmless and never loses a person's file. The commands `soroe hook install git` and `hook install claude-code` remain for changing a hook or settings that are there.
 
@@ -27,4 +31,4 @@ The texts are what a set-up repository holds, like the script of the git hook al
 
 ## Check
 
-`crates/soroe-cli/tests/init.rs` runs the binary in fresh repositories: a clone passes `check`, a second run changes no byte, what is there is kept, the template equals this repository's, and the written workflow runs. Nothing else checks it.
+`crates/soroe-cli/tests/init.rs` runs the binary in fresh repositories: a clone passes `check`, a second run changes no byte, what is there is kept, the template equals this repository's, a write that fails half-way leaves nothing, and a symbolic link or something of another kind where it would write is refused before anything is written. For the written workflow, it compares the steps and the action with `.github/workflows/gates.yml` of this repository, checks that the step `install-soroe` runs the install line in the temporary folder of the runner, and runs the commands of the steps `knowledge-check`, `intent-record` and `amended-decisions` in a shell, in the repository it set up. No test runs the step `install-soroe`, which needs the network and minutes of compiling: it was run by hand from the public remote, on a branch that holds code. No test runs the workflow on GitHub Actions.

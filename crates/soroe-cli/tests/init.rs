@@ -9,6 +9,8 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use soroe_core::domain::{SOROE_INSTALL, UNTIL_A_RELEASE};
+
 const SYSTEM_DIRECTORIES: &str = "/usr/bin:/bin";
 const GITHUB_HTTPS: &str = "https://github.com/acme/shop.git";
 const GITHUB_SSH: &str = "git@github.com:acme/shop.git";
@@ -254,9 +256,9 @@ fn an_empty_repository_set_up_with_an_owner_works_with_every_command_and_so_does
         ran.stdout()
             .contains("every teammate runs `soroe init` or `soroe hook install git` once")
     );
-    assert!(ran.stdout().contains(
-        "cargo install --locked --git https://github.com/soroe-sh/soroe soroe-cli`. soroe has no release yet, so CI compiles it on each run"
-    ));
+    assert!(ran.stdout().contains(&format!(
+        "On each run, the workflow installs soroe with `{SOROE_INSTALL}` in the temporary folder of the runner, so that it builds soroe from its source with the Rust toolchain that soroe pins, which takes a few minutes. {UNTIL_A_RELEASE}"
+    )));
     assert!(
         !ran.stdout().contains("is not on the PATH"),
         "{}",
@@ -632,7 +634,7 @@ fn without_soroe_on_the_path_it_says_that_the_hooks_do_nothing_yet() {
     ran.success();
     assert!(
         ran.stdout().contains(
-            "`soroe` is not on the PATH, so the hooks do nothing until it is: both run `soroe` from the PATH. Install it with `cargo install --locked --git https://github.com/soroe-sh/soroe soroe-cli`."
+            &format!("Install it, from a directory outside the repository, with `{SOROE_INSTALL}`. {UNTIL_A_RELEASE}")
         ),
         "{}",
         ran.stdout()
@@ -655,6 +657,7 @@ struct Step {
     name: String,
     run: String,
     condition: Option<String>,
+    directory: Option<String>,
 }
 
 fn steps_of(workflow: &str) -> (Vec<String>, Vec<Step>) {
@@ -669,6 +672,7 @@ fn steps_of(workflow: &str) -> (Vec<String>, Vec<Step>) {
                 name: name.to_string(),
                 run: String::new(),
                 condition: None,
+                directory: None,
             });
         } else if let (Some(run), Some(step)) = (trimmed.strip_prefix("run: "), steps.last_mut()) {
             step.run = run.to_string();
@@ -676,6 +680,11 @@ fn steps_of(workflow: &str) -> (Vec<String>, Vec<Step>) {
             (trimmed.strip_prefix("if: "), steps.last_mut())
         {
             step.condition = Some(condition.to_string());
+        } else if let (Some(directory), Some(step)) = (
+            trimmed.strip_prefix("working-directory: "),
+            steps.last_mut(),
+        ) {
+            step.directory = Some(directory.to_string());
         }
     }
     (uses, steps)
@@ -712,9 +721,22 @@ fn the_workflow_runs_one_named_step_per_check_and_its_commands_work() {
             "amended-decisions"
         ]
     );
+    assert_eq!(steps[0].run, SOROE_INSTALL);
     assert_eq!(
         steps[0].run,
-        "cargo install --locked --git https://github.com/soroe-sh/soroe soroe-cli"
+        "git clone --depth 1 https://github.com/soroe-sh/soroe soroe && cd soroe && cargo install --locked --path crates/soroe-cli"
+    );
+    assert_eq!(steps[0].directory.as_deref(), Some("${{ runner.temp }}"));
+    assert!(
+        steps[1..].iter().all(|step| step.directory.is_none()),
+        "{workflow}"
+    );
+    assert!(
+        workflow.contains(&format!(
+            "      - uses: {}\n        with:\n          fetch-depth: 0\n      - name: install-soroe\n",
+            uses[0]
+        )),
+        "actions/checkout is asked only for the full history: {workflow}"
     );
     assert_eq!(steps[1].run, "soroe check");
     assert_eq!(
@@ -977,5 +999,18 @@ fn something_of_another_kind_or_a_symbolic_link_is_refused_before_anything_is_wr
                 );
             }
         }
+    }
+}
+
+#[test]
+fn the_documents_give_the_one_install_line_and_what_it_installs() {
+    for document in ["README.md", "docs/README.md"] {
+        let text = fs::read_to_string(this_repository().join(document)).unwrap();
+        assert!(text.contains(SOROE_INSTALL), "{document}");
+        assert!(!text.contains("cargo install --locked --git"), "{document}");
+        assert!(
+            text.contains("holds no code until the first pull requests of soroe are merged"),
+            "{document}"
+        );
     }
 }

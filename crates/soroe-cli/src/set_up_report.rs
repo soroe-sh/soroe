@@ -6,7 +6,7 @@ use soroe_core::application::{
 };
 use soroe_core::domain::{
     ForgeOfOrigin, HookPlan, HookRefusal, Item, KNOWLEDGE_FOLDERS, LeftOut, Outcome as Planned,
-    SET_ASIDE_HOOK, SOROE_INSTALL, SetUpRefusal,
+    SET_ASIDE_HOOK, SOROE_INSTALL, SetUpRefusal, UNTIL_A_RELEASE,
 };
 use soroe_hooks::claude_code::{PROJECT_FOLDER, SETTINGS_FILE};
 
@@ -170,7 +170,7 @@ fn report(root: &Path, planned: &PlannedSetUp, lines: &[(Item, Line)], mode: Mod
     }
     if written(&Item::Workflow) {
         notes.push(format!(
-            "The workflow installs soroe with `{SOROE_INSTALL}`. soroe has no release yet, so CI compiles it on each run, which takes a few minutes, until a release exists."
+            "On each run, the workflow installs soroe with `{SOROE_INSTALL}` in the temporary folder of the runner, so that it builds soroe from its source with the Rust toolchain that soroe pins, which takes a few minutes. {UNTIL_A_RELEASE}"
         ));
     }
     if present(&Item::GitHook) {
@@ -180,7 +180,7 @@ fn report(root: &Path, planned: &PlannedSetUp, lines: &[(Item, Line)], mode: Mod
     }
     if !planned.soroe_on_the_path {
         notes.push(format!(
-            "`soroe` is not on the PATH, so the hooks do nothing until it is: both run `soroe` from the PATH. Install it with `{SOROE_INSTALL}`."
+            "`soroe` is not on the PATH, so the hooks do nothing until it is: both run `soroe` from the PATH. Install it, from a directory outside the repository, with `{SOROE_INSTALL}`. {UNTIL_A_RELEASE}"
         ));
     }
     let count = lines

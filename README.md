@@ -19,10 +19,17 @@ The toolchain is pinned in `rust-toolchain.toml`, and rustup installs it on firs
 
 ## Start
 
-In the git repository of your project, install soroe and set the repository up with one command. soroe has no release yet, so it is built from source:
+soroe has no release yet, so it is built from its source. Install it from a directory outside your project, with git and cargo:
 
 ```sh
-cargo install --locked --git https://github.com/soroe-sh/soroe soroe-cli
+git clone --depth 1 https://github.com/soroe-sh/soroe soroe && cd soroe && cargo install --locked --path crates/soroe-cli
+```
+
+The clone is made with git itself, because cargo cannot fetch a repository in git's SHA-256 object format, which soroe uses, and the install runs inside the clone so that the Rust toolchain pinned in its `rust-toolchain.toml` builds it. This installs the head of the default branch of soroe, which holds no code until the first pull requests of soroe are merged, and the install fails until then. Until soroe has releases, whatever installs it this way, the CI workflow below included, moves with that branch.
+
+Then, in the git repository of your project:
+
+```sh
 soroe init --owner <your forge login>
 ```
 

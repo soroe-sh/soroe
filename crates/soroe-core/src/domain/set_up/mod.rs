@@ -22,9 +22,10 @@ pub const WORKFLOW_FILE: &str = ".github/workflows/soroe.yml";
 pub const AGENTS_TEXT: &str = include_str!("agents-file.md");
 pub const PULL_REQUEST_TEMPLATE_TEXT: &str =
     include_str!("../../../../../.github/pull_request_template.md");
-pub const WORKFLOW_TEXT: &str = include_str!("workflow.yml");
-pub const SOROE_INSTALL: &str =
-    "cargo install --locked --git https://github.com/soroe-sh/soroe soroe-cli";
+const WORKFLOW_TEMPLATE: &str = include_str!("workflow.yml");
+const PLACE_OF_THE_INSTALL: &str = "{soroe-install}";
+pub const SOROE_INSTALL: &str = "git clone --depth 1 https://github.com/soroe-sh/soroe soroe && cd soroe && cargo install --locked --path crates/soroe-cli";
+pub const UNTIL_A_RELEASE: &str = "soroe has no release yet, so this installs the head of the default branch of soroe, and moves with it until soroe has releases. That branch holds no code until the first pull requests of soroe are merged, and the install fails until then.";
 
 const FIRST_SCOPE_ID: &str = "cross-cutting";
 const FIRST_SCOPE_TITLE: &str = "Cross-cutting";
@@ -177,10 +178,14 @@ impl SetUpPlan {
             Item::FirstScope => self.scope_owners.as_ref().map(first_scope_text),
             Item::AgentsFile => Some(AGENTS_TEXT.to_string()),
             Item::PullRequestTemplate => Some(PULL_REQUEST_TEMPLATE_TEXT.to_string()),
-            Item::Workflow => Some(WORKFLOW_TEXT.to_string()),
+            Item::Workflow => Some(workflow_text()),
             Item::KnowledgeFolder(_) | Item::GitHook | Item::HarnessHook(_) => None,
         }
     }
+}
+
+pub fn workflow_text() -> String {
+    WORKFLOW_TEMPLATE.replace(PLACE_OF_THE_INSTALL, SOROE_INSTALL)
 }
 
 pub fn first_scope_text(owners: &AtLeastOne<Owner>) -> String {
@@ -638,12 +643,14 @@ mod tests {
 
     #[test]
     fn the_texts_carry_no_comment_and_the_workflow_runs_the_checks() {
+        let workflow = workflow_text();
         assert!(
-            WORKFLOW_TEXT
+            workflow
                 .lines()
                 .all(|line| !line.trim_start().starts_with('#'))
         );
-        assert!(WORKFLOW_TEXT.contains(SOROE_INSTALL));
+        assert!(workflow.contains(&format!("        run: {SOROE_INSTALL}\n")));
+        assert!(!workflow.contains(PLACE_OF_THE_INSTALL));
         assert!(AGENTS_TEXT.contains("soroe context <path>"));
         assert!(PULL_REQUEST_TEMPLATE_TEXT.contains("## Choices made alone"));
     }

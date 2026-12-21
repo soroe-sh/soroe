@@ -17,7 +17,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: install-soroe
-        run: cargo install --locked --git https://github.com/soroe-sh/soroe soroe-cli
+        run: {soroe-install}
         working-directory: ${{ runner.temp }}
       - name: knowledge-check
         run: soroe check

@@ -5,7 +5,7 @@ use clap::builder::TypedValueParser;
 use clap::{Arg, ArgAction, Command as Node};
 use soroe_core::domain::{
     DecisionId, Forge, Harness, Owner, Revision, SOROE_INSTALL, ScopeId, TextLine, TicketId,
-    TicketStatus,
+    TicketStatus, UNTIL_A_RELEASE,
 };
 
 pub const NAME: &str = "soroe";
@@ -81,10 +81,14 @@ writes nothing. It prints one line per item: written, kept or left out, and why.
 
 The forge is read from the URL of the `origin` remote. A scope needs an owner that soroe
 cannot guess: give `--owner` when there is no scope yet. soroe never runs `git init`.
-The workflow installs soroe with
-`{SOROE_INSTALL}`,
-so it compiles soroe on each run until soroe has a release. The git hook is local to each clone: every teammate runs
-`soroe init` or `soroe hook install git` once.
+The git hook is local to each clone: every teammate runs `soroe init` or
+`soroe hook install git` once.
+
+Install soroe from a directory outside the repository with this line, which the workflow
+also runs, on each run, in the temporary folder of the runner:
+  {SOROE_INSTALL}
+It builds soroe from its source with the Rust toolchain that soroe pins.
+{UNTIL_A_RELEASE}
 
 Exit codes: 0 when the repository holds what init gives, also when it held it already,
 1 when the knowledge already there has problems, which it prints, and nothing is
