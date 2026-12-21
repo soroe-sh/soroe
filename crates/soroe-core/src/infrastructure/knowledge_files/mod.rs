@@ -17,6 +17,7 @@ use record::Record;
 use tickets_lock::TicketsLock;
 
 const MARKDOWN_SUFFIX: &str = ".md";
+const HIDDEN_PREFIX: &str = ".";
 const FIRST_LINE: usize = 1;
 
 pub struct KnowledgeFiles {
@@ -52,8 +53,10 @@ impl KnowledgeFiles {
         let mut file_names = Vec::new();
         for entry in fs::read_dir(&absolute)? {
             let entry = entry?;
-            if !entry.file_type()?.is_dir() {
-                file_names.push(entry.file_name());
+            let file_name = entry.file_name();
+            let is_hidden = file_name.to_string_lossy().starts_with(HIDDEN_PREFIX);
+            if !is_hidden && !entry.file_type()?.is_dir() {
+                file_names.push(file_name);
             }
         }
         file_names.sort();
