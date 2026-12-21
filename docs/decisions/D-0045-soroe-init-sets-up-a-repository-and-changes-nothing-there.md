@@ -15,7 +15,7 @@ A repository is set up for soroe when `docs/scopes` holds a scope file. There, a
 
 `soroe init` runs in a git working tree and never runs `git init`. It plans everything, checks every precondition, then writes. It creates the knowledge folders, a scope `cross-cutting` over `**` when there is no scope, `AGENTS.md`, and, for a GitHub `origin` or `--forge github`, the pull request template and `.github/workflows/soroe.yml`. It installs the git hook, and the hook of Claude Code where `.claude` is or `--harness claude-code` asks. It creates each file so that it cannot write over one, and changes nothing that exists, a hook or settings included. A scope it writes needs `--owner`, a forge login: soroe never guesses an owner. Knowledge with problems is refused, as D-0033 says.
 
-The texts it writes live beside the domain module `set_up` of `soroe-core`. The template is this repository's own file.
+The texts it writes live beside the domain module `set_up` of `soroe-core`, inside the crate. The template is a copy of this repository's own, and a test keeps the two identical byte for byte.
 
 soroe is installed, by a person and by the written workflow, with one line kept in one constant: `git clone --depth 1 https://github.com/soroe-sh/soroe soroe && cd soroe && cargo install --locked --path crates/soroe-cli`, run outside the repository, in the temporary folder of the runner for the workflow. Until soroe has releases, it installs the head of the default branch of soroe.
 
@@ -27,7 +27,7 @@ soroe uses git's SHA-256 object format, and cargo cannot fetch such a repository
 
 Writing only what is missing keeps a second run harmless and never loses a person's file. The commands `soroe hook install git` and `hook install claude-code` remain for changing a hook or settings that are there.
 
-The texts are what a set-up repository holds, like the script of the git hook already in the domain, and one source keeps the template of this repository and of every other the same.
+The texts are what a set-up repository holds, like the script of the git hook already in the domain, and a test keeps the template of this repository and of every other the same, while the crate holds every text it needs, so that it can be packaged.
 
 ## Check
 

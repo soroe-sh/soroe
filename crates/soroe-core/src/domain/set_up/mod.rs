@@ -20,8 +20,7 @@ pub const PULL_REQUEST_TEMPLATE_FILE: &str = ".github/pull_request_template.md";
 pub const WORKFLOW_FILE: &str = ".github/workflows/soroe.yml";
 
 pub const AGENTS_TEXT: &str = include_str!("agents-file.md");
-pub const PULL_REQUEST_TEMPLATE_TEXT: &str =
-    include_str!("../../../../../.github/pull_request_template.md");
+pub const PULL_REQUEST_TEMPLATE_TEXT: &str = include_str!("pull-request-template.md");
 const WORKFLOW_TEMPLATE: &str = include_str!("workflow.yml");
 const PLACE_OF_THE_INSTALL: &str = "{soroe-install}";
 pub const SOROE_INSTALL: &str = "git clone --depth 1 https://github.com/soroe-sh/soroe soroe && cd soroe && cargo install --locked --path crates/soroe-cli";
@@ -653,6 +652,17 @@ mod tests {
             let plan = plan_set_up(&request, &survey).unwrap();
             assert_eq!(outcome_of(&plan, item), outcome);
         }
+    }
+
+    #[test]
+    fn the_template_is_the_one_of_this_repository_byte_for_byte() {
+        let ours = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../")
+                .join(PULL_REQUEST_TEMPLATE_FILE),
+        )
+        .unwrap();
+        assert_eq!(PULL_REQUEST_TEMPLATE_TEXT, ours);
     }
 
     #[test]
