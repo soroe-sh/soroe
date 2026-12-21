@@ -97,7 +97,7 @@ const EVERY_COMMAND: [&[&str]; 4] = [&[], &["check"], &["gates"], &["board"]];
 
 #[test]
 fn every_command_answers_help_on_standard_output() {
-    for command in EVERY_COMMAND {
+    for command in EVERY_COMMAND.iter() {
         for flag in ["--help", "-h"] {
             let mut arguments = command.to_vec();
             arguments.push(flag);
@@ -171,15 +171,6 @@ fn a_mistyped_option_gets_a_suggestion_and_exits_with_2() {
 }
 
 #[test]
-fn an_unknown_subcommand_shows_the_valid_ones_and_exits_with_2() {
-    let output = soroe(&["deploy"]);
-    assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-    let errors = String::from_utf8_lossy(&output.stderr);
-    assert!(errors.contains("<check|gates|board>"), "{errors}");
-}
-
-#[test]
 fn an_option_given_twice_is_refused() {
     let output = soroe(&["check", "--root", "/a", "--root", "/b"]);
     assert_eq!(output.status.code(), Some(2));
@@ -200,4 +191,13 @@ fn an_argument_that_is_not_utf8_is_refused_with_2_and_does_not_panic() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("not UTF-8"));
+}
+
+#[test]
+fn an_unknown_subcommand_shows_the_valid_ones_and_exits_with_2() {
+    let output = soroe(&["deploy"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(errors.contains("<check|gates|board>"), "{errors}");
 }
