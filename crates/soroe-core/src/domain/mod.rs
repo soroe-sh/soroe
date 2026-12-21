@@ -6,6 +6,7 @@ mod identifier;
 pub mod integrity;
 mod intent_record;
 mod knowledge;
+mod repository_path;
 mod scope;
 mod ticket;
 
@@ -16,5 +17,6 @@ pub use gate::{Gate, Proof};
 pub use identifier::{DecisionId, GateId, Reference, ScopeId, TicketId};
 pub use intent_record::{Description, IntentSection, Shortfall, WrittenSection};
 pub use knowledge::{AlreadyKnown, Knowledge};
+pub use repository_path::Standpoint;
 pub use scope::Scope;
 pub use ticket::{Ticket, TicketStatus};
