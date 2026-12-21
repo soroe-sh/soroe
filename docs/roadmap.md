@@ -16,6 +16,8 @@ For two weeks on a real project, log every misalignment incident and classify it
 
 The split confirms the order of the steps or changes it.
 
+[D-0034](decisions/D-0034-the-core-mcp-and-a-first-interface-are-built-now.md), proposed, departs from this: it lets the core, the MCP server and a first interface be built while the log is kept. Until an owner rules between it and D-0022, D-0034 is applied.
+
 What this repository holds today is not that product code. It is the skeleton that lets the project follow its own conventions from the first commit ([D-0016](decisions/D-0016-soroe-is-its-own-first-client.md)): the knowledge files, and the command that checks them.
 
 ## Two entry gestures
