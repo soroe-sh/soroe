@@ -94,7 +94,7 @@ fn exits_with_2_on_a_usage_error() {
     );
 }
 
-const EVERY_COMMAND: [&[&str]; 15] = [
+const EVERY_COMMAND: [&[&str]; 14] = [
     &[],
     &["check"],
     &["gates"],
@@ -108,7 +108,6 @@ const EVERY_COMMAND: [&[&str]; 15] = [
     &["ui"],
     &["hook"],
     &["hook", "install"],
-    &["hook", "uninstall"],
     &["hook", "claude-code"],
 ];
 
@@ -155,7 +154,7 @@ fn the_word_help_shows_the_help_of_a_command() {
 }
 
 #[test]
-fn the_help_of_the_hook_entry_point_is_found_through_help_and_says_where() {
+fn the_help_of_the_two_hook_entry_points_is_found_through_help_and_says_where() {
     let listing = stdout(&soroe(&["hook", "--help"]));
     assert!(
         listing
@@ -252,7 +251,7 @@ fn a_command_that_reads_no_root_refuses_one() {
 }
 
 #[test]
-fn hook_commands_exit_with_0_on_arguments_the_parser_would_refuse() {
+fn both_hook_commands_exit_with_0_on_arguments_the_parser_would_refuse() {
     for arguments in [
         &["hook", "claude-code", "--no-such-option"][..],
         &["hook", "claude-code", "--root", "/repo", "-x", "--"],
@@ -1006,7 +1005,7 @@ fn context_exits_with_2_when_the_repository_cannot_be_read() {
 fn an_unknown_subcommand_shows_the_valid_ones_and_exits_with_2() {
     for (line, shown) in [
         (&["ticket", "close"][..], "<new|status>"),
-        (&["hook", "bogus"], "<install|uninstall|claude-code>"),
+        (&["hook", "bogus"], "<install|claude-code>"),
         (&["hook", "install", "bogus"], "<claude-code>"),
         (
             &["deploy"],
@@ -1019,22 +1018,6 @@ fn an_unknown_subcommand_shows_the_valid_ones_and_exits_with_2() {
         let errors = String::from_utf8_lossy(&output.stderr);
         assert!(errors.contains(shown), "{line:?}: {errors}");
     }
-}
-
-#[test]
-fn uninstalling_the_hook_of_claude_code_says_it_is_removed_by_hand_and_exits_with_2() {
-    let output = soroe(&["hook", "uninstall", "claude-code"]);
-    assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-    let errors = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        errors.contains("the hook of `claude-code` is removed from .claude/settings.json by hand"),
-        "{errors}"
-    );
-    assert!(
-        !stdout(&soroe(&["hook", "uninstall", "--help"])).contains("  claude-code  "),
-        "the refusal is not listed as a command"
-    );
 }
 
 #[test]

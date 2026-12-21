@@ -18,7 +18,6 @@ pub const MCP: &str = "mcp";
 pub const UI: &str = "ui";
 pub const HOOK: &str = "hook";
 pub const INSTALL: &str = "install";
-pub const UNINSTALL: &str = "uninstall";
 pub const CLAUDE_CODE: &str = "claude-code";
 
 pub const ROOT: &str = "root";
@@ -49,9 +48,8 @@ nearest one above it that holds an entry named `.git`, which soroe does not chec
 Exit codes: 0 when everything holds, 1 when a problem was found or a rule refused the
 change, 2 when the command could not run: a usage error, a directory in no repository,
 a path outside the repository, an unreadable or unwritable repository or unreadable
-standard input. `hook claude-code` exits with 0 whatever happens, so that
-it never blocks the agent. Each command says its own exit codes in its
-`--help`.
+standard input. `hook claude-code` exits with 0 whatever happens, so that it never
+blocks the agent. Each command says its own exit codes in its `--help`.
 
 Run `soroe help <command>` or `soroe <command> --help` for what a command does.";
 
@@ -138,23 +136,14 @@ port.",
     )
 }
 
-const HOOK_ABOUT: &str = "Install, remove or run the hooks of harnesses";
+const HOOK_ABOUT: &str = "Install or run the hooks of harnesses";
 const HOOK_LONG: &str = "\
-Install, remove or run the hooks of harnesses. `hook install` changes files of the
-repository. `hook claude-code` is what Claude Code runs, and it always exits with 0.
+Install or run the hooks of harnesses. `hook install` changes files of the repository.
+`hook claude-code` is what Claude Code runs, and it always exits with 0.
 
 Exit codes: those of the command under it.";
 
 const INSTALL_ABOUT: &str = "Install a hook";
-const UNINSTALL_ABOUT: &str = "Remove a hook";
-const UNINSTALL_LONG: &str = "\
-Remove a hook. The hook of Claude Code is removed
-from .claude/settings.json by hand.
-
-Exit codes: `soroe hook uninstall claude-code`
-changes nothing, says how to remove that hook and exits with 2.";
-const UNINSTALL_CLAUDE_CODE_ABOUT: &str = "The hook of Claude Code is removed by hand";
-pub const UNINSTALL_CLAUDE_CODE_REFUSAL: &str = "soroe cannot uninstall a hook for `claude-code`: the hook of `claude-code` is removed from .claude/settings.json by hand";
 const INSTALL_LONG: &str = "\
 Install a hook of Claude Code.
 
@@ -377,18 +366,6 @@ fn hook() -> Node {
                         INSTALL_CLAUDE_CODE_ABOUT,
                         INSTALL_CLAUDE_CODE_LONG,
                     )),
-            ))
-            .subcommand(choosing(
-                Node::new(UNINSTALL)
-                    .about(UNINSTALL_ABOUT)
-                    .long_about(UNINSTALL_LONG)
-                    .subcommand_required(true)
-                    .arg_required_else_help(true)
-                    .subcommand(
-                        Node::new(CLAUDE_CODE)
-                            .about(UNINSTALL_CLAUDE_CODE_ABOUT)
-                            .hide(true),
-                    ),
             ))
             .subcommand(
                 Node::new(CLAUDE_CODE)

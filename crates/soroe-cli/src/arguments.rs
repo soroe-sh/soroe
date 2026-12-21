@@ -216,15 +216,6 @@ fn hook(found: &ArgMatches) -> Result<Command, Error> {
                 "`hook install` is required to have a subcommand and has none",
             )),
         },
-        Some((UNINSTALL, found)) => match found.subcommand() {
-            Some((CLAUDE_CODE, _)) => Err(Error::raw(
-                ErrorKind::InvalidSubcommand,
-                format!("{UNINSTALL_CLAUDE_CODE_REFUSAL}\n"),
-            )),
-            _ => Err(defect(
-                "`hook uninstall` is required to have a subcommand and has none",
-            )),
-        },
         Some((CLAUDE_CODE, _)) => Ok(Command::ClaudeCodeHook {
             unexpected: Vec::new(),
         }),
@@ -346,14 +337,10 @@ mod tests {
             }
         );
         refused_naming(&["hook", "install", "codex"], "codex");
-        refused_naming(
-            &["hook", "uninstall", "claude-code"],
-            "the hook of `claude-code` is removed from .claude/settings.json by hand",
-        );
         refused_naming(&["hook", "install", "claude-code", "--port", "1"], "--port");
         refused_naming(&["hook", "install"], "<claude-code>");
-        refused_naming(&["hook"], "<install|uninstall|claude-code>");
-        refused_naming(&["hook", "bogus"], "<install|uninstall|claude-code>");
+        refused_naming(&["hook"], "<install|claude-code>");
+        refused_naming(&["hook", "bogus"], "<install|claude-code>");
         refused_naming(&["hook", "bogus"], "bogus");
     }
 
@@ -788,7 +775,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hook_for_an_agent_gets_every_word_that_follows_it() {
+    fn a_hook_for_an_agent_or_git_gets_every_word_that_follows_it() {
         for rest in [
             &["--help"][..],
             &["-h"],
