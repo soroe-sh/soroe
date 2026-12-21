@@ -34,7 +34,7 @@ The code carries no comments (D-0023): put what a comment would say into a name,
 
 ## Rules that no gate enforces yet
 
-- Work from a ticket in `docs/tickets`. Change its `status` in the same pull request as the work, and set `needs-human` when you cannot go further without a ruling (D-0029, proposed). Create a ticket with `soroe ticket new` and change its status with `soroe ticket status`: do not edit the front matter of a ticket yourself.
+- Work from a ticket in `docs/tickets`. Change its `status` in the same pull request as the work, and set `needs-human` when you cannot go further without a ruling (D-0012). Create a ticket with `soroe ticket new` and change its status with `soroe ticket status`: do not edit the front matter of a ticket yourself.
 - Design in this order: domain-driven design, then SOLID, then a design pattern when a problem calls for one (D-0026). Model the domain before you write input or output.
 - Write everything in English (D-0015).
 - Never turn something you inferred into an `accepted` decision. Propose it with `status: proposed` and `origin: inferred`, and let an owner rule (D-0008).
