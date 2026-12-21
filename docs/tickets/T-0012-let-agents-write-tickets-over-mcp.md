@@ -4,7 +4,7 @@ title: Let agents write tickets over MCP
 status: done
 scope: cross-cutting
 date: 2026-12-21
-decisions: [D-0009, D-0029, D-0034]
+decisions: [D-0009, D-0029, D-0022]
 after: [T-0011]
 ---
 
