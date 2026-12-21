@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -191,4 +192,158 @@ fn status_changes_at_once_leave_a_ticket_that_holds_together() {
     assert_eq!(scratch.entries_in_tickets(), ["T-0001-first.md"]);
     let text = fs::read_to_string(scratch.root.join("docs/tickets/T-0001-first.md")).unwrap();
     assert_eq!(text.matches("\nstatus: ").count(), 1, "{text}");
+}
+
+const STATUS_ROUNDS: usize = 25;
+const REASON: &str = "Superseded.";
+
+fn status_of(text: &str) -> &str {
+    text.lines()
+        .find_map(|line| line.strip_prefix("status: "))
+        .unwrap_or_default()
+}
+
+#[test]
+fn an_abandoned_ticket_stays_abandoned_whatever_runs_beside_it() {
+    for round in 0..STATUS_ROUNDS {
+        let scratch = Scratch::new(&format!("abandon-{round}"));
+        let calls: [&[&str]; 4] = [
+            &[
+                "ticket",
+                "status",
+                "T-0001",
+                "abandoned",
+                "--reason",
+                REASON,
+            ],
+            &[
+                "ticket",
+                "status",
+                "T-0001",
+                "abandoned",
+                "--reason",
+                REASON,
+            ],
+            &["ticket", "status", "T-0001", "done"],
+            &["ticket", "status", "T-0001", "in-progress"],
+        ];
+        let children: Vec<Child> = calls.iter().map(|call| scratch.start(call)).collect();
+        let deadline = Instant::now() + PATIENCE;
+        let mut abandoned = false;
+        for (call, child) in calls.iter().zip(children) {
+            let output = finished(child, deadline);
+            let code = output.status.code();
+            assert!(
+                code == Some(0) || code == Some(1),
+                "{call:?}: {}",
+                said(&output)
+            );
+            if call.contains(&"abandoned") && code == Some(0) {
+                abandoned = true;
+            }
+        }
+
+        let text = fs::read_to_string(scratch.root.join("docs/tickets/T-0001-first.md")).unwrap();
+        if abandoned {
+            assert_eq!(status_of(&text), "abandoned", "round {round}: {text}");
+        }
+        assert!(text.matches(REASON).count() <= 1, "round {round}: {text}");
+        let check = finished(scratch.start(&["check"]), Instant::now() + PATIENCE);
+        assert_eq!(check.status.code(), Some(0), "{}", said(&check));
+    }
+}
+
+#[test]
+fn a_reader_beside_writers_never_sees_a_problem() {
+    let scratch = Scratch::new("reader-beside-writers");
+    let writing = AtomicBool::new(true);
+    let checks = thread::scope(|scope| {
+        let reader = scope.spawn(|| {
+            let mut outputs = Vec::new();
+            while writing.load(Ordering::SeqCst) {
+                outputs.push(finished(
+                    scratch.start(&["check"]),
+                    Instant::now() + PATIENCE,
+                ));
+            }
+            outputs
+        });
+        let statuses = ["in-progress", "needs-human", "done", "todo"];
+        let mut writers = Vec::new();
+        for writer in 0..WRITERS {
+            let title = format!("Work of writer {writer}");
+            writers.push(scratch.start(&[
+                "ticket",
+                "new",
+                "--title",
+                &title,
+                "--scope",
+                "cross-cutting",
+                "--goal",
+                "Take a number.",
+                "--done-when",
+                "It has one.",
+            ]));
+            writers.push(scratch.start(&[
+                "ticket",
+                "status",
+                "T-0001",
+                statuses[writer % statuses.len()],
+            ]));
+        }
+        let deadline = Instant::now() + PATIENCE;
+        for writer in writers {
+            let output = finished(writer, deadline);
+            assert_eq!(output.status.code(), Some(0), "{}", said(&output));
+        }
+        writing.store(false, Ordering::SeqCst);
+        reader.join().unwrap()
+    });
+
+    assert!(!checks.is_empty());
+    for output in &checks {
+        assert_eq!(output.status.code(), Some(0), "{}", said(output));
+    }
+    assert_eq!(scratch.entries_in_tickets().len(), WRITERS + 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_writer_and_a_reader_give_up_after_a_bounded_wait_and_succeed_once_the_lock_is_free() {
+    let scratch = Scratch::new("bounded-wait");
+    let held = fs::File::open(scratch.root.join("docs/tickets")).unwrap();
+    held.lock().unwrap();
+
+    let started = Instant::now();
+    let writer = scratch.start(&["ticket", "status", "T-0001", "done"]);
+    let reader = scratch.start(&["check"]);
+    let deadline = started + PATIENCE;
+    let writer = finished(writer, deadline);
+    let reader = finished(reader, deadline);
+    let waited = started.elapsed();
+
+    assert!(waited >= Duration::from_secs(4), "{waited:?}");
+    assert!(waited < Duration::from_secs(20), "{waited:?}");
+    for output in [&writer, &reader] {
+        assert_eq!(output.status.code(), Some(2), "{}", said(output));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("another soroe process has been writing"),
+            "{stderr}"
+        );
+        assert!(stderr.ends_with("try again\n"), "{stderr}");
+    }
+    let text = fs::read_to_string(scratch.root.join("docs/tickets/T-0001-first.md")).unwrap();
+    assert_eq!(status_of(&text), "todo");
+
+    held.unlock().unwrap();
+    drop(held);
+    let deadline = Instant::now() + PATIENCE;
+    let writer = finished(
+        scratch.start(&["ticket", "status", "T-0001", "done"]),
+        deadline,
+    );
+    assert_eq!(writer.status.code(), Some(0), "{}", said(&writer));
+    let reader = finished(scratch.start(&["check"]), deadline);
+    assert_eq!(reader.status.code(), Some(0), "{}", said(&reader));
 }

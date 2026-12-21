@@ -52,7 +52,7 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
         Command::Intent => presentation::intent(&application::check_intent_record(&StandardInput)?),
         Command::NewTicket { root, draft } => {
             let files = KnowledgeFiles::at(root);
-            let created = application::open_ticket(&files, &SystemClock, &files, draft.clone());
+            let created = application::open_ticket(&SystemClock, &files, draft.clone());
             presentation::ticket_created(created)?
         }
         Command::TicketStatus {
@@ -63,7 +63,7 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
         } => {
             let files = KnowledgeFiles::at(root);
             let recorded =
-                application::change_ticket_status(&files, &files, ticket, *status, reason.clone());
+                application::change_ticket_status(&files, ticket, *status, reason.clone());
             presentation::ticket_status(recorded)?
         }
         Command::Mcp(root) => serve_over_mcp(root)?,

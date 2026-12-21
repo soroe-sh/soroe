@@ -3,8 +3,7 @@ use serde_json::Value;
 use serde_json::json;
 use soroe_core::application::Clock;
 use soroe_core::application::Created;
-use soroe_core::application::KnowledgeSource;
-use soroe_core::application::TicketWriter;
+use soroe_core::application::TicketStore;
 use soroe_core::application::open_ticket;
 use soroe_core::domain::DecisionId;
 use soroe_core::domain::ScopeId;
@@ -25,23 +24,18 @@ const DONE_WHEN: &str = "done_when";
 const DECISIONS: &str = "decisions";
 const AFTER: &str = "after";
 
-pub struct OpenTicket<'a, S, C, W> {
-    source: &'a S,
+pub struct OpenTicket<'a, C, W> {
     clock: &'a C,
-    writer: &'a W,
+    store: &'a W,
 }
 
-impl<'a, S: KnowledgeSource, C: Clock, W: TicketWriter> OpenTicket<'a, S, C, W> {
-    pub fn writing(source: &'a S, clock: &'a C, writer: &'a W) -> Self {
-        Self {
-            source,
-            clock,
-            writer,
-        }
+impl<'a, C: Clock, W: TicketStore> OpenTicket<'a, C, W> {
+    pub fn writing(clock: &'a C, store: &'a W) -> Self {
+        Self { clock, store }
     }
 }
 
-impl<S: KnowledgeSource, C: Clock, W: TicketWriter> Tool for OpenTicket<'_, S, C, W> {
+impl<C: Clock, W: TicketStore> Tool for OpenTicket<'_, C, W> {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: OPEN_TICKET,
@@ -104,7 +98,7 @@ impl<S: KnowledgeSource, C: Clock, W: TicketWriter> Tool for OpenTicket<'_, S, C
             Ok(draft) => draft,
             Err(refusal) => return refusal,
         };
-        match open_ticket(self.source, self.clock, self.writer, draft) {
+        match open_ticket(self.clock, self.store, draft) {
             Ok(Created { id, path }) => ToolResult::answer(
                 format!("{id} created in {}", path.display()),
                 json!({
@@ -168,7 +162,7 @@ mod tests {
     }
 
     fn call(source: &InMemory, writer: &Recorder, given: Value) -> ToolResult {
-        OpenTicket::writing(source, &FixedDay, writer).call(&arguments(given))
+        OpenTicket::writing(&FixedDay, &writer.over(source)).call(&arguments(given))
     }
 
     fn with(field: &str, value: Value) -> Value {
@@ -208,7 +202,8 @@ mod tests {
     #[test]
     fn describes_what_it_accepts_and_that_it_writes() {
         let definition =
-            OpenTicket::writing(&InMemory::sound(), &FixedDay, &Recorder::default()).definition();
+            OpenTicket::writing(&FixedDay, &Recorder::default().over(&InMemory::sound()))
+                .definition();
         assert_eq!(
             definition.effect,
             Effect::Writes {

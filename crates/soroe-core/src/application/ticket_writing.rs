@@ -11,17 +11,22 @@ pub trait Clock {
     fn today(&self) -> Result<Day, SourceUnavailable>;
 }
 
-pub trait TicketWriter {
+pub trait TicketStore {
+    type Session<'a>: ExclusiveSession
+    where
+        Self: 'a;
+
+    fn exclusive_session(&self) -> Result<Self::Session<'_>, WriteFailure>;
+}
+
+pub trait ExclusiveSession: KnowledgeSource {
     fn create(&self, ticket: &NewTicket) -> Result<PathBuf, WriteFailure>;
 
     fn change_status(&self, ticket: &TicketId, edit: &StatusEdit) -> Result<PathBuf, WriteFailure>;
 }
 
-const ATTEMPTS_TO_TAKE_A_NUMBER: usize = 16;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteFailure {
-    NumberTaken(TicketId),
     NotStorable(String),
     Unavailable(String),
 }
@@ -61,9 +66,6 @@ impl From<TicketRefusal> for TicketNotWritten {
 impl From<WriteFailure> for TicketNotWritten {
     fn from(failure: WriteFailure) -> Self {
         match failure {
-            WriteFailure::NumberTaken(id) => Self::Unavailable(format!(
-                "another writer took {id} while soroe was writing it"
-            )),
             WriteFailure::NotStorable(reason) => Self::NotStorable(reason),
             WriteFailure::Unavailable(reason) => Self::Unavailable(reason),
         }
@@ -90,47 +92,37 @@ pub enum StatusRecorded {
 }
 
 pub fn open_ticket(
-    source: &impl KnowledgeSource,
     clock: &impl Clock,
-    writer: &impl TicketWriter,
+    store: &impl TicketStore,
     draft: TicketDraft,
 ) -> Result<Created, TicketNotWritten> {
     let today = clock.today()?;
-    for _ in 0..ATTEMPTS_TO_TAKE_A_NUMBER {
-        let knowledge = sound_knowledge(source)?;
-        let new_ticket = knowledge.open_ticket(draft.clone(), today.clone())?;
-        match writer.create(&new_ticket) {
-            Ok(path) => {
-                return Ok(Created {
-                    id: new_ticket.ticket.id,
-                    path,
-                });
-            }
-            Err(WriteFailure::NumberTaken(_)) => {}
-            Err(failure) => return Err(failure.into()),
-        }
-    }
-    Err(TicketNotWritten::Unavailable(format!(
-        "another writer took the number soroe chose each of the {ATTEMPTS_TO_TAKE_A_NUMBER} times it tried, so nothing was written: try again"
-    )))
+    let session = store.exclusive_session()?;
+    let knowledge = sound_knowledge(&session)?;
+    let new_ticket = knowledge.open_ticket(draft, today)?;
+    let path = session.create(&new_ticket)?;
+    Ok(Created {
+        id: new_ticket.ticket.id,
+        path,
+    })
 }
 
 pub fn change_ticket_status(
-    source: &impl KnowledgeSource,
-    writer: &impl TicketWriter,
+    store: &impl TicketStore,
     id: &TicketId,
     status: TicketStatus,
     reason: Option<TextLine>,
 ) -> Result<StatusRecorded, TicketNotWritten> {
     let change = StatusChange::new(status, reason)?;
-    let knowledge = sound_knowledge(source)?;
+    let session = store.exclusive_session()?;
+    let knowledge = sound_knowledge(&session)?;
     match knowledge.update_ticket_status(id, change)? {
         StatusUpdate::AlreadySet => Ok(StatusRecorded::AlreadySet {
             id: id.clone(),
             status,
         }),
         StatusUpdate::ToRecord(edit) => {
-            let path = writer.change_status(id, &edit)?;
+            let path = session.change_status(id, &edit)?;
             Ok(StatusRecorded::Written {
                 id: id.clone(),
                 status,
@@ -150,19 +142,11 @@ fn sound_knowledge(source: &impl KnowledgeSource) -> Result<Knowledge, TicketNot
 
 #[cfg(test)]
 mod tests {
-    use std::cell::{Cell, RefCell};
+    use std::cell::RefCell;
 
     use super::*;
     use crate::application::Reading;
     use crate::domain::{AtLeastOne, Scope, ScopeId, Ticket};
-
-    struct InMemory(Reading);
-
-    impl KnowledgeSource for InMemory {
-        fn read(&self) -> Result<Reading, SourceUnavailable> {
-            Ok(self.0.clone())
-        }
-    }
 
     struct FixedDay;
 
@@ -172,21 +156,85 @@ mod tests {
         }
     }
 
-    #[derive(Default)]
-    struct Recorder {
-        created: RefCell<Vec<NewTicket>>,
-        changed: RefCell<Vec<(TicketId, StatusEdit)>>,
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum Step {
+        Began,
+        Read,
+        Created(NewTicket),
+        Changed(TicketId, StatusEdit),
+        Ended,
     }
 
-    impl Recorder {
+    struct Journal {
+        reading: Reading,
+        busy: bool,
+        steps: RefCell<Vec<Step>>,
+    }
+
+    impl Journal {
+        fn over(reading: Reading) -> Self {
+            Self {
+                reading,
+                busy: false,
+                steps: RefCell::default(),
+            }
+        }
+
+        fn busy() -> Self {
+            Self {
+                busy: true,
+                ..Self::over(sound_reading())
+            }
+        }
+
+        fn steps(&self) -> Vec<Step> {
+            self.steps.borrow().clone()
+        }
+
+        fn note(&self, step: Step) {
+            self.steps.borrow_mut().push(step);
+        }
+
         fn wrote_nothing(&self) -> bool {
-            self.created.borrow().is_empty() && self.changed.borrow().is_empty()
+            self.steps
+                .borrow()
+                .iter()
+                .all(|step| !matches!(step, Step::Created(_) | Step::Changed(..)))
         }
     }
 
-    impl TicketWriter for Recorder {
+    struct Held<'a>(&'a Journal);
+
+    impl Drop for Held<'_> {
+        fn drop(&mut self) {
+            self.0.note(Step::Ended);
+        }
+    }
+
+    impl TicketStore for Journal {
+        type Session<'a> = Held<'a>;
+
+        fn exclusive_session(&self) -> Result<Held<'_>, WriteFailure> {
+            if self.busy {
+                return Err(WriteFailure::Unavailable(
+                    "another soroe process is writing".to_string(),
+                ));
+            }
+            self.note(Step::Began);
+            Ok(Held(self))
+        }
+    }
+
+    impl KnowledgeSource for Held<'_> {
+        fn read(&self) -> Result<Reading, SourceUnavailable> {
+            self.0.note(Step::Read);
+            Ok(self.0.reading.clone())
+        }
+    }
+
+    impl ExclusiveSession for Held<'_> {
         fn create(&self, ticket: &NewTicket) -> Result<PathBuf, WriteFailure> {
-            self.created.borrow_mut().push(ticket.clone());
+            self.0.note(Step::Created(ticket.clone()));
             Ok(PathBuf::from(format!("tickets/{}.md", ticket.ticket.id)))
         }
 
@@ -195,71 +243,7 @@ mod tests {
             ticket: &TicketId,
             edit: &StatusEdit,
         ) -> Result<PathBuf, WriteFailure> {
-            self.changed
-                .borrow_mut()
-                .push((ticket.clone(), edit.clone()));
-            Ok(PathBuf::from(format!("tickets/{ticket}.md")))
-        }
-    }
-
-    struct Contended {
-        reading: RefCell<Reading>,
-        rivals: Cell<usize>,
-        tried: RefCell<Vec<TicketId>>,
-        created: RefCell<Vec<NewTicket>>,
-    }
-
-    impl Contended {
-        fn with_rivals(rivals: usize) -> Self {
-            Self {
-                reading: RefCell::new(sound_reading()),
-                rivals: Cell::new(rivals),
-                tried: RefCell::default(),
-                created: RefCell::default(),
-            }
-        }
-
-        fn tried(&self) -> Vec<String> {
-            self.tried
-                .borrow()
-                .iter()
-                .map(|id| id.as_str().to_string())
-                .collect()
-        }
-    }
-
-    impl KnowledgeSource for Contended {
-        fn read(&self) -> Result<Reading, SourceUnavailable> {
-            Ok(self.reading.borrow().clone())
-        }
-    }
-
-    impl TicketWriter for Contended {
-        fn create(&self, ticket: &NewTicket) -> Result<PathBuf, WriteFailure> {
-            let id = ticket.ticket.id.clone();
-            self.tried.borrow_mut().push(id.clone());
-            if self.rivals.get() == 0 {
-                self.created.borrow_mut().push(ticket.clone());
-                return Ok(PathBuf::from(format!("tickets/{id}.md")));
-            }
-            self.rivals.set(self.rivals.get() - 1);
-            let rival = Ticket {
-                title: "A rival's work".to_string(),
-                ..ticket.ticket.clone()
-            };
-            self.reading
-                .borrow_mut()
-                .knowledge
-                .add_ticket(rival)
-                .unwrap();
-            Err(WriteFailure::NumberTaken(id))
-        }
-
-        fn change_status(
-            &self,
-            ticket: &TicketId,
-            _edit: &StatusEdit,
-        ) -> Result<PathBuf, WriteFailure> {
+            self.0.note(Step::Changed(ticket.clone(), edit.clone()));
             Ok(PathBuf::from(format!("tickets/{ticket}.md")))
         }
     }
@@ -307,6 +291,24 @@ mod tests {
         reading
     }
 
+    fn with_an_abandoned_ticket() -> Reading {
+        let mut reading = sound_reading();
+        reading
+            .knowledge
+            .add_ticket(Ticket {
+                id: TicketId::parse("T-0004").unwrap(),
+                title: "Abandoned work".to_string(),
+                status: TicketStatus::Abandoned,
+                scope: ScopeId::parse("cross-cutting").unwrap(),
+                date: Day::parse("2026-12-20").unwrap(),
+                decisions: Vec::new(),
+                after: Vec::new(),
+                abandoned_for: vec![line("Superseded.")],
+            })
+            .unwrap();
+        reading
+    }
+
     fn draft(scope: &str) -> TicketDraft {
         TicketDraft {
             title: line("Write tickets"),
@@ -322,16 +324,15 @@ mod tests {
         TicketId::parse("T-0003").unwrap()
     }
 
-    #[test]
-    fn a_new_ticket_is_written_with_the_next_number_and_today() {
-        let writer = Recorder::default();
+    fn abandoned() -> TicketId {
+        TicketId::parse("T-0004").unwrap()
+    }
 
-        let created = open_ticket(
-            &InMemory(sound_reading()),
-            &FixedDay,
-            &writer,
-            draft("cross-cutting"),
-        );
+    #[test]
+    fn a_new_ticket_is_read_decided_and_written_in_one_session() {
+        let store = Journal::over(sound_reading());
+
+        let created = open_ticket(&FixedDay, &store, draft("cross-cutting"));
 
         assert_eq!(
             created,
@@ -340,86 +341,78 @@ mod tests {
                 path: PathBuf::from("tickets/T-0004.md"),
             })
         );
-        let written = writer.created.borrow();
-        assert_eq!(written.len(), 1);
-        assert_eq!(written[0].ticket.date.to_string(), "2026-12-21");
+        let steps = store.steps();
+        assert_eq!(steps.len(), 4, "{steps:?}");
+        assert_eq!(steps[..2], [Step::Began, Step::Read]);
+        let Step::Created(written) = &steps[2] else {
+            panic!("not a creation: {steps:?}");
+        };
+        assert_eq!(written.ticket.id.as_str(), "T-0004");
+        assert_eq!(written.ticket.date.to_string(), "2026-12-21");
+        assert_eq!(steps[3], Step::Ended);
     }
 
     #[test]
-    fn a_number_taken_by_another_writer_is_decided_again_from_what_is_read_again() {
-        let contended = Contended::with_rivals(2);
+    fn a_status_change_is_read_decided_and_written_in_one_session() {
+        let store = Journal::over(sound_reading());
 
-        let created = open_ticket(&contended, &FixedDay, &contended, draft("cross-cutting"));
-
-        assert_eq!(
-            created,
-            Ok(Created {
-                id: TicketId::parse("T-0006").unwrap(),
-                path: PathBuf::from("tickets/T-0006.md"),
-            })
+        let changed = change_ticket_status(
+            &store,
+            &earlier(),
+            TicketStatus::Abandoned,
+            Some(line("Superseded.")),
         );
-        assert_eq!(contended.tried(), ["T-0004", "T-0005", "T-0006"]);
-        let written = contended.created.borrow();
-        assert_eq!(written.len(), 1);
-        assert_eq!(written[0].ticket.title, "Write tickets");
+
+        assert!(matches!(changed, Ok(StatusRecorded::Written { .. })));
+        assert_eq!(
+            store.steps(),
+            [
+                Step::Began,
+                Step::Read,
+                Step::Changed(
+                    earlier(),
+                    StatusEdit {
+                        status: TicketStatus::Abandoned,
+                        reason_to_add: Some(line("Superseded.")),
+                    }
+                ),
+                Step::Ended,
+            ]
+        );
     }
 
     #[test]
-    fn a_writer_that_never_wins_a_number_gives_up_and_writes_nothing() {
-        let contended = Contended::with_rivals(usize::MAX);
+    fn a_store_that_cannot_open_a_session_is_not_read_and_nothing_is_written() {
+        let store = Journal::busy();
 
-        let created = open_ticket(&contended, &FixedDay, &contended, draft("cross-cutting"));
+        let created = open_ticket(&FixedDay, &store, draft("cross-cutting"));
+        let changed = change_ticket_status(&store, &earlier(), TicketStatus::Done, None);
 
-        assert_eq!(
-            created,
-            Err(TicketNotWritten::Unavailable(
-                "another writer took the number soroe chose each of the 16 times it tried, so nothing was written: try again".to_string()
-            ))
-        );
-        assert_eq!(contended.tried().len(), ATTEMPTS_TO_TAKE_A_NUMBER);
-        assert_eq!(
-            contended.tried().first().map(String::as_str),
-            Some("T-0004")
-        );
-        assert_eq!(contended.tried().last().map(String::as_str), Some("T-0019"));
-        assert!(contended.created.borrow().is_empty());
+        let busy = TicketNotWritten::Unavailable("another soroe process is writing".to_string());
+        assert_eq!(created, Err(busy.clone()));
+        assert_eq!(changed, Err(busy));
+        assert!(store.steps().is_empty());
     }
 
     #[test]
     fn a_refused_ticket_is_not_written() {
-        let writer = Recorder::default();
+        let store = Journal::over(sound_reading());
 
-        let created = open_ticket(
-            &InMemory(sound_reading()),
-            &FixedDay,
-            &writer,
-            draft("invoicing"),
-        );
+        let created = open_ticket(&FixedDay, &store, draft("invoicing"));
 
         assert!(matches!(
             created,
             Err(TicketNotWritten::Refused(TicketRefusal::BreaksRules(_)))
         ));
-        assert!(writer.wrote_nothing());
+        assert_eq!(store.steps(), [Step::Began, Step::Read, Step::Ended]);
     }
 
     #[test]
     fn nothing_is_written_into_knowledge_that_has_problems() {
-        let writer = Recorder::default();
+        let store = Journal::over(broken_reading());
 
-        let created = open_ticket(
-            &InMemory(broken_reading()),
-            &FixedDay,
-            &writer,
-            draft("cross-cutting"),
-        );
-        let changed = change_ticket_status(
-            &InMemory(broken_reading()),
-            &writer,
-            &earlier(),
-            TicketStatus::Done,
-            None,
-        );
+        let created = open_ticket(&FixedDay, &store, draft("cross-cutting"));
+        let changed = change_ticket_status(&store, &earlier(), TicketStatus::Done, None);
 
         assert!(matches!(
             created,
@@ -429,41 +422,24 @@ mod tests {
             changed,
             Err(TicketNotWritten::KnowledgeHasProblems(_))
         ));
-        assert!(writer.wrote_nothing());
-    }
-
-    #[test]
-    fn a_status_change_is_written() {
-        let writer = Recorder::default();
-
-        let changed = change_ticket_status(
-            &InMemory(sound_reading()),
-            &writer,
-            &earlier(),
-            TicketStatus::Abandoned,
-            Some(line("Superseded.")),
-        );
-
-        assert!(matches!(changed, Ok(StatusRecorded::Written { .. })));
-        let written = writer.changed.borrow();
-        assert_eq!(written[0].1.status, TicketStatus::Abandoned);
         assert_eq!(
-            written[0].1.reason_to_add.as_ref().map(TextLine::as_str),
-            Some("Superseded.")
+            store.steps(),
+            [
+                Step::Began,
+                Step::Read,
+                Step::Ended,
+                Step::Began,
+                Step::Read,
+                Step::Ended
+            ]
         );
     }
 
     #[test]
-    fn abandoning_without_a_reason_writes_nothing() {
-        let writer = Recorder::default();
+    fn abandoning_without_a_reason_is_refused_before_anything_is_read() {
+        let store = Journal::over(sound_reading());
 
-        let changed = change_ticket_status(
-            &InMemory(sound_reading()),
-            &writer,
-            &earlier(),
-            TicketStatus::Abandoned,
-            None,
-        );
+        let changed = change_ticket_status(&store, &earlier(), TicketStatus::Abandoned, None);
 
         assert_eq!(
             changed,
@@ -471,52 +447,47 @@ mod tests {
                 TicketRefusal::AbandonedWithoutReason
             ))
         );
-        assert!(writer.wrote_nothing());
+        assert!(store.steps().is_empty());
+    }
+
+    #[test]
+    fn an_abandoned_ticket_read_in_the_session_is_not_moved() {
+        let store = Journal::over(with_an_abandoned_ticket());
+
+        let changed = change_ticket_status(&store, &abandoned(), TicketStatus::Done, None);
+
+        assert_eq!(
+            changed,
+            Err(TicketNotWritten::Refused(
+                TicketRefusal::AbandonedStaysAbandoned(abandoned())
+            ))
+        );
+        assert_eq!(store.steps(), [Step::Began, Step::Read, Step::Ended]);
     }
 
     #[test]
     fn a_reason_already_kept_writes_nothing() {
-        let mut reading = sound_reading();
-        reading
-            .knowledge
-            .add_ticket(Ticket {
-                id: TicketId::parse("T-0004").unwrap(),
-                title: "Abandoned work".to_string(),
-                status: TicketStatus::Abandoned,
-                scope: ScopeId::parse("cross-cutting").unwrap(),
-                date: Day::parse("2026-12-20").unwrap(),
-                decisions: Vec::new(),
-                after: Vec::new(),
-                abandoned_for: vec![line("Superseded.")],
-            })
-            .unwrap();
-        let writer = Recorder::default();
+        let store = Journal::over(with_an_abandoned_ticket());
 
         let changed = change_ticket_status(
-            &InMemory(reading),
-            &writer,
-            &TicketId::parse("T-0004").unwrap(),
+            &store,
+            &abandoned(),
             TicketStatus::Abandoned,
             Some(line("Superseded.")),
         );
 
         assert!(matches!(changed, Ok(StatusRecorded::AlreadySet { .. })));
-        assert!(writer.wrote_nothing());
+        assert!(store.wrote_nothing());
+        assert_eq!(store.steps(), [Step::Began, Step::Read, Step::Ended]);
     }
 
     #[test]
     fn the_status_a_ticket_already_has_writes_nothing() {
-        let writer = Recorder::default();
+        let store = Journal::over(sound_reading());
 
-        let changed = change_ticket_status(
-            &InMemory(sound_reading()),
-            &writer,
-            &earlier(),
-            TicketStatus::Todo,
-            None,
-        );
+        let changed = change_ticket_status(&store, &earlier(), TicketStatus::Todo, None);
 
         assert!(matches!(changed, Ok(StatusRecorded::AlreadySet { .. })));
-        assert!(writer.wrote_nothing());
+        assert!(store.wrote_nothing());
     }
 }

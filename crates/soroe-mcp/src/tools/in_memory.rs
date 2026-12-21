@@ -4,11 +4,12 @@ use std::path::PathBuf;
 use serde_json::Map;
 use serde_json::Value;
 use soroe_core::application::Clock;
+use soroe_core::application::ExclusiveSession;
 use soroe_core::application::Finding;
 use soroe_core::application::KnowledgeSource;
 use soroe_core::application::Reading;
 use soroe_core::application::SourceUnavailable;
-use soroe_core::application::TicketWriter;
+use soroe_core::application::TicketStore;
 use soroe_core::application::WriteFailure;
 use soroe_core::domain::AtLeastOne;
 use soroe_core::domain::Day;
@@ -126,14 +127,45 @@ impl Recorder {
     }
 }
 
-impl TicketWriter for Recorder {
+impl Recorder {
+    pub fn over<'a>(&'a self, source: &'a InMemory) -> Recording<'a> {
+        Recording {
+            source,
+            recorder: self,
+        }
+    }
+}
+
+pub struct Recording<'a> {
+    source: &'a InMemory,
+    recorder: &'a Recorder,
+}
+
+impl TicketStore for Recording<'_> {
+    type Session<'s>
+        = &'s Self
+    where
+        Self: 's;
+
+    fn exclusive_session(&self) -> Result<&Self, WriteFailure> {
+        Ok(self)
+    }
+}
+
+impl KnowledgeSource for &Recording<'_> {
+    fn read(&self) -> Result<Reading, SourceUnavailable> {
+        self.source.read()
+    }
+}
+
+impl ExclusiveSession for &Recording<'_> {
     fn create(&self, ticket: &NewTicket) -> Result<PathBuf, WriteFailure> {
         if ticket.ticket.title.starts_with('~') {
             return Err(WriteFailure::NotStorable(
                 "the title cannot be stored".to_string(),
             ));
         }
-        self.created.borrow_mut().push(ticket.clone());
+        self.recorder.created.borrow_mut().push(ticket.clone());
         Ok(PathBuf::from(format!(
             "docs/tickets/{}.md",
             ticket.ticket.id
@@ -141,7 +173,8 @@ impl TicketWriter for Recorder {
     }
 
     fn change_status(&self, ticket: &TicketId, edit: &StatusEdit) -> Result<PathBuf, WriteFailure> {
-        self.changed
+        self.recorder
+            .changed
             .borrow_mut()
             .push((ticket.clone(), edit.clone()));
         Ok(PathBuf::from(format!("docs/tickets/{ticket}.md")))

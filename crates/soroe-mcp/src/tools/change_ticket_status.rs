@@ -1,9 +1,8 @@
 use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
-use soroe_core::application::KnowledgeSource;
 use soroe_core::application::StatusRecorded;
-use soroe_core::application::TicketWriter;
+use soroe_core::application::TicketStore;
 use soroe_core::application::change_ticket_status;
 use soroe_core::domain::TextLine;
 use soroe_core::domain::TicketId;
@@ -16,18 +15,17 @@ const TICKET: &str = "ticket";
 const STATUS: &str = "status";
 const REASON: &str = "reason";
 
-pub struct ChangeTicketStatus<'a, S, W> {
-    source: &'a S,
-    writer: &'a W,
+pub struct ChangeTicketStatus<'a, W> {
+    store: &'a W,
 }
 
-impl<'a, S: KnowledgeSource, W: TicketWriter> ChangeTicketStatus<'a, S, W> {
-    pub fn writing(source: &'a S, writer: &'a W) -> Self {
-        Self { source, writer }
+impl<'a, W: TicketStore> ChangeTicketStatus<'a, W> {
+    pub fn writing(store: &'a W) -> Self {
+        Self { store }
     }
 }
 
-impl<S: KnowledgeSource, W: TicketWriter> Tool for ChangeTicketStatus<'_, S, W> {
+impl<W: TicketStore> Tool for ChangeTicketStatus<'_, W> {
     fn definition(&self) -> ToolDefinition {
         let statuses: Vec<String> = TicketStatus::IN_BOARD_ORDER
             .iter()
@@ -78,7 +76,7 @@ impl<S: KnowledgeSource, W: TicketWriter> Tool for ChangeTicketStatus<'_, S, W> 
             Ok(change) => change,
             Err(refusal) => return refusal,
         };
-        match change_ticket_status(self.source, self.writer, &ticket, status, reason) {
+        match change_ticket_status(self.store, &ticket, status, reason) {
             Ok(StatusRecorded::Written { id, status, path }) => ToolResult::answer(
                 format!("{id} is now {status} in {}", path.display()),
                 json!({
@@ -120,7 +118,7 @@ mod tests {
     use crate::tools::in_memory::{InMemory, Recorder, arguments};
 
     fn call(source: &InMemory, writer: &Recorder, given: Value) -> ToolResult {
-        ChangeTicketStatus::writing(source, writer).call(&arguments(given))
+        ChangeTicketStatus::writing(&writer.over(source)).call(&arguments(given))
     }
 
     #[test]
@@ -176,7 +174,7 @@ mod tests {
     #[test]
     fn describes_what_it_accepts_and_that_it_writes() {
         let definition =
-            ChangeTicketStatus::writing(&InMemory::sound(), &Recorder::default()).definition();
+            ChangeTicketStatus::writing(&Recorder::default().over(&InMemory::sound())).definition();
         assert_eq!(
             definition.effect,
             Effect::Writes {

@@ -355,8 +355,9 @@ mod tests {
 
         let source = InMemory::sound();
         let writer = Recorder::default();
+        let store = writer.over(&source);
         let reading = Toolbox::reading(&source);
-        let working = Toolbox::working(&source, &FixedDay, &writer);
+        let working = Toolbox::working(&source, &FixedDay, &store);
         let instructions_of = |toolbox: &Toolbox<'_>| {
             let mut protocol = Protocol::serving(toolbox);
             let discovered = send(&mut protocol, &modern(1, DISCOVER, json!({})));

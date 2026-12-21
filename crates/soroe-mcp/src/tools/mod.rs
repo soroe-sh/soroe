@@ -15,7 +15,7 @@ use serde_json::Map;
 use serde_json::Value;
 use soroe_core::application::Clock;
 use soroe_core::application::KnowledgeSource;
-use soroe_core::application::TicketWriter;
+use soroe_core::application::TicketStore;
 
 use arguments::Arguments;
 pub use change_ticket_status::ChangeTicketStatus;
@@ -107,11 +107,11 @@ impl<'a> Toolbox<'a> {
     pub fn working(
         source: &'a impl KnowledgeSource,
         clock: &'a impl Clock,
-        writer: &'a impl TicketWriter,
+        store: &'a impl TicketStore,
     ) -> Self {
         Self::reading(source)
-            .with(OpenTicket::writing(source, clock, writer))
-            .with(ChangeTicketStatus::writing(source, writer))
+            .with(OpenTicket::writing(clock, store))
+            .with(ChangeTicketStatus::writing(store))
     }
 
     pub fn writes_tickets(&self) -> bool {
@@ -162,7 +162,8 @@ mod tests {
     fn the_working_toolbox_adds_the_two_tools_that_write_after_the_four_that_read() {
         let source = InMemory::sound();
         let writer = Recorder::default();
-        let toolbox = Toolbox::working(&source, &FixedDay, &writer);
+        let store = writer.over(&source);
+        let toolbox = Toolbox::working(&source, &FixedDay, &store);
         let definitions = toolbox.definitions();
         let names: Vec<&str> = definitions.iter().map(|tool| tool.name).collect();
         assert_eq!(
