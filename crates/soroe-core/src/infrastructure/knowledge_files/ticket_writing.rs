@@ -1,5 +1,5 @@
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
+use std::fs::{self, File};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use super::record::Record;
@@ -8,12 +8,24 @@ use super::{KnowledgeFiles, MARKDOWN_SUFFIX};
 use crate::application::{TicketWriter, WriteFailure};
 use crate::domain::{NewTicket, StatusEdit, Ticket, TicketId};
 
+const WORKSPACE: &str = ".soroe-writing";
+
 impl TicketWriter for KnowledgeFiles {
     fn create(&self, ticket: &NewTicket) -> Result<PathBuf, WriteFailure> {
         let stem = file_stem_of(ticket).map_err(WriteFailure::NotStorable)?;
         let text = text_of(ticket).map_err(WriteFailure::NotStorable)?;
-        let path = tickets_directory().join(format!("{stem}{MARKDOWN_SUFFIX}"));
-        self.write_new(&path, &text)
+        let directory = tickets_directory();
+        let path = directory.join(format!("{stem}{MARKDOWN_SUFFIX}"));
+        let _held = self
+            .hold_the_tickets()
+            .map_err(|error| cannot_write(&directory, &error))?;
+        let taken = self
+            .files_numbered(&ticket.ticket.id)
+            .map_err(|error| cannot_write(&directory, &error))?;
+        if !taken.is_empty() {
+            return Err(WriteFailure::NumberTaken(ticket.ticket.id.clone()));
+        }
+        self.write_whole(&path, &text)
             .map_err(|error| cannot_write(&path, &error))?;
         Ok(path)
     }
@@ -22,47 +34,51 @@ impl TicketWriter for KnowledgeFiles {
         if let Some(reason) = &edit.reason_to_add {
             body_text("the reason", reason).map_err(WriteFailure::NotStorable)?;
         }
+        let directory = tickets_directory();
+        let _held = self
+            .hold_the_tickets()
+            .map_err(|error| cannot_write(&directory, &error))?;
         let path = self
             .file_of(ticket)
-            .map_err(|error| cannot_write(&tickets_directory(), &error))?;
-        let absolute = self.root.join(&path);
-        let text = fs::read_to_string(&absolute).map_err(|error| cannot_write(&path, &error))?;
+            .map_err(|error| cannot_write(&directory, &error))?;
+        let text = fs::read_to_string(self.root.join(&path))
+            .map_err(|error| cannot_write(&path, &error))?;
         let changed = with_status(&text, edit).map_err(|problem| {
             WriteFailure::Unavailable(format!("cannot change {}: {problem}", path.display()))
         })?;
         if changed != text {
-            fs::write(&absolute, changed).map_err(|error| cannot_write(&path, &error))?;
+            self.write_whole(&path, &changed)
+                .map_err(|error| cannot_write(&path, &error))?;
         }
         Ok(path)
     }
 }
 
 impl KnowledgeFiles {
-    fn write_new(&self, path: &Path, text: &str) -> io::Result<()> {
-        let absolute = self.root.join(path);
-        if let Some(directory) = absolute.parent() {
-            fs::create_dir_all(directory)?;
+    fn hold_the_tickets(&self) -> io::Result<File> {
+        let directory = self.root.join(tickets_directory());
+        fs::create_dir_all(&directory)?;
+        let lock = lock_for(&directory)?;
+        lock.lock()?;
+        Ok(lock)
+    }
+
+    fn write_whole(&self, path: &Path, text: &str) -> io::Result<()> {
+        let workspace = self.root.join(tickets_directory()).join(WORKSPACE);
+        match fs::remove_dir_all(&workspace) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
         }
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(absolute)?;
-        file.write_all(text.as_bytes())
+        fs::create_dir(&workspace)?;
+        let draft = workspace.join(path.file_name().unwrap_or(path.as_os_str()));
+        let written =
+            fs::write(&draft, text).and_then(|()| fs::rename(&draft, self.root.join(path)));
+        let cleared = fs::remove_dir_all(&workspace);
+        written.and(cleared)
     }
 
     fn file_of(&self, ticket: &TicketId) -> io::Result<PathBuf> {
-        let prefix = format!("{ticket}-");
-        let directory = tickets_directory();
-        let mut matching = Vec::new();
-        for entry in fs::read_dir(self.root.join(&directory))? {
-            let file_name = entry?.file_name();
-            let is_the_ticket = file_name
-                .to_str()
-                .is_some_and(|name| name.starts_with(&prefix) && name.ends_with(MARKDOWN_SUFFIX));
-            if is_the_ticket {
-                matching.push(directory.join(file_name));
-            }
-        }
+        let matching = self.files_numbered(ticket)?;
         match matching.as_slice() {
             [path] => Ok(path.clone()),
             [] => Err(io::Error::new(
@@ -72,6 +88,53 @@ impl KnowledgeFiles {
             _ => Err(io::Error::other(format!("several files hold {ticket}"))),
         }
     }
+
+    fn files_numbered(&self, ticket: &TicketId) -> io::Result<Vec<PathBuf>> {
+        let directory = tickets_directory();
+        let mut matching = Vec::new();
+        for entry in fs::read_dir(self.root.join(&directory))? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                continue;
+            }
+            let file_name = entry.file_name();
+            let is_numbered = file_name.to_str().is_some_and(|name| {
+                name.strip_prefix(ticket.as_str())
+                    .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()))
+            });
+            if is_numbered {
+                matching.push(directory.join(file_name));
+            }
+        }
+        Ok(matching)
+    }
+}
+
+#[cfg(unix)]
+fn lock_for(tickets: &Path) -> io::Result<File> {
+    File::open(tickets)
+}
+
+#[cfg(not(unix))]
+fn lock_for(tickets: &Path) -> io::Result<File> {
+    let canonical = fs::canonicalize(tickets)?;
+    let name = format!(
+        "soroe-tickets-{:016x}.lock",
+        fnv1a(canonical.as_os_str().as_encoded_bytes())
+    );
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(std::env::temp_dir().join(name))
+}
+
+#[cfg(not(unix))]
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 fn tickets_directory() -> PathBuf {
@@ -159,14 +222,91 @@ mod tests {
     }
 
     #[test]
-    fn an_existing_file_is_never_overwritten() {
-        let scratch = Scratch::new("exists");
+    fn a_number_held_by_another_file_is_refused_whatever_its_short_title() {
+        let scratch = Scratch::new("taken");
         let files = scratch.files();
-        files.create(&new_ticket(1, "Write tickets")).unwrap();
+        let first = files.create(&new_ticket(1, "Write tickets")).unwrap();
+        let before = fs::read_to_string(scratch.0.join(&first)).unwrap();
 
-        let again = files.create(&new_ticket(1, "Write tickets"));
+        for title in ["Write tickets", "Something else entirely", "W"] {
+            let again = files.create(&new_ticket(1, title));
+            assert_eq!(
+                again,
+                Err(WriteFailure::NumberTaken(TicketId::numbered(1).unwrap())),
+                "{title}"
+            );
+        }
 
-        assert!(matches!(again, Err(WriteFailure::Unavailable(_))));
+        assert_eq!(fs::read_to_string(scratch.0.join(&first)).unwrap(), before);
+        assert_eq!(
+            names_in(&scratch.0.join("docs/tickets")),
+            [first_name(&first)]
+        );
+        assert_eq!(
+            files.create(&new_ticket(10, "Write tickets")),
+            Ok(PathBuf::from("docs/tickets/T-0010-write-tickets.md"))
+        );
+    }
+
+    #[test]
+    fn a_number_held_by_a_file_soroe_cannot_read_is_refused_too() {
+        let scratch = Scratch::new("taken-unreadable");
+        let files = scratch.files();
+        fs::create_dir_all(scratch.0.join("docs/tickets")).unwrap();
+        fs::write(scratch.0.join("docs/tickets/T-0002.md"), "not a ticket").unwrap();
+
+        let refused = files.create(&new_ticket(2, "Write tickets"));
+
+        assert_eq!(
+            refused,
+            Err(WriteFailure::NumberTaken(TicketId::numbered(2).unwrap()))
+        );
+        assert!(files.create(&new_ticket(20, "Write tickets")).is_ok());
+    }
+
+    #[test]
+    fn writing_leaves_nothing_but_the_ticket_files() {
+        let scratch = Scratch::new("nothing-else");
+        let files = scratch.files();
+        fs::create_dir_all(scratch.0.join("docs/tickets").join(WORKSPACE)).unwrap();
+        fs::write(
+            scratch
+                .0
+                .join("docs/tickets")
+                .join(WORKSPACE)
+                .join("T-0009-left.md"),
+            "left by a writer that died",
+        )
+        .unwrap();
+        let created = files.create(&new_ticket(1, "Write tickets")).unwrap();
+        files
+            .change_status(
+                &TicketId::numbered(1).unwrap(),
+                &StatusEdit {
+                    status: TicketStatus::Done,
+                    reason_to_add: None,
+                },
+            )
+            .unwrap();
+
+        assert_eq!(
+            names_in(&scratch.0.join("docs/tickets")),
+            [first_name(&created)]
+        );
+        assert!(check(&files).unwrap().is_clean());
+    }
+
+    fn names_in(directory: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn first_name(path: &Path) -> String {
+        path.file_name().unwrap().to_string_lossy().to_string()
     }
 
     #[test]

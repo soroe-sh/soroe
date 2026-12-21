@@ -17,8 +17,11 @@ pub trait TicketWriter {
     fn change_status(&self, ticket: &TicketId, edit: &StatusEdit) -> Result<PathBuf, WriteFailure>;
 }
 
+const ATTEMPTS_TO_TAKE_A_NUMBER: usize = 16;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteFailure {
+    NumberTaken(TicketId),
     NotStorable(String),
     Unavailable(String),
 }
@@ -58,6 +61,9 @@ impl From<TicketRefusal> for TicketNotWritten {
 impl From<WriteFailure> for TicketNotWritten {
     fn from(failure: WriteFailure) -> Self {
         match failure {
+            WriteFailure::NumberTaken(id) => Self::Unavailable(format!(
+                "another writer took {id} while soroe was writing it"
+            )),
             WriteFailure::NotStorable(reason) => Self::NotStorable(reason),
             WriteFailure::Unavailable(reason) => Self::Unavailable(reason),
         }
@@ -89,14 +95,24 @@ pub fn open_ticket(
     writer: &impl TicketWriter,
     draft: TicketDraft,
 ) -> Result<Created, TicketNotWritten> {
-    let knowledge = sound_knowledge(source)?;
     let today = clock.today()?;
-    let new_ticket = knowledge.open_ticket(draft, today)?;
-    let path = writer.create(&new_ticket)?;
-    Ok(Created {
-        id: new_ticket.ticket.id,
-        path,
-    })
+    for _ in 0..ATTEMPTS_TO_TAKE_A_NUMBER {
+        let knowledge = sound_knowledge(source)?;
+        let new_ticket = knowledge.open_ticket(draft.clone(), today.clone())?;
+        match writer.create(&new_ticket) {
+            Ok(path) => {
+                return Ok(Created {
+                    id: new_ticket.ticket.id,
+                    path,
+                });
+            }
+            Err(WriteFailure::NumberTaken(_)) => {}
+            Err(failure) => return Err(failure.into()),
+        }
+    }
+    Err(TicketNotWritten::Unavailable(format!(
+        "another writer took the number soroe chose each of the {ATTEMPTS_TO_TAKE_A_NUMBER} times it tried, so nothing was written: try again"
+    )))
 }
 
 pub fn change_ticket_status(
@@ -134,7 +150,7 @@ fn sound_knowledge(source: &impl KnowledgeSource) -> Result<Knowledge, TicketNot
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use super::*;
     use crate::application::Reading;
@@ -182,6 +198,68 @@ mod tests {
             self.changed
                 .borrow_mut()
                 .push((ticket.clone(), edit.clone()));
+            Ok(PathBuf::from(format!("tickets/{ticket}.md")))
+        }
+    }
+
+    struct Contended {
+        reading: RefCell<Reading>,
+        rivals: Cell<usize>,
+        tried: RefCell<Vec<TicketId>>,
+        created: RefCell<Vec<NewTicket>>,
+    }
+
+    impl Contended {
+        fn with_rivals(rivals: usize) -> Self {
+            Self {
+                reading: RefCell::new(sound_reading()),
+                rivals: Cell::new(rivals),
+                tried: RefCell::default(),
+                created: RefCell::default(),
+            }
+        }
+
+        fn tried(&self) -> Vec<String> {
+            self.tried
+                .borrow()
+                .iter()
+                .map(|id| id.as_str().to_string())
+                .collect()
+        }
+    }
+
+    impl KnowledgeSource for Contended {
+        fn read(&self) -> Result<Reading, SourceUnavailable> {
+            Ok(self.reading.borrow().clone())
+        }
+    }
+
+    impl TicketWriter for Contended {
+        fn create(&self, ticket: &NewTicket) -> Result<PathBuf, WriteFailure> {
+            let id = ticket.ticket.id.clone();
+            self.tried.borrow_mut().push(id.clone());
+            if self.rivals.get() == 0 {
+                self.created.borrow_mut().push(ticket.clone());
+                return Ok(PathBuf::from(format!("tickets/{id}.md")));
+            }
+            self.rivals.set(self.rivals.get() - 1);
+            let rival = Ticket {
+                title: "A rival's work".to_string(),
+                ..ticket.ticket.clone()
+            };
+            self.reading
+                .borrow_mut()
+                .knowledge
+                .add_ticket(rival)
+                .unwrap();
+            Err(WriteFailure::NumberTaken(id))
+        }
+
+        fn change_status(
+            &self,
+            ticket: &TicketId,
+            _edit: &StatusEdit,
+        ) -> Result<PathBuf, WriteFailure> {
             Ok(PathBuf::from(format!("tickets/{ticket}.md")))
         }
     }
@@ -265,6 +343,46 @@ mod tests {
         let written = writer.created.borrow();
         assert_eq!(written.len(), 1);
         assert_eq!(written[0].ticket.date.to_string(), "2026-12-21");
+    }
+
+    #[test]
+    fn a_number_taken_by_another_writer_is_decided_again_from_what_is_read_again() {
+        let contended = Contended::with_rivals(2);
+
+        let created = open_ticket(&contended, &FixedDay, &contended, draft("cross-cutting"));
+
+        assert_eq!(
+            created,
+            Ok(Created {
+                id: TicketId::parse("T-0006").unwrap(),
+                path: PathBuf::from("tickets/T-0006.md"),
+            })
+        );
+        assert_eq!(contended.tried(), ["T-0004", "T-0005", "T-0006"]);
+        let written = contended.created.borrow();
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0].ticket.title, "Write tickets");
+    }
+
+    #[test]
+    fn a_writer_that_never_wins_a_number_gives_up_and_writes_nothing() {
+        let contended = Contended::with_rivals(usize::MAX);
+
+        let created = open_ticket(&contended, &FixedDay, &contended, draft("cross-cutting"));
+
+        assert_eq!(
+            created,
+            Err(TicketNotWritten::Unavailable(
+                "another writer took the number soroe chose each of the 16 times it tried, so nothing was written: try again".to_string()
+            ))
+        );
+        assert_eq!(contended.tried().len(), ATTEMPTS_TO_TAKE_A_NUMBER);
+        assert_eq!(
+            contended.tried().first().map(String::as_str),
+            Some("T-0004")
+        );
+        assert_eq!(contended.tried().last().map(String::as_str), Some("T-0019"));
+        assert!(contended.created.borrow().is_empty());
     }
 
     #[test]

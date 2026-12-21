@@ -25,6 +25,9 @@ pub use decision::ReadDecision;
 pub use open_ticket::OpenTicket;
 pub use tickets::ListTickets;
 
+pub const OPEN_TICKET: &str = "open_ticket";
+pub const CHANGE_TICKET_STATUS: &str = "change_ticket_status";
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolDefinition {
     pub name: &'static str,
@@ -111,6 +114,10 @@ impl<'a> Toolbox<'a> {
             .with(ChangeTicketStatus::writing(source, writer))
     }
 
+    pub fn writes_tickets(&self) -> bool {
+        self.find(OPEN_TICKET).is_some() && self.find(CHANGE_TICKET_STATUS).is_some()
+    }
+
     pub fn definitions(&self) -> Vec<ToolDefinition> {
         self.tools.iter().map(|tool| tool.definition()).collect()
     }
@@ -175,6 +182,8 @@ mod tests {
             .map(|tool| tool.name)
             .collect();
         assert_eq!(writing, ["open_ticket", "change_ticket_status"]);
+        assert!(toolbox.writes_tickets());
+        assert!(!Toolbox::reading(&source).writes_tickets());
     }
 
     #[test]

@@ -8,10 +8,9 @@ use soroe_core::application::change_ticket_status;
 use soroe_core::domain::TextLine;
 use soroe_core::domain::TicketId;
 use soroe_core::domain::TicketStatus;
-use soroe_core::domain::ticket_input;
 
-use super::writing::{malformed, not_written};
-use super::{Arguments, Effect, Tool, ToolDefinition, ToolResult};
+use super::writing::{ONE_LINE_NOT_A_HEADING, TICKET_ID, line, malformed, not_written};
+use super::{Arguments, CHANGE_TICKET_STATUS, Effect, Tool, ToolDefinition, ToolResult};
 
 const TICKET: &str = "ticket";
 const STATUS: &str = "status";
@@ -34,16 +33,17 @@ impl<S: KnowledgeSource, W: TicketWriter> Tool for ChangeTicketStatus<'_, S, W> 
             .iter()
             .map(ToString::to_string)
             .collect();
+        let abandoned = TicketStatus::Abandoned.to_string();
         ToolDefinition {
-            name: "change_ticket_status",
+            name: CHANGE_TICKET_STATUS,
             title: "Change the status of a ticket",
-            description: "Changes the status of a ticket: todo, in-progress, needs-human, done or abandoned. Set `needs-human` when you cannot go further without a ruling. `abandoned` needs a `reason`, which is kept so that the discarded option is not lost, and no other status takes one. An abandoned ticket stays abandoned: open a new ticket to take the work up again. It writes nothing, and says why, while the knowledge has problems or the ticket does not exist. Do not edit the front matter of a ticket file yourself.",
+            description: "Changes the status of a ticket: todo, in-progress, needs-human, done or abandoned. Set `needs-human` when you cannot go further without a ruling. `abandoned` needs a `reason`, which is kept so that the discarded option is not lost, and no other status takes one. The reason is one line once the spaces around it are dropped, and it does not start with `#`, which would read as a Markdown heading. An abandoned ticket stays abandoned: open a new ticket to take the work up again. It writes nothing, and says why, while the knowledge has problems or the ticket does not exist. Do not edit the front matter of a ticket file yourself.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     TICKET: {
                         "type": "string",
-                        "pattern": "^T-[0-9]{4}$",
+                        "pattern": TICKET_ID,
                         "description": "The id of the ticket, such as `T-0012`."
                     },
                     STATUS: {
@@ -53,11 +53,17 @@ impl<S: KnowledgeSource, W: TicketWriter> Tool for ChangeTicketStatus<'_, S, W> 
                     },
                     REASON: {
                         "type": "string",
-                        "minLength": 1,
-                        "description": "Why the ticket is abandoned, one line. Only with `abandoned`."
+                        "pattern": ONE_LINE_NOT_A_HEADING,
+                        "description": "Why the ticket is abandoned, one line that does not start with `#`. Needed with `abandoned`, refused with any other status."
                     }
                 },
                 "required": [TICKET, STATUS],
+                "if": {
+                    "properties": { STATUS: { "const": abandoned } },
+                    "required": [STATUS]
+                },
+                "then": { "required": [REASON] },
+                "else": { "not": { "required": [REASON] } },
                 "additionalProperties": false
             }),
             effect: Effect::Writes {
@@ -99,11 +105,11 @@ type Change = (TicketId, TicketStatus, Option<TextLine>);
 
 fn change_in(arguments: &Map<String, Value>) -> Result<Change, ToolResult> {
     let arguments = Arguments::accepting(arguments, &[TICKET, STATUS, REASON])?;
-    let ticket = ticket_input::ticket_id(arguments.text(TICKET)?).map_err(malformed)?;
-    let status = ticket_input::status(arguments.text(STATUS)?).map_err(malformed)?;
+    let ticket = TicketId::try_from(arguments.text(TICKET)?).map_err(malformed)?;
+    let status = TicketStatus::try_from(arguments.text(STATUS)?).map_err(malformed)?;
     let reason = arguments
         .optional_text(REASON)?
-        .map(|text| ticket_input::one_line(REASON, text).map_err(malformed))
+        .map(|text| line(REASON, text))
         .transpose()?;
     Ok((ticket, status, reason))
 }

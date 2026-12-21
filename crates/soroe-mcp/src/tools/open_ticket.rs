@@ -6,14 +6,17 @@ use soroe_core::application::Created;
 use soroe_core::application::KnowledgeSource;
 use soroe_core::application::TicketWriter;
 use soroe_core::application::open_ticket;
-use soroe_core::domain::AtLeastOne;
-use soroe_core::domain::InputRefusal;
-use soroe_core::domain::TextLine;
+use soroe_core::domain::DecisionId;
+use soroe_core::domain::ScopeId;
 use soroe_core::domain::TicketDraft;
-use soroe_core::domain::ticket_input;
+use soroe_core::domain::TicketId;
 
-use super::writing::{malformed, not_written};
-use super::{Arguments, Effect, Tool, ToolDefinition, ToolResult};
+use super::writing::{
+    A_DOUBLE_QUOTE_OR_A_BACKSLASH, AN_ASCII_LETTER_OR_DIGIT, DECISION_ID, ONE_LINE,
+    ONE_LINE_NOT_A_HEADING, SCOPE_ID, TICKET_ID, WRITTEN_IN_DOUBLE_QUOTES, line, malformed,
+    not_written,
+};
+use super::{Arguments, Effect, OPEN_TICKET, Tool, ToolDefinition, ToolResult};
 
 const TITLE: &str = "title";
 const SCOPE: &str = "scope";
@@ -41,41 +44,48 @@ impl<'a, S: KnowledgeSource, C: Clock, W: TicketWriter> OpenTicket<'a, S, C, W> 
 impl<S: KnowledgeSource, C: Clock, W: TicketWriter> Tool for OpenTicket<'_, S, C, W> {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
-            name: "open_ticket",
+            name: OPEN_TICKET,
             title: "Open a ticket",
-            description: "Opens a ticket, a piece of work to do, with the next free number and the status `todo`, in `docs/tickets`. Give a `title`, the `scope` it belongs to, a `goal` and at least one condition in `done_when`. Name the decisions it applies in `decisions` and the tickets it comes after in `after`. Each text is one line that does not start with `#`. It writes nothing, and says why, while the knowledge has problems or a scope, decision or ticket named does not exist. Do not write a ticket file yourself.",
+            description: "Opens a ticket, a piece of work to do, with the next free number and the status `todo`, in `docs/tickets`. Give a `title`, the `scope` it belongs to, a `goal` and at least one condition in `done_when`. Name the decisions it applies in `decisions` and the tickets it comes after in `after`. Each text is one line once the spaces around it are dropped. The title holds at least one ASCII letter or digit, which make the file name. A title is written in double quotes when it starts with a backtick or one of `[ ] { } \" ' & * ! | > % @ #`, starts with `- ` or `? `, holds `: `, ` #` or a comma, or ends with `:`, and such a title cannot also hold `\"` or `\\`. The goal and each condition do not start with `#`, which would read as a Markdown heading. It writes nothing, and says why, while the knowledge has problems or a scope, decision or ticket named does not exist. Do not write a ticket file yourself.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     TITLE: {
                         "type": "string",
-                        "minLength": 1,
-                        "description": "The title of the ticket, one line."
+                        "allOf": [
+                            { "pattern": ONE_LINE },
+                            { "pattern": AN_ASCII_LETTER_OR_DIGIT },
+                            { "not": { "allOf": [
+                                { "pattern": WRITTEN_IN_DOUBLE_QUOTES },
+                                { "pattern": A_DOUBLE_QUOTE_OR_A_BACKSLASH }
+                            ] } }
+                        ],
+                        "description": "The title of the ticket, one line with at least one ASCII letter or digit."
                     },
                     SCOPE: {
                         "type": "string",
-                        "pattern": "^[a-z]([a-z0-9-]*[a-z0-9])?$",
+                        "pattern": SCOPE_ID,
                         "description": "The id of the scope the work belongs to, such as `cross-cutting`."
                     },
                     GOAL: {
                         "type": "string",
-                        "minLength": 1,
-                        "description": "What the work should achieve, one line."
+                        "pattern": ONE_LINE_NOT_A_HEADING,
+                        "description": "What the work should achieve, one line that does not start with `#`."
                     },
                     DONE_WHEN: {
                         "type": "array",
-                        "items": { "type": "string", "minLength": 1 },
+                        "items": { "type": "string", "pattern": ONE_LINE_NOT_A_HEADING },
                         "minItems": 1,
-                        "description": "The conditions that tell the work is done, one line each."
+                        "description": "The conditions that tell the work is done, each one line that does not start with `#`."
                     },
                     DECISIONS: {
                         "type": "array",
-                        "items": { "type": "string", "pattern": "^D-[0-9]{4}$" },
+                        "items": { "type": "string", "pattern": DECISION_ID },
                         "description": "Ids of the decisions the work applies, such as `D-0009`."
                     },
                     AFTER: {
                         "type": "array",
-                        "items": { "type": "string", "pattern": "^T-[0-9]{4}$" },
+                        "items": { "type": "string", "pattern": TICKET_ID },
                         "description": "Ids of the tickets that must be done first, such as `T-0008`."
                     }
                 },
@@ -114,38 +124,31 @@ fn draft_in(arguments: &Map<String, Value>) -> Result<TicketDraft, ToolResult> {
         &[TITLE, SCOPE, GOAL, DONE_WHEN, DECISIONS, AFTER],
     )?;
     let title = line(TITLE, arguments.text(TITLE)?)?;
-    let scope = ticket_input::scope_id(arguments.text(SCOPE)?).map_err(malformed)?;
+    let scope = ScopeId::try_from(arguments.text(SCOPE)?).map_err(malformed)?;
     let goal = line(GOAL, arguments.text(GOAL)?)?;
-    let done_when: Vec<TextLine> = arguments
+    let done_when = arguments
         .texts(DONE_WHEN)?
-        .into_iter()
-        .map(|condition| line(DONE_WHEN, condition))
-        .collect::<Result<_, _>>()?;
+        .try_map(|condition| line(DONE_WHEN, condition))?;
     let decisions = arguments
         .optional_texts(DECISIONS)?
         .into_iter()
-        .map(ticket_input::decision_id)
-        .collect::<Result<_, InputRefusal>>()
+        .map(DecisionId::try_from)
+        .collect::<Result<_, _>>()
         .map_err(malformed)?;
     let after = arguments
         .optional_texts(AFTER)?
         .into_iter()
-        .map(ticket_input::ticket_id)
-        .collect::<Result<_, InputRefusal>>()
+        .map(TicketId::try_from)
+        .collect::<Result<_, _>>()
         .map_err(malformed)?;
     Ok(TicketDraft {
         title,
         scope,
         goal,
-        done_when: AtLeastOne::from_vec(done_when)
-            .ok_or_else(|| malformed(InputRefusal::NotOneLine(DONE_WHEN.to_string())))?,
+        done_when,
         decisions,
         after,
     })
-}
-
-fn line(field: &str, text: &str) -> Result<TextLine, ToolResult> {
-    ticket_input::one_line(field, text).map_err(malformed)
 }
 
 #[cfg(test)]

@@ -1,6 +1,5 @@
 use std::path::PathBuf;
 
-use soroe_core::domain::ticket_input;
 use soroe_core::domain::{
     AtLeastOne, DecisionId, RepositoryPath, ScopeId, TextLine, TicketDraft, TicketId, TicketStatus,
 };
@@ -54,6 +53,8 @@ const NEW_TICKET_OPTIONS: [&str; 7] = [
 ];
 const TICKET_STATUS_OPTIONS: [&str; 2] = ["--root", "--reason"];
 const END_OF_OPTIONS: &str = "--";
+const ID_SEPARATOR: char = ',';
+const SPACE: char = ' ';
 const CONTEXT_OPTIONS: [&str; 1] = ["--root"];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -201,7 +202,7 @@ fn ticket_status<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Comman
             TicketStatus::CHOICES
         )
     })?;
-    let status = ticket_input::status(status).map_err(|refusal| refusal.to_string())?;
+    let status = TicketStatus::try_from(status).map_err(|refusal| refusal.to_string())?;
     let mut root = None;
     let mut reason = None;
     while let Some(option) = words.next() {
@@ -248,19 +249,19 @@ fn needs(option: &str) -> String {
 }
 
 fn text_line(option: &str, text: &str) -> Result<TextLine, String> {
-    ticket_input::one_line(option, text).map_err(|refusal| refusal.to_string())
+    TextLine::try_from(text).map_err(|refusal| format!("`{option}` {refusal}"))
 }
 
 fn scope_id(text: &str) -> Result<ScopeId, String> {
-    ticket_input::scope_id(text).map_err(|refusal| refusal.to_string())
+    ScopeId::try_from(text).map_err(|refusal| refusal.to_string())
 }
 
 fn decision_id(text: &str) -> Result<DecisionId, String> {
-    ticket_input::decision_id(text).map_err(|refusal| refusal.to_string())
+    DecisionId::try_from(text).map_err(|refusal| refusal.to_string())
 }
 
 fn ticket_id(text: &str) -> Result<TicketId, String> {
-    ticket_input::ticket_id(text).map_err(|refusal| refusal.to_string())
+    TicketId::try_from(text).map_err(|refusal| refusal.to_string())
 }
 
 fn repository_path(text: &str) -> Result<RepositoryPath, String> {
@@ -269,7 +270,25 @@ fn repository_path(text: &str) -> Result<RepositoryPath, String> {
 }
 
 fn ids<T>(text: &str, parse: fn(&str) -> Result<T, String>) -> Result<Vec<T>, String> {
-    text.split(',').map(|id| parse(id.trim())).collect()
+    let pieces: Vec<&str> = text.split(ID_SEPARATOR).collect();
+    let last = pieces.len().saturating_sub(1);
+    pieces
+        .iter()
+        .enumerate()
+        .map(|(index, piece)| {
+            let after_a_comma = if index > 0 {
+                piece.trim_start_matches(SPACE)
+            } else {
+                piece
+            };
+            let before_a_comma = if index < last {
+                after_a_comma.trim_end_matches(SPACE)
+            } else {
+                after_a_comma
+            };
+            parse(before_a_comma)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -340,6 +359,90 @@ mod tests {
         assert_eq!(draft.decisions.len(), 2);
         let after: Vec<&str> = draft.after.iter().map(|id| id.as_str()).collect();
         assert_eq!(after, ["T-0008", "T-0007"]);
+    }
+
+    #[test]
+    fn ids_are_split_on_commas_and_only_the_spaces_around_a_comma_are_dropped() {
+        let decisions = |value: &str| {
+            parse(&words(&[
+                "ticket",
+                "new",
+                "--title",
+                "T",
+                "--scope",
+                "s",
+                "--goal",
+                "G",
+                "--done-when",
+                "D",
+                "--decisions",
+                value,
+            ]))
+            .map(|command| match command {
+                Command::NewTicket { draft, .. } => draft
+                    .decisions
+                    .iter()
+                    .map(|id| id.as_str().to_string())
+                    .collect::<Vec<String>>(),
+                _ => Vec::new(),
+            })
+        };
+        for value in ["D-0009,D-0029", "D-0009, D-0029", "D-0009  ,  D-0029"] {
+            assert_eq!(
+                decisions(value),
+                Ok(vec!["D-0009".to_string(), "D-0029".to_string()]),
+                "{value:?}"
+            );
+        }
+        for (value, refused) in [
+            (" D-0009", " D-0009"),
+            ("D-0009 ", "D-0009 "),
+            ("D-0009, D-0029 ", "D-0029 "),
+            ("D-0009,\tD-0029", "\tD-0029"),
+            ("D-0009,,D-0029", ""),
+            ("", ""),
+        ] {
+            assert_eq!(
+                decisions(value),
+                Err(format!("`{refused}` is not a decision id: write `D-0000`")),
+                "{value:?}"
+            );
+        }
+        assert_eq!(
+            parse(&words(&[
+                "ticket",
+                "new",
+                "--title",
+                "T",
+                "--scope",
+                "s",
+                "--goal",
+                "G",
+                "--done-when",
+                "D",
+                "--after",
+                " T-0001",
+            ])),
+            Err("` T-0001` is not a ticket id: write `T-0000`".to_string())
+        );
+        assert_eq!(
+            parse(&words(&[
+                "ticket",
+                "new",
+                "--title",
+                "T",
+                "--scope",
+                " cross-cutting",
+                "--goal",
+                "G",
+                "--done-when",
+                "D",
+            ])),
+            Err(
+                "` cross-cutting` is not a scope id: use lowercase letters, digits and hyphens"
+                    .to_string()
+            )
+        );
     }
 
     #[test]
