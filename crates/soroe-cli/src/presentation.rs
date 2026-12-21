@@ -266,6 +266,7 @@ mod tests {
             date: Day::parse("2026-12-21").unwrap(),
             decisions: Vec::new(),
             after: Vec::new(),
+            abandoned_for: Vec::new(),
         }
     }
 

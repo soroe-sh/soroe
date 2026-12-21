@@ -1,10 +1,11 @@
-use crate::domain::{NewTicket, StatusChange, TextLine};
+use crate::domain::{NewTicket, StatusEdit, TextLine};
 use crate::infrastructure::frontmatter::{written_list, written_value};
 
 const FENCE: &str = "---";
 const STATUS_KEY_PREFIX: &str = "status: ";
 const WHY_ABANDONED: &str = "## Why abandoned";
 const LEVEL_TWO_HEADING_PREFIX: &str = "## ";
+const HEADING_MARKER: char = '#';
 const LONGEST_SHORT_TITLE: usize = 50;
 const UNIX_LINE_ENDING: &str = "\n";
 const WINDOWS_LINE_ENDING: &str = "\r\n";
@@ -28,9 +29,13 @@ fn short_title_of(title: &str) -> String {
         .collect();
     let mut short_title = String::new();
     for word in words {
-        let separator = if short_title.is_empty() { "" } else { "-" };
+        if short_title.is_empty() {
+            short_title.push_str(word.get(..LONGEST_SHORT_TITLE).unwrap_or(word));
+            continue;
+        }
+        let separator = "-";
         let longer = short_title.len() + separator.len() + word.len();
-        if !short_title.is_empty() && longer > LONGEST_SHORT_TITLE {
+        if longer > LONGEST_SHORT_TITLE {
             break;
         }
         short_title.push_str(separator);
@@ -39,8 +44,21 @@ fn short_title_of(title: &str) -> String {
     short_title
 }
 
+pub(super) fn body_text(what: &str, text: &TextLine) -> Result<(), String> {
+    if text.as_str().starts_with(HEADING_MARKER) {
+        return Err(format!(
+            "{what} `{text}` starts with `#`, so the ticket file would read it as a Markdown heading: start it with something else"
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn text_of(new_ticket: &NewTicket) -> Result<String, String> {
     let ticket = &new_ticket.ticket;
+    body_text("the goal", &new_ticket.goal)?;
+    for condition in new_ticket.done_when.as_slice() {
+        body_text("the condition", condition)?;
+    }
     let title = written_value(&ticket.title).ok_or_else(|| {
         format!(
             "the title `{}` needs double quotes in front matter, and quoted text cannot hold `\"` or `\\`",
@@ -68,13 +86,13 @@ pub(super) fn text_of(new_ticket: &NewTicket) -> Result<String, String> {
     Ok(text)
 }
 
-pub(super) fn with_status(text: &str, change: &StatusChange) -> Result<String, String> {
+pub(super) fn with_status(text: &str, edit: &StatusEdit) -> Result<String, String> {
     let mut lines: Vec<String> = text.split_inclusive('\n').map(String::from).collect();
     let status_line =
         index_of_status_line(&lines).ok_or("the front matter has no `status` line to change")?;
     let ending = ending_of(&lines[status_line]).to_string();
-    lines[status_line] = format!("{STATUS_KEY_PREFIX}{}{ending}", change.status());
-    if let Some(reason) = change.reason() {
+    lines[status_line] = format!("{STATUS_KEY_PREFIX}{}{ending}", edit.status);
+    if let Some(reason) = &edit.reason_to_add {
         add_reason(&mut lines, reason, line_ending_of(text));
     }
     Ok(lines.concat())
@@ -145,13 +163,6 @@ fn add_reason_to_section(lines: &mut Vec<String>, heading: usize, reason: &TextL
         .skip(heading + 1)
         .find(|(_, line)| content_of(line).starts_with(LEVEL_TWO_HEADING_PREFIX))
         .map_or(lines.len(), |(index, _)| index);
-    let section = &lines[heading + 1..end];
-    if section
-        .iter()
-        .any(|line| content_of(line).trim() == reason.as_str())
-    {
-        return;
-    }
     let last_written = (heading..end)
         .rev()
         .find(|index| !content_of(&lines[*index]).trim().is_empty())
@@ -202,18 +213,25 @@ mod tests {
                     DecisionId::parse("D-0029").unwrap(),
                 ],
                 after: Vec::new(),
+                abandoned_for: Vec::new(),
             },
             goal: line("Let soroe write tickets."),
             done_when: AtLeastOne::from_vec(vec![line("One."), line("Two.")]).unwrap(),
         }
     }
 
-    fn done() -> StatusChange {
-        StatusChange::new(TicketStatus::Done, None).unwrap()
+    fn done() -> StatusEdit {
+        StatusEdit {
+            status: TicketStatus::Done,
+            reason_to_add: None,
+        }
     }
 
-    fn abandoned(reason: &str) -> StatusChange {
-        StatusChange::new(TicketStatus::Abandoned, Some(line(reason))).unwrap()
+    fn abandoned(reason: &str) -> StatusEdit {
+        StatusEdit {
+            status: TicketStatus::Abandoned,
+            reason_to_add: Some(line(reason)),
+        }
     }
 
     #[test]
@@ -258,6 +276,13 @@ mod tests {
     }
 
     #[test]
+    fn a_long_first_word_is_cut_at_the_same_length() {
+        let word = "a".repeat(300);
+        let stem = file_stem_of(&new_ticket(&format!("{word} and more"))).unwrap();
+        assert_eq!(stem, format!("T-0010-{}", "a".repeat(LONGEST_SHORT_TITLE)));
+    }
+
+    #[test]
     fn a_status_change_leaves_every_other_byte_unchanged() {
         let changed = with_status(TICKET, &done()).unwrap();
         assert_eq!(changed, TICKET.replace("status: todo\n", "status: done\n"));
@@ -289,14 +314,49 @@ mod tests {
     }
 
     #[test]
-    fn a_reason_is_added_once_and_not_duplicated() {
+    fn abandoning_with_no_reason_to_add_changes_only_the_status() {
         let once = with_status(TICKET, &abandoned("Superseded.")).unwrap();
-        let twice = with_status(&once, &abandoned("Superseded.")).unwrap();
+        let kept = StatusEdit {
+            status: TicketStatus::Abandoned,
+            reason_to_add: None,
+        };
+        let twice = with_status(&once, &kept).unwrap();
         assert_eq!(twice, once);
         assert_eq!(twice.matches("Superseded.").count(), 1);
         assert_eq!(twice.matches(WHY_ABANDONED).count(), 1);
     }
 
+    #[test]
+    fn text_that_would_read_as_a_heading_is_refused() {
+        let mut heading_goal = new_ticket("Write tickets");
+        heading_goal.goal = line("## Done when");
+        let mut heading_condition = new_ticket("Write tickets");
+        heading_condition.done_when =
+            AtLeastOne::from_vec(vec![line("One."), line("# Two")]).unwrap();
+
+        assert!(
+            text_of(&heading_goal)
+                .unwrap_err()
+                .starts_with("the goal `## Done when` starts with `#`")
+        );
+        assert!(
+            text_of(&heading_condition)
+                .unwrap_err()
+                .starts_with("the condition `# Two` starts with `#`")
+        );
+        assert!(
+            body_text("the reason", &line("## Notes"))
+                .unwrap_err()
+                .starts_with("the reason `## Notes` starts with `#`")
+        );
+    }
+
+    #[test]
+    fn a_hash_inside_the_text_is_not_a_heading() {
+        let mut ticket = new_ticket("Write tickets");
+        ticket.goal = line("Close issue #12.");
+        assert!(text_of(&ticket).is_ok());
+    }
     #[test]
     fn another_reason_joins_the_section_that_exists() {
         let once = with_status(TICKET, &abandoned("Superseded.")).unwrap();

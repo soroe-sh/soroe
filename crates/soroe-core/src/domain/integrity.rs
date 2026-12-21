@@ -345,6 +345,7 @@ mod tests {
                 .iter()
                 .map(|earlier| TicketId::parse(earlier).unwrap())
                 .collect(),
+            abandoned_for: Vec::new(),
         }
     }
 

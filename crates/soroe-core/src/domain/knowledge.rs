@@ -97,6 +97,17 @@ impl Knowledge {
         }
     }
 
+    pub(super) fn with_next_ticket(
+        &self,
+        ticket_numbered: impl FnOnce(TicketId) -> Ticket,
+    ) -> Option<(Self, Ticket)> {
+        let id = self.next_ticket_id()?;
+        let ticket = ticket_numbered(id.clone());
+        let mut joined = self.clone();
+        joined.tickets.insert(id, ticket.clone());
+        Some((joined, ticket))
+    }
+
     pub fn decisions_without_gate(&self) -> Vec<&Decision> {
         let enforced: BTreeSet<&DecisionId> = self
             .gates()

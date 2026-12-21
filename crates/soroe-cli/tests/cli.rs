@@ -524,3 +524,152 @@ fn a_ticket_cannot_be_written_into_a_repository_that_cannot_be_read() {
 
     assert_eq!(output.status.code(), Some(2));
 }
+
+#[test]
+fn text_that_would_read_as_a_heading_is_refused_and_not_written() {
+    for (name, arguments, message) in [
+        (
+            "heading-goal",
+            &[
+                "ticket",
+                "new",
+                "--title",
+                "Refused",
+                "--scope",
+                "cross-cutting",
+                "--goal",
+                "## Done when",
+                "--done-when",
+                "Never.",
+            ][..],
+            "the goal `## Done when` starts with `#`",
+        ),
+        (
+            "heading-condition",
+            &[
+                "ticket",
+                "new",
+                "--title",
+                "Refused",
+                "--scope",
+                "cross-cutting",
+                "--goal",
+                "Nothing.",
+                "--done-when",
+                "# Never",
+            ],
+            "the condition `# Never` starts with `#`",
+        ),
+        (
+            "heading-reason",
+            &[
+                "ticket",
+                "status",
+                "T-0005",
+                "abandoned",
+                "--reason",
+                "## Notes",
+            ],
+            "the reason `## Notes` starts with `#`",
+        ),
+    ] {
+        let scratch = Scratch::new(name);
+        let before = scratch.read("docs/tickets/T-0005-fifth.md");
+
+        let output = scratch.soroe(arguments);
+
+        assert_eq!(output.status.code(), Some(1), "{name}: {}", stdout(&output));
+        assert!(
+            stdout(&output).contains(message),
+            "{name}: {}",
+            stdout(&output)
+        );
+        assert_eq!(
+            scratch.ticket_files(),
+            ["T-0001-first.md", "T-0005-fifth.md"],
+            "{name}"
+        );
+        assert_eq!(
+            scratch.read("docs/tickets/T-0005-fifth.md"),
+            before,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_title_with_a_long_first_word_gives_a_file_name_of_50_characters() {
+    let scratch = Scratch::new("long-word");
+    let word = "a".repeat(300);
+
+    let output = scratch.soroe(&[
+        "ticket",
+        "new",
+        "--title",
+        &word,
+        "--scope",
+        "cross-cutting",
+        "--goal",
+        "Nothing.",
+        "--done-when",
+        "Never.",
+    ]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    let name = format!("T-0006-{}.md", "a".repeat(50));
+    assert_eq!(
+        scratch.ticket_files(),
+        [
+            "T-0001-first.md".to_string(),
+            "T-0005-fifth.md".to_string(),
+            name
+        ]
+    );
+    assert_clean(&scratch);
+}
+
+#[test]
+fn abandoning_again_for_the_same_reason_writes_nothing_and_says_so() {
+    let scratch = Scratch::new("abandon-twice");
+    let abandon = [
+        "ticket",
+        "status",
+        "T-0005",
+        "abandoned",
+        "--reason",
+        "Superseded by T-0001.",
+    ];
+    scratch.soroe(&abandon);
+    let before = scratch.read("docs/tickets/T-0005-fifth.md");
+
+    let output = scratch.soroe(&abandon);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    assert_eq!(
+        stdout(&output),
+        "soroe ticket: T-0005 is already abandoned, nothing was written\n"
+    );
+    assert_eq!(scratch.read("docs/tickets/T-0005-fifth.md"), before);
+}
+
+#[test]
+fn a_new_ticket_names_each_decision_and_earlier_ticket_once() {
+    let scratch = Scratch::new("duplicate-ids");
+
+    let output = scratch.new_ticket(&[
+        "--decisions",
+        "D-0001,D-0001",
+        "--after",
+        "T-0005",
+        "--after",
+        "T-0001,T-0005",
+    ]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    let text = scratch.read("docs/tickets/T-0006-write-tickets-through-the-core.md");
+    assert!(
+        text.contains("decisions: [D-0001]\nafter: [T-0005, T-0001]\n---\n"),
+        "{text}"
+    );
+    assert_clean(&scratch);
+}

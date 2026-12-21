@@ -21,4 +21,6 @@ pub use knowledge::{AlreadyKnown, Knowledge};
 pub use scope::Scope;
 pub use text_line::TextLine;
 pub use ticket::{Ticket, TicketStatus};
-pub use ticket_writing::{NewTicket, StatusChange, StatusUpdate, TicketDraft, TicketRefusal};
+pub use ticket_writing::{
+    NewTicket, StatusChange, StatusEdit, StatusUpdate, TicketDraft, TicketRefusal,
+};

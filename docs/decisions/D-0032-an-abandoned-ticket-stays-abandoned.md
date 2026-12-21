@@ -11,7 +11,7 @@ date: 2026-12-21
 
 ## Decision
 
-soroe refuses to move a ticket out of `abandoned`. To take the work up again, open a new ticket. An abandoned ticket may be given one more reason, which joins its `## Why abandoned` section.
+soroe refuses to move a ticket out of `abandoned`. To take the work up again, open a new ticket. An abandoned ticket may be given one more reason, which joins its `## Why abandoned` section. A reason that the section already holds is not added again.
 
 ## Why
 

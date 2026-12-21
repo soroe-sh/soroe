@@ -52,15 +52,20 @@ impl StatusChange {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusEdit {
+    pub status: TicketStatus,
+    pub reason_to_add: Option<TextLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StatusUpdate {
     AlreadySet,
-    ToRecord(StatusChange),
+    ToRecord(StatusEdit),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TicketRefusal {
     NoNumberLeft,
-    NumberTaken(TicketId),
     BreaksRules(Vec<Violation>),
     Unknown(TicketId),
     AbandonedWithoutReason,
@@ -71,15 +76,7 @@ pub enum TicketRefusal {
 impl fmt::Display for TicketRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoNumberLeft => {
-                f.write_str("every ticket number is taken, and a number is never reused")
-            }
-            Self::NumberTaken(id) => {
-                write!(
-                    f,
-                    "the number of {id} is taken, and a number is never reused"
-                )
-            }
+            Self::NoNumberLeft => f.write_str("there is no ticket number after T-9999"),
             Self::BreaksRules(violations) => {
                 let broken: Vec<String> = violations
                     .iter()
@@ -105,7 +102,6 @@ impl fmt::Display for TicketRefusal {
 
 impl Knowledge {
     pub fn open_ticket(&self, draft: TicketDraft, today: Day) -> Result<NewTicket, TicketRefusal> {
-        let id = self.next_ticket_id().ok_or(TicketRefusal::NoNumberLeft)?;
         let TicketDraft {
             title,
             scope,
@@ -114,20 +110,19 @@ impl Knowledge {
             decisions,
             after,
         } = draft;
-        let ticket = Ticket {
-            id: id.clone(),
-            title: title.to_string(),
-            status: TicketStatus::Todo,
-            scope,
-            date: today,
-            decisions,
-            after,
-        };
-        let mut joined = self.clone();
-        joined
-            .add_ticket(ticket.clone())
-            .map_err(|_| TicketRefusal::NumberTaken(id.clone()))?;
-        let subject = Reference::from(id);
+        let (joined, ticket) = self
+            .with_next_ticket(|id| Ticket {
+                id,
+                title: title.to_string(),
+                status: TicketStatus::Todo,
+                scope,
+                date: today,
+                decisions: first_of_each(decisions),
+                after: first_of_each(after),
+                abandoned_for: Vec::new(),
+            })
+            .ok_or(TicketRefusal::NoNumberLeft)?;
+        let subject = Reference::from(ticket.id.clone());
         let broken: Vec<Violation> = integrity::violations(&joined)
             .into_iter()
             .filter(|violation| violation.subject == subject)
@@ -155,19 +150,32 @@ impl Knowledge {
         if leaves_abandoned {
             return Err(TicketRefusal::AbandonedStaysAbandoned(id.clone()));
         }
-        let changes_nothing =
-            ticket.status == change.status() && change.status() != TicketStatus::Abandoned;
-        if changes_nothing {
+        let StatusChange { status, reason } = change;
+        let reason_to_add = reason.filter(|reason| !ticket.abandoned_for.contains(reason));
+        if ticket.status == status && reason_to_add.is_none() {
             return Ok(StatusUpdate::AlreadySet);
         }
-        Ok(StatusUpdate::ToRecord(change))
+        Ok(StatusUpdate::ToRecord(StatusEdit {
+            status,
+            reason_to_add,
+        }))
     }
+}
+
+fn first_of_each<T: PartialEq>(items: Vec<T>) -> Vec<T> {
+    let mut kept: Vec<T> = Vec::with_capacity(items.len());
+    for item in items {
+        if !kept.contains(&item) {
+            kept.push(item);
+        }
+    }
+    kept
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::Scope;
+    use crate::domain::{Decision, Origin, Scope, Status};
 
     fn line(text: &str) -> TextLine {
         TextLine::parse(text).unwrap()
@@ -182,6 +190,14 @@ mod tests {
             date: Day::parse("2026-12-20").unwrap(),
             decisions: Vec::new(),
             after: Vec::new(),
+            abandoned_for: Vec::new(),
+        }
+    }
+
+    fn abandoned_for(id: &str, reasons: &[&str]) -> Ticket {
+        Ticket {
+            abandoned_for: reasons.iter().map(|reason| line(reason)).collect(),
+            ..ticket(id, TicketStatus::Abandoned)
         }
     }
 
@@ -227,6 +243,13 @@ mod tests {
         StatusChange::new(status, reason.map(line)).unwrap()
     }
 
+    fn edit(status: TicketStatus, reason_to_add: Option<&str>) -> StatusEdit {
+        StatusEdit {
+            status,
+            reason_to_add: reason_to_add.map(line),
+        }
+    }
+
     #[test]
     fn a_new_ticket_takes_the_number_after_the_highest_even_across_a_gap() {
         let knowledge = knowledge_with(&[
@@ -241,6 +264,44 @@ mod tests {
         assert_eq!(opened.ticket.status, TicketStatus::Todo);
         assert_eq!(opened.ticket.date, today());
         assert_eq!(opened.ticket.title, "Write tickets");
+    }
+
+    #[test]
+    fn a_new_ticket_names_each_decision_and_earlier_ticket_once_in_the_order_given() {
+        let mut knowledge = knowledge_with(&[
+            ticket("T-0001", TicketStatus::Done),
+            ticket("T-0002", TicketStatus::Done),
+        ]);
+        for id in ["D-0009", "D-0029"] {
+            knowledge
+                .add_decision(Decision {
+                    id: DecisionId::parse(id).unwrap(),
+                    title: id.to_string(),
+                    status: Status::Accepted,
+                    scope: ScopeId::parse("cross-cutting").unwrap(),
+                    origin: Origin::Stated,
+                    date: Day::parse("2026-12-20").unwrap(),
+                    replaces: Vec::new(),
+                })
+                .unwrap();
+        }
+        let mut duplicated = draft("cross-cutting", &[], &["T-0002", "T-0001", "T-0002"]);
+        duplicated.decisions = ["D-0009", "D-0029", "D-0009"]
+            .iter()
+            .map(|id| DecisionId::parse(id).unwrap())
+            .collect();
+
+        let opened = knowledge.open_ticket(duplicated, today()).unwrap();
+
+        let decisions: Vec<&str> = opened
+            .ticket
+            .decisions
+            .iter()
+            .map(|id| id.as_str())
+            .collect();
+        let after: Vec<&str> = opened.ticket.after.iter().map(|id| id.as_str()).collect();
+        assert_eq!(decisions, ["D-0009", "D-0029"]);
+        assert_eq!(after, ["T-0002", "T-0001"]);
     }
 
     #[test]
@@ -308,7 +369,7 @@ mod tests {
 
         assert_eq!(
             update,
-            Ok(StatusUpdate::ToRecord(change(TicketStatus::Done, None)))
+            Ok(StatusUpdate::ToRecord(edit(TicketStatus::Done, None)))
         );
     }
 
@@ -324,12 +385,41 @@ mod tests {
 
     #[test]
     fn an_abandoned_ticket_can_take_one_more_reason() {
-        let knowledge = knowledge_with(&[ticket("T-0001", TicketStatus::Abandoned)]);
+        let knowledge = knowledge_with(&[abandoned_for("T-0001", &["Superseded."])]);
         let id = TicketId::parse("T-0001").unwrap();
         let again = change(TicketStatus::Abandoned, Some("Still superseded."));
         assert_eq!(
-            knowledge.update_ticket_status(&id, again.clone()),
-            Ok(StatusUpdate::ToRecord(again))
+            knowledge.update_ticket_status(&id, again),
+            Ok(StatusUpdate::ToRecord(edit(
+                TicketStatus::Abandoned,
+                Some("Still superseded.")
+            )))
+        );
+    }
+
+    #[test]
+    fn a_reason_already_kept_is_not_recorded_again() {
+        let knowledge = knowledge_with(&[abandoned_for("T-0001", &["Superseded."])]);
+        let id = TicketId::parse("T-0001").unwrap();
+        let again = change(TicketStatus::Abandoned, Some("Superseded."));
+        assert_eq!(
+            knowledge.update_ticket_status(&id, again),
+            Ok(StatusUpdate::AlreadySet)
+        );
+    }
+
+    #[test]
+    fn a_reason_already_kept_by_a_ticket_still_open_is_not_added_again() {
+        let kept = Ticket {
+            abandoned_for: vec![line("Superseded.")],
+            ..ticket("T-0001", TicketStatus::Todo)
+        };
+        let knowledge = knowledge_with(&[kept]);
+        let id = TicketId::parse("T-0001").unwrap();
+        let abandoning = change(TicketStatus::Abandoned, Some("Superseded."));
+        assert_eq!(
+            knowledge.update_ticket_status(&id, abandoning),
+            Ok(StatusUpdate::ToRecord(edit(TicketStatus::Abandoned, None)))
         );
     }
 

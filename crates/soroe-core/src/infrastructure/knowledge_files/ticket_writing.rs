@@ -3,10 +3,10 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use super::record::Record;
-use super::ticket_text::{file_stem_of, text_of, with_status};
+use super::ticket_text::{body_text, file_stem_of, text_of, with_status};
 use super::{KnowledgeFiles, MARKDOWN_SUFFIX};
 use crate::application::{TicketWriter, WriteFailure};
-use crate::domain::{NewTicket, StatusChange, Ticket, TicketId};
+use crate::domain::{NewTicket, StatusEdit, Ticket, TicketId};
 
 impl TicketWriter for KnowledgeFiles {
     fn create(&self, ticket: &NewTicket) -> Result<PathBuf, WriteFailure> {
@@ -18,17 +18,16 @@ impl TicketWriter for KnowledgeFiles {
         Ok(path)
     }
 
-    fn change_status(
-        &self,
-        ticket: &TicketId,
-        change: &StatusChange,
-    ) -> Result<PathBuf, WriteFailure> {
+    fn change_status(&self, ticket: &TicketId, edit: &StatusEdit) -> Result<PathBuf, WriteFailure> {
+        if let Some(reason) = &edit.reason_to_add {
+            body_text("the reason", reason).map_err(WriteFailure::NotStorable)?;
+        }
         let path = self
             .file_of(ticket)
             .map_err(|error| cannot_write(&tickets_directory(), &error))?;
         let absolute = self.root.join(&path);
         let text = fs::read_to_string(&absolute).map_err(|error| cannot_write(&path, &error))?;
-        let changed = with_status(&text, change).map_err(|problem| {
+        let changed = with_status(&text, edit).map_err(|problem| {
             WriteFailure::Unavailable(format!("cannot change {}: {problem}", path.display()))
         })?;
         if changed != text {
@@ -135,6 +134,7 @@ mod tests {
                 date: Day::parse("2026-12-21").unwrap(),
                 decisions: Vec::new(),
                 after: Vec::new(),
+                abandoned_for: Vec::new(),
             },
             goal: line("A goal."),
             done_when: AtLeastOne::from_vec(vec![line("A condition.")]).unwrap(),
@@ -174,8 +174,10 @@ mod tests {
         let scratch = Scratch::new("status");
         let files = scratch.files();
         files.create(&new_ticket(1, "Write tickets")).unwrap();
-        let abandon =
-            StatusChange::new(TicketStatus::Abandoned, TextLine::parse("Superseded.")).unwrap();
+        let abandon = StatusEdit {
+            status: TicketStatus::Abandoned,
+            reason_to_add: TextLine::parse("Superseded."),
+        };
 
         files
             .change_status(&TicketId::numbered(1).unwrap(), &abandon)
@@ -195,10 +197,30 @@ mod tests {
         let scratch = Scratch::new("missing");
         let files = scratch.files();
         files.create(&new_ticket(1, "Write tickets")).unwrap();
-        let done = StatusChange::new(TicketStatus::Done, None).unwrap();
+        let done = StatusEdit {
+            status: TicketStatus::Done,
+            reason_to_add: None,
+        };
 
         let changed = files.change_status(&TicketId::numbered(2).unwrap(), &done);
 
         assert!(matches!(changed, Err(WriteFailure::Unavailable(_))));
+    }
+
+    #[test]
+    fn a_reason_that_would_read_as_a_heading_is_not_storable_and_not_written() {
+        let scratch = Scratch::new("heading-reason");
+        let files = scratch.files();
+        let path = files.create(&new_ticket(1, "Write tickets")).unwrap();
+        let before = fs::read_to_string(scratch.0.join(&path)).unwrap();
+        let abandon = StatusEdit {
+            status: TicketStatus::Abandoned,
+            reason_to_add: TextLine::parse("## Notes"),
+        };
+
+        let changed = files.change_status(&TicketId::numbered(1).unwrap(), &abandon);
+
+        assert!(matches!(changed, Err(WriteFailure::NotStorable(_))));
+        assert_eq!(fs::read_to_string(scratch.0.join(&path)).unwrap(), before);
     }
 }

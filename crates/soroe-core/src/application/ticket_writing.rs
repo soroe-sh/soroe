@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use super::{Finding, KnowledgeSource, SourceUnavailable, check};
 use crate::domain::{
-    Day, Knowledge, NewTicket, StatusChange, StatusUpdate, TextLine, TicketDraft, TicketId,
-    TicketRefusal, TicketStatus,
+    Day, Knowledge, NewTicket, StatusChange, StatusEdit, StatusUpdate, TextLine, TicketDraft,
+    TicketId, TicketRefusal, TicketStatus,
 };
 
 pub trait Clock {
@@ -13,11 +13,7 @@ pub trait Clock {
 pub trait TicketWriter {
     fn create(&self, ticket: &NewTicket) -> Result<PathBuf, WriteFailure>;
 
-    fn change_status(
-        &self,
-        ticket: &TicketId,
-        change: &StatusChange,
-    ) -> Result<PathBuf, WriteFailure>;
+    fn change_status(&self, ticket: &TicketId, edit: &StatusEdit) -> Result<PathBuf, WriteFailure>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,8 +100,8 @@ pub fn change_ticket_status(
             id: id.clone(),
             status,
         }),
-        StatusUpdate::ToRecord(change) => {
-            let path = writer.change_status(id, &change)?;
+        StatusUpdate::ToRecord(edit) => {
+            let path = writer.change_status(id, &edit)?;
             Ok(StatusRecorded::Written {
                 id: id.clone(),
                 status,
@@ -150,7 +146,7 @@ mod tests {
     #[derive(Default)]
     struct Recorder {
         created: RefCell<Vec<NewTicket>>,
-        changed: RefCell<Vec<(TicketId, StatusChange)>>,
+        changed: RefCell<Vec<(TicketId, StatusEdit)>>,
     }
 
     impl Recorder {
@@ -168,11 +164,11 @@ mod tests {
         fn change_status(
             &self,
             ticket: &TicketId,
-            change: &StatusChange,
+            edit: &StatusEdit,
         ) -> Result<PathBuf, WriteFailure> {
             self.changed
                 .borrow_mut()
-                .push((ticket.clone(), change.clone()));
+                .push((ticket.clone(), edit.clone()));
             Ok(PathBuf::from(format!("tickets/{ticket}.md")))
         }
     }
@@ -203,6 +199,7 @@ mod tests {
                 date: Day::parse("2026-12-20").unwrap(),
                 decisions: Vec::new(),
                 after: Vec::new(),
+                abandoned_for: Vec::new(),
             })
             .unwrap();
         reading
@@ -317,9 +314,9 @@ mod tests {
 
         assert!(matches!(changed, Ok(StatusRecorded::Written { .. })));
         let written = writer.changed.borrow();
-        assert_eq!(written[0].1.status(), TicketStatus::Abandoned);
+        assert_eq!(written[0].1.status, TicketStatus::Abandoned);
         assert_eq!(
-            written[0].1.reason().map(TextLine::as_str),
+            written[0].1.reason_to_add.as_ref().map(TextLine::as_str),
             Some("Superseded.")
         );
     }
@@ -342,6 +339,36 @@ mod tests {
                 TicketRefusal::AbandonedWithoutReason
             ))
         );
+        assert!(writer.wrote_nothing());
+    }
+
+    #[test]
+    fn a_reason_already_kept_writes_nothing() {
+        let mut reading = sound_reading();
+        reading
+            .knowledge
+            .add_ticket(Ticket {
+                id: TicketId::parse("T-0004").unwrap(),
+                title: "Abandoned work".to_string(),
+                status: TicketStatus::Abandoned,
+                scope: ScopeId::parse("cross-cutting").unwrap(),
+                date: Day::parse("2026-12-20").unwrap(),
+                decisions: Vec::new(),
+                after: Vec::new(),
+                abandoned_for: vec![line("Superseded.")],
+            })
+            .unwrap();
+        let writer = Recorder::default();
+
+        let changed = change_ticket_status(
+            &InMemory(reading),
+            &writer,
+            &TicketId::parse("T-0004").unwrap(),
+            TicketStatus::Abandoned,
+            Some(line("Superseded.")),
+        );
+
+        assert!(matches!(changed, Ok(StatusRecorded::AlreadySet { .. })));
         assert!(writer.wrote_nothing());
     }
 

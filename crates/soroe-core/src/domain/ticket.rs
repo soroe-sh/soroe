@@ -1,6 +1,6 @@
 use std::fmt;
 
-use super::{Day, DecisionId, ScopeId, TicketId};
+use super::{Day, DecisionId, ScopeId, TextLine, TicketId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TicketStatus {
@@ -60,6 +60,7 @@ pub struct Ticket {
     pub date: Day,
     pub decisions: Vec<DecisionId>,
     pub after: Vec<TicketId>,
+    pub abandoned_for: Vec<TextLine>,
 }
 
 #[cfg(test)]

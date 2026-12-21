@@ -130,7 +130,7 @@ To add a gate:
 
 ### Tickets
 
-A ticket is a piece of work to do. One file per ticket, named `T-0000-short-title.md`. The number is never reused. See [D-0029](decisions/D-0029-tickets-are-markdown-files-that-soroe-reads-and-writes.md).
+A ticket is a piece of work to do. One file per ticket, named `T-0000-short-title.md`. Two tickets never share a number. See [D-0029](decisions/D-0029-tickets-are-markdown-files-that-soroe-reads-and-writes.md).
 
 | Key | Required | Value |
 | --- | --- | --- |
@@ -142,7 +142,7 @@ A ticket is a piece of work to do. One file per ticket, named `T-0000-short-titl
 | `decisions` | no | List of the decision ids the work relies on or carries out |
 | `after` | no | List of the ticket ids that must be done first |
 
-The body has two sections: `## Goal` and `## Done when`. An abandoned ticket adds `## Why abandoned`, so that the discarded option and its reason are kept.
+The body has two sections: `## Goal` and `## Done when`. An abandoned ticket adds `## Why abandoned`, so that the discarded option and its reason are kept. Each of these sections holds some text: `soroe check` reports one that is missing or empty.
 
 The status changes in the same pull request as the work. `needs-human` means that an agent cannot go further without a person's ruling.
 
@@ -156,9 +156,10 @@ cargo run --package soroe-cli -- ticket new --title "Choose a licence" --scope c
 cargo run --package soroe-cli -- ticket status T-0002 abandoned --reason "Settled by T-0007."
 ```
 
-- `ticket new` takes the number after the highest ticket number present, gaps included, so a number is never reused. It writes `docs/tickets/T-0000-short-title.md`, where the short title is the title in lowercase ASCII words joined by hyphens and cut between two words at 50 characters. The ticket starts as `todo`, dated today. Each `--done-when` is one bullet under `## Done when`. Before anything is written, the new ticket is checked with the integrity rules: its scope, its decisions and the tickets it comes after must exist.
+- `ticket new` takes the number after the highest ticket number present, counting the files that cannot be read, so a gap is never filled. The number of a ticket whose file was deleted is taken again when no higher number is present. It writes `docs/tickets/T-0000-short-title.md`, where the short title is the title in lowercase ASCII words joined by hyphens and cut between two words at 50 characters. A first word longer than 50 characters is cut at 50. Letters outside ASCII, such as `é`, are dropped from the file name, and the title is kept whole in the front matter. The ticket starts as `todo`, dated today. Each `--done-when` is one bullet under `## Done when`. A decision or a ticket named twice in `--decisions` or `--after` is written once, where it first appears. Before anything is written, the new ticket is checked with the integrity rules: its scope, its decisions and the tickets it comes after must exist.
+- The goal, each condition and each reason is one line of text. One that starts with `#` is refused, because the file would read it as a Markdown heading and lose the section it belongs to.
 - Today is the day in UTC, read from the system clock. The standard library has no time zone database, so a ticket written late in the evening west of Greenwich, or early in the morning east of it, carries the UTC date.
-- `ticket status` rewrites the `status` line and nothing else, so every other byte of the file, its line endings included, stays as it was. `abandoned` needs `--reason`, and the reason is added under `## Why abandoned`, at the end of the file when the section does not exist yet. The same reason is never added twice. An abandoned ticket stays abandoned: to take the work up again, open a new ticket ([D-0032](decisions/D-0032-an-abandoned-ticket-stays-abandoned.md), proposed). Setting the status a ticket already has writes nothing.
+- `ticket status` rewrites the `status` line and nothing else, so every other byte of the file, its line endings included, stays as it was. `abandoned` needs `--reason`, and the reason is added under `## Why abandoned`, at the end of the file when the section does not exist yet. A reason that is already a line of that section is not added again, and when the ticket is already abandoned nothing is written. An abandoned ticket stays abandoned: to take the work up again, open a new ticket ([D-0032](decisions/D-0032-an-abandoned-ticket-stays-abandoned.md), proposed). Setting the status a ticket already has writes nothing.
 - Both commands write only into knowledge that holds together: when `soroe check` would report a problem, they print it and write nothing ([D-0033](decisions/D-0033-soroe-writes-only-into-knowledge-that-holds-together.md), proposed).
 
 ## Checking

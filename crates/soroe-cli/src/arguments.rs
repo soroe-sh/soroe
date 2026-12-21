@@ -32,6 +32,16 @@ change, 2 when the command could not run: a usage error, an unreadable or unwrit
 repository or unreadable standard input.";
 
 const CURRENT_DIRECTORY: &str = ".";
+const NEW_TICKET_OPTIONS: [&str; 7] = [
+    "--root",
+    "--title",
+    "--scope",
+    "--goal",
+    "--done-when",
+    "--decisions",
+    "--after",
+];
+const TICKET_STATUS_OPTIONS: [&str; 2] = ["--root", "--reason"];
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
@@ -110,9 +120,7 @@ struct NewTicketOptions {
 fn new_ticket<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, String> {
     let mut options = NewTicketOptions::default();
     while let Some(option) = words.next() {
-        let value = words
-            .next()
-            .ok_or_else(|| format!("`{option}` needs a value"))?;
+        let value = value_of(option, words, &NEW_TICKET_OPTIONS, "ticket new")?;
         match option {
             "--root" => once(&mut options.root, option, PathBuf::from(value))?,
             "--title" => once(&mut options.title, option, text_line(option, value)?)?,
@@ -121,7 +129,7 @@ fn new_ticket<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, 
             "--done-when" => options.done_when.push(text_line(option, value)?),
             "--decisions" => options.decisions.extend(ids(value, decision_id)?),
             "--after" => options.after.extend(ids(value, ticket_id)?),
-            other => return Err(format!("unexpected argument `{other}` after `ticket new`")),
+            other => return Err(format!("unknown option `{other}` for `ticket new`")),
         }
     }
     let draft = TicketDraft {
@@ -156,17 +164,11 @@ fn ticket_status<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Comman
     let mut root = None;
     let mut reason = None;
     while let Some(option) = words.next() {
-        let value = words
-            .next()
-            .ok_or_else(|| format!("`{option}` needs a value"))?;
+        let value = value_of(option, words, &TICKET_STATUS_OPTIONS, "ticket status")?;
         match option {
             "--root" => once(&mut root, option, PathBuf::from(value))?,
             "--reason" => once(&mut reason, option, text_line(option, value)?)?,
-            other => {
-                return Err(format!(
-                    "unexpected argument `{other}` after `ticket status`"
-                ));
-            }
+            other => return Err(format!("unknown option `{other}` for `ticket status`")),
         }
     }
     Ok(Command::TicketStatus {
@@ -175,6 +177,21 @@ fn ticket_status<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Comman
         status,
         reason,
     })
+}
+
+fn value_of<'a>(
+    option: &str,
+    words: &mut impl Iterator<Item = &'a str>,
+    options: &[&str],
+    command: &str,
+) -> Result<&'a str, String> {
+    if !options.contains(&option) {
+        return Err(format!("unknown option `{option}` for `{command}`"));
+    }
+    match words.next() {
+        Some(value) if !options.contains(&value) => Ok(value),
+        _ => Err(format!("`{option}` needs a value")),
+    }
 }
 
 fn once<T>(slot: &mut Option<T>, option: &str, value: T) -> Result<(), String> {
@@ -388,6 +405,56 @@ mod tests {
         ] {
             assert!(parse(&words(wrong)).is_err(), "{wrong:?}");
         }
+    }
+
+    #[test]
+    fn an_unknown_ticket_option_is_named_as_unknown() {
+        assert_eq!(
+            parse(&words(&["ticket", "new", "--foo"])),
+            Err("unknown option `--foo` for `ticket new`".to_string())
+        );
+        assert_eq!(
+            parse(&words(&["ticket", "new", "--foo", "bar"])),
+            Err("unknown option `--foo` for `ticket new`".to_string())
+        );
+        assert_eq!(
+            parse(&words(&["ticket", "status", "T-0009", "done", "--fast"])),
+            Err("unknown option `--fast` for `ticket status`".to_string())
+        );
+    }
+
+    #[test]
+    fn an_option_name_is_not_taken_as_the_value_of_another() {
+        assert_eq!(
+            parse(&words(&[
+                "ticket",
+                "new",
+                "--title",
+                "--scope",
+                "cross-cutting",
+                "--goal",
+                "G",
+                "--done-when",
+                "D",
+            ])),
+            Err("`--title` needs a value".to_string())
+        );
+        assert_eq!(
+            parse(&words(&["ticket", "new", "--goal"])),
+            Err("`--goal` needs a value".to_string())
+        );
+        assert_eq!(
+            parse(&words(&[
+                "ticket",
+                "status",
+                "T-0009",
+                "abandoned",
+                "--reason",
+                "--root",
+                "/repo",
+            ])),
+            Err("`--reason` needs a value".to_string())
+        );
     }
 
     #[test]
