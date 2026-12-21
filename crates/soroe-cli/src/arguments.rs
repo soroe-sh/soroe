@@ -11,7 +11,10 @@ use soroe_core::domain::{
 use crate::grammar::{self, *};
 
 const PREPARE_COMMIT_MESSAGE: &str = "prepare-commit-msg";
-const HELP_FLAG: &str = "--help";
+const END_OF_OPTIONS: &str = "--";
+const LONG_OPTION: &str = "--";
+const ROOT_OPTION: &str = "--root";
+const HELP_SHORT: &str = "-h";
 const EXIT_COULD_NOT_RUN: u8 = 2;
 const EXIT_NOTHING_TO_REFUSE: u8 = 0;
 
@@ -56,18 +59,25 @@ pub enum Command {
 }
 
 #[derive(Debug)]
-pub struct Printed(Error);
+pub enum Printed {
+    Help(String),
+    Clap(Error),
+}
 
 impl Printed {
     pub fn print(&self) {
-        let _ = self.0.print();
+        match self {
+            Self::Help(text) => print!("{text}"),
+            Self::Clap(error) => {
+                let _ = error.print();
+            }
+        }
     }
 
     pub fn exit_code(&self) -> u8 {
-        if self.0.use_stderr() {
-            EXIT_COULD_NOT_RUN
-        } else {
-            EXIT_NOTHING_TO_REFUSE
+        match self {
+            Self::Clap(error) if error.use_stderr() => EXIT_COULD_NOT_RUN,
+            Self::Help(_) | Self::Clap(_) => EXIT_NOTHING_TO_REFUSE,
         }
     }
 }
@@ -79,41 +89,61 @@ pub enum Parsed {
 }
 
 pub fn parse(words: &[String]) -> Parsed {
-    let outcome = if words.is_empty() {
-        Err(help_of_the_whole())
-    } else {
-        parse_command(words)
-    };
-    match outcome {
-        Ok(command) => Parsed::Run(command),
-        Err(error) if error.use_stderr() => match a_hook_that_must_not_fail(words) {
-            Some(command) => Parsed::Run(command),
-            None => Parsed::Print(Printed(error)),
-        },
-        Err(error) => Parsed::Print(Printed(error)),
-    }
-}
-
-fn help_of_the_whole() -> Error {
-    match grammar::command().try_get_matches_from([NAME, HELP_FLAG]) {
-        Err(help) => help,
-        Ok(_) => Error::raw(ErrorKind::DisplayHelp, "soroe has no help to show"),
-    }
-}
-
-fn a_hook_that_must_not_fail(words: &[String]) -> Option<Command> {
-    let rest = |count: usize| words.iter().skip(count).cloned().collect();
     match words {
-        [hook, name, ..] if hook == HOOK && name == CLAUDE_CODE => Some(Command::ClaudeCodeHook {
-            unexpected: rest(2),
-        }),
-        [hook, name, ..] if hook == HOOK && name == GIT => Some(Command::GitHook(rest(2))),
-        _ => None,
+        [] => Parsed::Print(Printed::Help(
+            grammar::command().render_long_help().to_string(),
+        )),
+        [hook, name, rest @ ..] if hook == HOOK && name == CLAUDE_CODE => {
+            Parsed::Run(Command::ClaudeCodeHook {
+                unexpected: rest.to_vec(),
+            })
+        }
+        [hook, name, rest @ ..] if hook == HOOK && name == GIT => {
+            Parsed::Run(Command::GitHook(rest.to_vec()))
+        }
+        _ => match parse_command(words) {
+            Ok(command) => Parsed::Run(command),
+            Err(error) => Parsed::Print(Printed::Clap(error)),
+        },
     }
+}
+
+fn options_before_the_paths(words: &[String]) -> Vec<String> {
+    let [command, rest @ ..] = words else {
+        return Vec::new();
+    };
+    if command != CONTEXT {
+        return words.to_vec();
+    }
+    let mut options = vec![command.clone()];
+    let mut paths = Vec::new();
+    let mut ended = false;
+    let mut rest = rest.iter();
+    while let Some(word) = rest.next() {
+        if word == END_OF_OPTIONS {
+            ended = true;
+            paths.extend(rest.by_ref().cloned());
+        } else if word == ROOT_OPTION {
+            options.push(word.clone());
+            match rest.next() {
+                Some(directory) => options.push(directory.clone()),
+                None => return options,
+            }
+        } else if word.starts_with(LONG_OPTION) || word == HELP_SHORT {
+            options.push(word.clone());
+        } else {
+            paths.push(word.clone());
+        }
+    }
+    if ended || !paths.is_empty() {
+        options.push(END_OF_OPTIONS.to_string());
+        options.extend(paths);
+    }
+    options
 }
 
 fn parse_command(words: &[String]) -> Result<Command, Error> {
-    let arguments = std::iter::once(NAME.to_string()).chain(words.iter().cloned());
+    let arguments = std::iter::once(NAME.to_string()).chain(options_before_the_paths(words));
     let matches = grammar::command().try_get_matches_from(arguments)?;
     match matches.subcommand() {
         Some((CHECK, found)) => Ok(Command::Check(root(found)?)),
@@ -126,11 +156,15 @@ fn parse_command(words: &[String]) -> Result<Command, Error> {
         Some((AMENDMENTS, found)) => amendments(found),
         Some((TICKET, found)) => ticket(found),
         Some((HOOK, found)) => hook(found),
-        _ => Err(Error::raw(
-            ErrorKind::MissingSubcommand,
-            "soroe needs a command",
-        )),
+        _ => Err(defect("a command is required and none was matched")),
     }
+}
+
+fn defect(what: &str) -> Error {
+    Error::raw(
+        ErrorKind::InvalidValue,
+        format!("this is a defect of soroe, not a mistake of yours: {what}\n"),
+    )
 }
 
 fn ui(found: &ArgMatches) -> Result<Command, Error> {
@@ -141,12 +175,8 @@ fn ui(found: &ArgMatches) -> Result<Command, Error> {
 }
 
 fn context(found: &ArgMatches) -> Result<Command, Error> {
-    let paths = AtLeastOne::from_vec(many::<String>(found, PATHS)?).ok_or_else(|| {
-        Error::raw(
-            ErrorKind::MissingRequiredArgument,
-            "`context` needs at least one path",
-        )
-    })?;
+    let paths = AtLeastOne::from_vec(many::<String>(found, PATHS)?)
+        .ok_or_else(|| defect("`context` is required to have a path and has none"))?;
     Ok(Command::Context {
         root: root(found)?,
         paths,
@@ -172,20 +202,15 @@ fn ticket(found: &ArgMatches) -> Result<Command, Error> {
             status: one::<TicketStatus>(found, NEW_STATUS)?,
             reason: optional::<TextLine>(found, REASON)?,
         }),
-        _ => Err(Error::raw(
-            ErrorKind::MissingSubcommand,
-            "`ticket` needs `new` or `status`",
+        _ => Err(defect(
+            "`ticket` is required to have a subcommand and has none",
         )),
     }
 }
 
 fn new_ticket(found: &ArgMatches) -> Result<Command, Error> {
-    let done_when = AtLeastOne::from_vec(many::<TextLine>(found, DONE_WHEN)?).ok_or_else(|| {
-        Error::raw(
-            ErrorKind::MissingRequiredArgument,
-            "`ticket new` needs `--done-when`",
-        )
-    })?;
+    let done_when = AtLeastOne::from_vec(many::<TextLine>(found, DONE_WHEN)?)
+        .ok_or_else(|| defect("`ticket new` is required to have `--done-when` and has none"))?;
     let draft = TicketDraft {
         title: one::<TextLine>(found, TITLE)?,
         scope: one::<ScopeId>(found, SCOPE)?,
@@ -211,25 +236,26 @@ fn hook(found: &ArgMatches) -> Result<Command, Error> {
         Some((INSTALL, found)) => match found.subcommand() {
             Some((CLAUDE_CODE, found)) => Ok(Command::InstallClaudeCodeHook(root(found)?)),
             Some((GIT, found)) => Ok(Command::InstallGitHook(root(found)?)),
-            _ => Err(Error::raw(
-                ErrorKind::MissingSubcommand,
-                "`hook install` needs `claude-code` or `git`",
+            _ => Err(defect(
+                "`hook install` is required to have a subcommand and has none",
             )),
         },
         Some((UNINSTALL, found)) => match found.subcommand() {
             Some((GIT, found)) => Ok(Command::UninstallGitHook(root(found)?)),
-            _ => Err(Error::raw(
-                ErrorKind::MissingSubcommand,
-                "`hook uninstall` needs `git`",
+            Some((CLAUDE_CODE, _)) => Err(Error::raw(
+                ErrorKind::InvalidSubcommand,
+                format!("{UNINSTALL_CLAUDE_CODE_REFUSAL}\n"),
+            )),
+            _ => Err(defect(
+                "`hook uninstall` is required to have a subcommand and has none",
             )),
         },
-        Some((CLAUDE_CODE, found)) => Ok(Command::ClaudeCodeHook {
-            unexpected: many::<String>(found, WORDS)?,
+        Some((CLAUDE_CODE, _)) => Ok(Command::ClaudeCodeHook {
+            unexpected: Vec::new(),
         }),
-        Some((GIT, found)) => Ok(Command::GitHook(many::<String>(found, WORDS)?)),
-        _ => Err(Error::raw(
-            ErrorKind::MissingSubcommand,
-            "`hook` needs `install`, `uninstall`, `claude-code` or `git`",
+        Some((GIT, _)) => Ok(Command::GitHook(Vec::new())),
+        _ => Err(defect(
+            "`hook` is required to have a subcommand and has none",
         )),
     }
 }
@@ -250,10 +276,9 @@ fn optional<T: Any + Clone + Send + Sync + 'static>(
 
 fn one<T: Any + Clone + Send + Sync + 'static>(found: &ArgMatches, name: &str) -> Result<T, Error> {
     optional::<T>(found, name)?.ok_or_else(|| {
-        Error::raw(
-            ErrorKind::MissingRequiredArgument,
-            format!("`{name}` is needed"),
-        )
+        defect(&format!(
+            "`{name}` is required to have a value and has none"
+        ))
     })
 }
 
@@ -315,10 +340,28 @@ mod tests {
     }
 
     fn refused_naming(line: &[&str], named: &str) {
-        match parse(&words(line)) {
+        match parse_command(&words(line)) {
             Ok(command) => panic!("{line:?} gave {command:?}"),
-            Err(message) => assert!(message.contains(named), "{line:?}: {message}"),
+            Err(error) => {
+                assert!(error.use_stderr(), "{line:?} is not a usage error");
+                let message = error.to_string();
+                assert!(message.contains(named), "{line:?}: {message}");
+            }
         }
+    }
+
+    fn run(line: &[&str]) -> Command {
+        match super::parse(&words(line)) {
+            Parsed::Run(command) => command,
+            Parsed::Print(printed) => panic!("{line:?} printed {printed:?}"),
+        }
+    }
+
+    fn paths_of(line: &[&str]) -> (NamedRoot, Vec<String>) {
+        let Ok(Command::Context { root, paths }) = parse(&words(line)) else {
+            panic!("{line:?} is not a context command");
+        };
+        (root, paths.as_slice().to_vec())
     }
 
     fn words(words: &[&str]) -> Vec<String> {
@@ -396,26 +439,22 @@ mod tests {
             Ok(Command::UninstallGitHook(None))
         );
         assert_eq!(
-            parse(&words(&["hook", "claude-code"])),
-            Ok(Command::ClaudeCodeHook {
+            run(&["hook", "claude-code"]),
+            Command::ClaudeCodeHook {
                 unexpected: Vec::new()
-            })
+            }
         );
-        assert_eq!(
-            parse(&words(&["hook", "claude-code", "--later"])),
-            Ok(Command::ClaudeCodeHook {
-                unexpected: words(&["--later"])
-            })
-        );
-        assert_eq!(
-            parse(&words(&["hook", "git"])),
-            Ok(Command::GitHook(Vec::new()))
-        );
+        assert_eq!(run(&["hook", "git"]), Command::GitHook(Vec::new()));
         refused_naming(&["hook", "install", "codex"], "codex");
-        refused_naming(&["hook", "uninstall", "claude-code"], "claude-code");
+        refused_naming(
+            &["hook", "uninstall", "claude-code"],
+            "the hook of `claude-code` is removed from .claude/settings.json by hand",
+        );
+        refused_naming(&["hook", "uninstall", "codex"], "<git>");
         refused_naming(&["hook", "install", "claude-code", "--port", "1"], "--port");
-        refused_naming(&["hook", "install"], "claude-code");
-        refused_naming(&["hook"], "install");
+        refused_naming(&["hook", "install"], "<claude-code|git>");
+        refused_naming(&["hook"], "<install|uninstall|claude-code|git>");
+        refused_naming(&["hook", "bogus"], "<install|uninstall|claude-code|git>");
         refused_naming(&["hook", "bogus"], "bogus");
     }
 
@@ -472,7 +511,10 @@ mod tests {
                 ),
             );
         }
-        assert!(parse(&words(&["ui", "--port", "-1"])).is_err());
+        refused_naming(
+            &["ui", "--port", "-1"],
+            "`-1` is not a port: write a number from 0 to 65535",
+        );
         refused_naming(&["ui", "--host", "0.0.0.0"], "--host");
         refused_naming(&["ui", "--port", "1", "--port", "2"], "--port");
     }
@@ -628,26 +670,24 @@ mod tests {
             "D",
         ];
         assert!(parse(&words(&complete)).is_ok());
-        for wrong in [
-            &["ticket"][..],
-            &["ticket", "close"],
-            &[
-                "ticket", "new", "--title", "T", "--scope", "s", "--goal", "G",
-            ],
-            &[
-                "ticket",
-                "new",
-                "--title",
-                "T",
-                "--title",
-                "U",
-                "--scope",
-                "s",
-                "--goal",
-                "G",
-                "--done-when",
-                "D",
-            ],
+        let with = |extra: &[&'static str]| {
+            let mut line = complete.to_vec();
+            line.extend(extra);
+            line
+        };
+        let without = |option: &str| {
+            let at = complete.iter().position(|word| *word == option).unwrap();
+            let mut line = complete.to_vec();
+            line.drain(at..at + 2);
+            line
+        };
+        refused_naming(&["ticket"], "<new|status>");
+        refused_naming(&["ticket", "close"], "<new|status>");
+        refused_naming(&["ticket", "close"], "close");
+        refused_naming(&without("--done-when"), "--done-when");
+        refused_naming(&without("--title"), "--title");
+        refused_naming(&with(&["--title", "U"]), "--title");
+        refused_naming(
             &[
                 "ticket",
                 "new",
@@ -660,6 +700,9 @@ mod tests {
                 "--done-when",
                 "D",
             ],
+            "needs one line of text",
+        );
+        refused_naming(
             &[
                 "ticket",
                 "new",
@@ -672,42 +715,28 @@ mod tests {
                 "--done-when",
                 "D",
             ],
-            &[
-                "ticket",
-                "new",
-                "--title",
-                "T",
-                "--scope",
-                "s",
-                "--goal",
-                "G",
-                "--done-when",
-                "D",
-                "--decisions",
-                "D-1",
-            ],
-            &[
-                "ticket",
-                "new",
-                "--title",
-                "T",
-                "--scope",
-                "s",
-                "--goal",
-                "G",
-                "--done-when",
-                "D",
-                "--after",
-            ],
-            &["ticket", "status"],
-            &["ticket", "status", "T-0009"],
+            "`Billing` is not a scope id",
+        );
+        refused_naming(&with(&["--decisions", "D-1"]), "`D-1` is not a decision id");
+        refused_naming(&with(&["--after"]), "--after");
+        refused_naming(&["ticket", "status"], "<TICKET_ID>");
+        refused_naming(&["ticket", "status", "T-0009"], "needs-human");
+        refused_naming(
             &["ticket", "status", "T-9", "done"],
+            "`T-9` is not a ticket id",
+        );
+        refused_naming(
             &["ticket", "status", "T-0009", "doing"],
+            "unknown status `doing`: use todo, in-progress, needs-human, done or abandoned",
+        );
+        refused_naming(
             &["ticket", "status", "T-0009", "done", "--fast", "x"],
+            "--fast",
+        );
+        refused_naming(
             &["ticket", "status", "T-0009", "abandoned", "--reason"],
-        ] {
-            assert!(parse(&words(wrong)).is_err(), "{wrong:?}");
-        }
+            "--reason",
+        );
     }
 
     #[test]
@@ -733,21 +762,26 @@ mod tests {
                 "D",
             ]))
         };
-        assert!(complete("--scope").is_err());
-        assert!(complete("--root").is_err());
+        assert!(
+            complete("--scope")
+                .is_err_and(|error| error.contains("`--scope` is the name of an option"))
+        );
+        assert!(
+            complete("--root")
+                .is_err_and(|error| error.contains("`--root` is the name of an option"))
+        );
         assert!(complete("-5 degrees").is_ok());
         refused_naming(&["ticket", "new", "--goal"], "--goal");
-        assert!(
-            parse(&words(&[
+        refused_naming(
+            &[
                 "ticket",
                 "status",
                 "T-0009",
                 "abandoned",
                 "--reason",
                 "--root",
-                "/repo",
-            ]))
-            .is_err()
+            ],
+            "`--root` is the name of an option, not a value",
         );
         assert!(
             parse(&words(&[
@@ -764,55 +798,89 @@ mod tests {
 
     #[test]
     fn parses_the_paths_to_give_a_context_for() {
-        let Ok(Command::Context { root, paths }) = parse(&words(&[
-            "context",
-            "./src//lib.rs",
-            "--root",
-            "/repo",
-            "docs",
-        ])) else {
-            panic!("not a context command");
-        };
-        assert_eq!(root, Some(PathBuf::from("/repo")));
-        let paths: Vec<&str> = paths.as_slice().iter().map(String::as_str).collect();
-        assert_eq!(paths, ["./src//lib.rs", "docs"]);
+        assert_eq!(
+            paths_of(&["context", "./src//lib.rs", "--root", "/repo", "docs"]),
+            (
+                Some(PathBuf::from("/repo")),
+                words(&["./src//lib.rs", "docs"])
+            )
+        );
     }
 
     #[test]
-    fn refuses_a_context_command_without_a_path_or_with_a_wrong_option() {
-        assert!(parse(&words(&["context"])).is_err());
-        for wrong in [
-            &["context", "a.rs", "--root"][..],
-            &["context", "a.rs", "--fast", "x"],
-            &["context", "a.rs", "--root", "/a", "--root", "/b"],
+    fn a_word_that_begins_with_one_dash_is_a_context_path() {
+        for line in [
+            &["context", "-x.rs"][..],
+            &["context", "-5"],
+            &["context", "-"],
+            &["context", "-hx"],
         ] {
-            assert!(parse(&words(wrong)).is_err(), "{wrong:?}");
+            assert_eq!(paths_of(line), (None, words(&line[1..])), "{line:?}");
         }
+        assert_eq!(
+            paths_of(&["context", "a.rs", "-f"]),
+            (None, words(&["a.rs", "-f"]))
+        );
+        assert_eq!(
+            paths_of(&["context", "-a", "--root", "/repo", "b", "-c"]),
+            (Some(PathBuf::from("/repo")), words(&["-a", "b", "-c"]))
+        );
+        assert_eq!(
+            paths_of(&["context", "--root", "/repo", "-a"]),
+            (Some(PathBuf::from("/repo")), words(&["-a"]))
+        );
+        assert_eq!(
+            paths_of(&["context", "a", "-b", "--root", "-odd"]),
+            (Some(PathBuf::from("-odd")), words(&["a", "-b"]))
+        );
+    }
+
+    #[test]
+    fn the_options_of_context_are_still_options_among_the_paths() {
+        refused_naming(&["context", "a.rs", "--fast", "x"], "--fast");
+        refused_naming(&["context", "-x.rs", "--fast"], "--fast");
+        refused_naming(&["context", "a.rs", "--root"], "--root");
+        refused_naming(&["context", "-x", "--root"], "--root");
+        refused_naming(
+            &["context", "a.rs", "--root", "/a", "-b", "--root", "/b"],
+            "--root",
+        );
+        assert!(matches!(
+            super::parse(&words(&["context", "-h"])),
+            Parsed::Print(Printed::Clap(error)) if !error.use_stderr()
+        ));
+        assert!(matches!(
+            super::parse(&words(&["context", "-x", "--help"])),
+            Parsed::Print(Printed::Clap(error)) if !error.use_stderr()
+        ));
+    }
+
+    #[test]
+    fn refuses_a_context_command_without_a_path() {
+        refused_naming(&["context"], "<PATH>");
+        refused_naming(&["context", "--root", "/repo"], "<PATH>");
     }
 
     #[test]
     fn a_context_path_is_kept_as_typed_until_the_root_is_known() {
-        let Ok(Command::Context { root, paths }) =
-            parse(&words(&["context", "../outside.rs", "/etc/passwd"]))
-        else {
-            panic!("not a context command");
-        };
-        assert_eq!(root, None);
-        let paths: Vec<&str> = paths.as_slice().iter().map(String::as_str).collect();
-        assert_eq!(paths, ["../outside.rs", "/etc/passwd"]);
+        assert_eq!(
+            paths_of(&["context", "../outside.rs", "/etc/passwd"]),
+            (None, words(&["../outside.rs", "/etc/passwd"]))
+        );
     }
 
     #[test]
     fn a_double_dash_ends_the_options_of_a_context_command() {
-        let Ok(Command::Context { root, paths }) = parse(&words(&[
-            "context", "--root", "/repo", "--", "--odd.rs", "--root", "b",
-        ])) else {
-            panic!("not a context command");
-        };
-        assert_eq!(root, Some(PathBuf::from("/repo")));
-        let paths: Vec<&str> = paths.as_slice().iter().map(String::as_str).collect();
-        assert_eq!(paths, ["--odd.rs", "--root", "b"]);
-        assert!(parse(&words(&["context", "--"])).is_err());
+        assert_eq!(
+            paths_of(&[
+                "context", "--root", "/repo", "--", "--odd.rs", "--root", "b"
+            ]),
+            (
+                Some(PathBuf::from("/repo")),
+                words(&["--odd.rs", "--root", "b"])
+            )
+        );
+        refused_naming(&["context", "--"], "<PATH>");
     }
 
     #[test]
@@ -850,24 +918,48 @@ mod tests {
     }
 
     #[test]
-    fn a_hook_for_an_agent_or_git_is_never_refused() {
-        for line in [
-            &["hook", "claude-code", "-x"][..],
-            &["hook", "claude-code", "--root", "/repo", "--"],
-            &["hook", "git", "--x", "-y"],
+    fn a_hook_for_an_agent_or_git_gets_every_word_that_follows_it() {
+        for rest in [
+            &["--help"][..],
+            &["-h"],
+            &["help"],
+            &["--"],
+            &["--version"],
+            &["-V"],
+            &["-x"],
+            &["--root", "/repo", "--"],
+            &["--", "prepare-commit-msg", "file", "message"],
+            &["a", "b"],
+            &[],
         ] {
-            assert!(
-                matches!(super::parse(&words(line)), Parsed::Run(_)),
+            let mut line = vec!["hook", "claude-code"];
+            line.extend(rest);
+            assert_eq!(
+                run(&line),
+                Command::ClaudeCodeHook {
+                    unexpected: words(rest)
+                },
                 "{line:?}"
             );
+            let mut line = vec!["hook", "git"];
+            line.extend(rest);
+            assert_eq!(run(&line), Command::GitHook(words(rest)), "{line:?}");
         }
-        assert_eq!(
-            a_hook_that_must_not_fail(&words(&["hook", "git", "a", "b"])),
-            Some(Command::GitHook(words(&["a", "b"])))
-        );
-        assert_eq!(
-            a_hook_that_must_not_fail(&words(&["hook", "install"])),
-            None
-        );
+    }
+
+    #[test]
+    fn the_other_hook_commands_are_still_parsed_by_the_grammar() {
+        assert!(matches!(
+            super::parse(&words(&["hook", "install"])),
+            Parsed::Print(_)
+        ));
+        assert!(matches!(
+            super::parse(&words(&["hook", "help", "git"])),
+            Parsed::Print(Printed::Clap(error)) if !error.use_stderr()
+        ));
+        assert!(matches!(
+            super::parse(&words(&["help", "hook", "claude-code"])),
+            Parsed::Print(Printed::Clap(error)) if !error.use_stderr()
+        ));
     }
 }

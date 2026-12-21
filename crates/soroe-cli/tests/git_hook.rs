@@ -1011,3 +1011,66 @@ fn a_process_that_git_leaves_behind_holding_its_output_does_not_hold_the_commit(
     );
     assert_eq!(fs::read_to_string(&message).unwrap(), "Fix\n");
 }
+
+#[test]
+fn the_git_hook_does_its_job_and_exits_with_0_whatever_word_follows_it() {
+    let lab = Lab::new("words");
+    let file = lab.root.join("message");
+    let call = |words: &[&str]| {
+        fs::write(&file, "Fix the parser\n").unwrap();
+        let mut command = lab.command(
+            Path::new(env!("CARGO_BIN_EXE_soroe")),
+            &lab.repository(),
+            lab.path_with("both"),
+        );
+        let ran = Ran(command
+            .args(["hook", "git"])
+            .args(words)
+            .env("SOROE_SESSION", "claude-code:s1")
+            .output()
+            .unwrap());
+        (ran, fs::read_to_string(&file).unwrap())
+    };
+    let name = file.to_str().unwrap();
+    let marked = "Fix the parser\n\nSoroe-Session: claude-code:s1\n";
+
+    let (plain, text) = call(&["prepare-commit-msg", name, "message"]);
+    plain.success();
+    assert_eq!(text, marked);
+
+    for word in ["--help", "-h", "help", "--version", "-x"] {
+        let (ran, text) = call(&["prepare-commit-msg", name, "message", "extra", word]);
+        ran.success();
+        assert_eq!(text, marked, "{word}");
+        assert!(stdout_is_empty(&ran), "{word}");
+        assert!(
+            ran.stderr()
+                .contains(&format!("soroe hook git: ignored the argument `{word}`")),
+            "{word}: {}",
+            ran.stderr()
+        );
+    }
+
+    for words in [
+        vec!["--help", "prepare-commit-msg", name, "message"],
+        vec!["-h", "prepare-commit-msg", name, "message"],
+        vec!["--", "prepare-commit-msg", name, "message"],
+    ] {
+        let (ran, text) = call(&words);
+        ran.success();
+        assert_eq!(text, "Fix the parser\n", "{words:?}");
+        assert!(stdout_is_empty(&ran), "{words:?}");
+        assert!(
+            ran.stderr().contains(&format!(
+                "soroe hook git: soroe does nothing on the git hook `{}`, only on `prepare-commit-msg`",
+                words[0]
+            )),
+            "{words:?}: {}",
+            ran.stderr()
+        );
+    }
+}
+
+fn stdout_is_empty(ran: &Ran) -> bool {
+    ran.0.stdout.is_empty()
+}

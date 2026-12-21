@@ -1,5 +1,7 @@
+use std::ffi::OsStr;
 use std::path::PathBuf;
 
+use clap::builder::TypedValueParser;
 use clap::{Arg, ArgAction, Command as Node};
 use soroe_core::domain::{DecisionId, Revision, ScopeId, TextLine, TicketId, TicketStatus};
 
@@ -35,21 +37,6 @@ pub const TICKET_ID: &str = "ticket-id";
 pub const NEW_STATUS: &str = "new-status";
 pub const REASON: &str = "reason";
 pub const PORT: &str = "port";
-pub const WORDS: &str = "words";
-
-const ONLY_ROOT: &[&str] = &["--root"];
-const AMENDMENTS_OPTIONS: &[&str] = &["--root", "--base", "--main"];
-const NEW_TICKET_OPTIONS: &[&str] = &[
-    "--root",
-    "--title",
-    "--scope",
-    "--goal",
-    "--done-when",
-    "--decisions",
-    "--after",
-];
-const TICKET_STATUS_OPTIONS: &[&str] = &["--root", "--reason"];
-const UI_OPTIONS: &[&str] = &["--root", "--port"];
 
 const ID_SEPARATOR: char = ',';
 const SPACE: char = ' ';
@@ -124,7 +111,9 @@ cannot read a revision or the command could not run.";
 
 const TICKET_ABOUT: &str = "Write a ticket or change its status";
 const TICKET_LONG: &str = "\
-Write a ticket or change its status. Do not edit the front matter of a ticket by hand.";
+Write a ticket or change its status. Do not edit the front matter of a ticket by hand.
+
+Exit codes: see `soroe ticket new --help` and `soroe ticket status --help`.";
 
 const NEW_ABOUT: &str = "Write a new ticket with the next free number";
 const NEW_LONG: &str = "\
@@ -151,13 +140,18 @@ output, until standard input ends. A harness starts it as a child process.
 Exit codes: 0 when standard input ends, 2 when it cannot write its answers.";
 
 const UI_ABOUT: &str = "Serve a read-only page that shows the knowledge";
-const UI_LONG: &str = "\
+fn ui_long() -> String {
+    format!(
+        "\
 Serve a read-only page that shows the knowledge, on 127.0.0.1 only, until it is
-stopped. It prints its address. The port defaults to 7313, and 0 asks the system for a
+stopped. It prints its address. The port defaults to {}, and 0 asks the system for a
 free one.
 
 Exit codes: it runs until it is stopped, and exits with 2 when it cannot listen on its
-port.";
+port.",
+        soroe_ui::DEFAULT_PORT
+    )
+}
 
 const HOOK_ABOUT: &str = "Install, remove or run the hooks of harnesses and of git";
 const HOOK_LONG: &str = "\
@@ -169,7 +163,17 @@ const INSTALL_ABOUT: &str = "Install a hook";
 const UNINSTALL_ABOUT: &str = "Remove a hook";
 const UNINSTALL_LONG: &str = "\
 Remove a hook. Only the hook of git can be removed. The hook of Claude Code is removed
-from .claude/settings.json by hand.";
+from .claude/settings.json by hand.
+
+Exit codes: see `soroe hook uninstall git --help`. `soroe hook uninstall claude-code`
+changes nothing, says how to remove that hook and exits with 2.";
+const UNINSTALL_CLAUDE_CODE_ABOUT: &str = "The hook of Claude Code is removed by hand";
+pub const UNINSTALL_CLAUDE_CODE_REFUSAL: &str = "soroe cannot uninstall a hook for `claude-code`: only `git`, and the hook of `claude-code` is removed from .claude/settings.json by hand";
+const INSTALL_LONG: &str = "\
+Install a hook of Claude Code or of git.
+
+Exit codes: see `soroe hook install claude-code --help` and
+`soroe hook install git --help`.";
 
 const INSTALL_CLAUDE_CODE_ABOUT: &str = "Add the hook of soroe to .claude/settings.json";
 const INSTALL_CLAUDE_CODE_LONG: &str = "\
@@ -207,48 +211,53 @@ What Claude Code runs: reads the input of a hook on standard input and prints th
 decisions in force for the edited file that this session was not given yet. At the
 start of a session it names the session in SOROE_SESSION for the git hook.
 
-It always exits with 0, whatever happens, so that it never blocks the agent. A word
-given to it is ignored and named on standard error.";
+This command reads no option. Every word after `hook claude-code` is ignored and named
+on standard error, `--help` and `-h` included: after it, they are not help. It always
+exits with 0, whatever happens, so that it never blocks the agent. Its help is found
+with `soroe help hook claude-code` or `soroe hook help claude-code`.";
 
 const GIT_HOOK_ABOUT: &str = "What the git hook runs";
 const GIT_HOOK_LONG: &str = "\
 What the git hook runs: `soroe hook git prepare-commit-msg <message file> [<source>
 [<object>]]`. It adds the session trailer to the commit message.
 
-It always exits with 0, whatever happens, so that it never blocks the commit. A word
-it does not use is ignored and named on standard error.";
+This command reads no option. Every word after `hook git` is handed to the hook as git
+gave it, and a word it does not use is ignored and named on standard error, `--help`
+and `-h` included: after it, they are not help. It always exits with 0, whatever
+happens, so that it never blocks the commit. Its help is found with
+`soroe help hook git` or `soroe hook help git`.";
 
 pub fn command() -> Node {
-    Node::new(NAME)
-        .bin_name(NAME)
-        .version(soroe_core::VERSION)
-        .about(TOP_LEVEL_ABOUT)
-        .after_long_help(TOP_LEVEL_AFTER)
-        .subcommand(rooted(CHECK, CHECK_ABOUT, CHECK_LONG))
-        .subcommand(rooted(GATES, GATES_ABOUT, GATES_LONG))
-        .subcommand(rooted(BOARD, BOARD_ABOUT, BOARD_LONG))
-        .subcommand(context())
-        .subcommand(intent())
-        .subcommand(amendments())
-        .subcommand(ticket())
-        .subcommand(rooted(MCP, MCP_ABOUT, MCP_LONG))
-        .subcommand(ui())
-        .subcommand(hook())
+    choosing(
+        Node::new(NAME)
+            .bin_name(NAME)
+            .version(soroe_core::VERSION)
+            .about(TOP_LEVEL_ABOUT)
+            .after_long_help(TOP_LEVEL_AFTER)
+            .subcommand_required(true)
+            .subcommand(rooted(CHECK, CHECK_ABOUT, CHECK_LONG))
+            .subcommand(rooted(GATES, GATES_ABOUT, GATES_LONG))
+            .subcommand(rooted(BOARD, BOARD_ABOUT, BOARD_LONG))
+            .subcommand(context())
+            .subcommand(intent())
+            .subcommand(amendments())
+            .subcommand(ticket())
+            .subcommand(rooted(MCP, MCP_ABOUT, MCP_LONG))
+            .subcommand(ui())
+            .subcommand(hook()),
+    )
 }
 
 fn rooted(name: &'static str, about: &'static str, long: &'static str) -> Node {
-    Node::new(name)
-        .about(about)
-        .long_about(long)
-        .arg(root(ONLY_ROOT))
+    Node::new(name).about(about).long_about(long).arg(root())
 }
 
-fn root(options: &'static [&'static str]) -> Arg {
+fn root() -> Arg {
     Arg::new(ROOT)
         .long(ROOT)
         .value_name("DIR")
         .allow_hyphen_values(true)
-        .value_parser(not_an_option(options, directory))
+        .value_parser(value(directory))
         .help("The root of the repository, instead of the one found from here")
         .long_help(
             "The root of the repository, instead of the one found from the current directory.\n\
@@ -267,7 +276,7 @@ fn context() -> Node {
                 .required(true)
                 .help("A file or directory to list the scopes and decisions of"),
         )
-        .arg(root(ONLY_ROOT))
+        .arg(root())
 }
 
 fn intent() -> Node {
@@ -286,7 +295,7 @@ fn amendments() -> Node {
                 .value_name("REVISION")
                 .required(true)
                 .allow_hyphen_values(true)
-                .value_parser(not_an_option(AMENDMENTS_OPTIONS, revision))
+                .value_parser(value(revision))
                 .help("The tip of the branch the pull request targets, or a commit id"),
         )
         .arg(
@@ -295,20 +304,22 @@ fn amendments() -> Node {
                 .value_name("REVISION")
                 .required(true)
                 .allow_hyphen_values(true)
-                .value_parser(not_an_option(AMENDMENTS_OPTIONS, revision))
+                .value_parser(value(revision))
                 .help("The main branch, such as origin/main"),
         )
-        .arg(root(AMENDMENTS_OPTIONS))
+        .arg(root())
 }
 
 fn ticket() -> Node {
-    Node::new(TICKET)
-        .about(TICKET_ABOUT)
-        .long_about(TICKET_LONG)
-        .subcommand_required(true)
-        .arg_required_else_help(true)
-        .subcommand(new_ticket())
-        .subcommand(ticket_status())
+    choosing(
+        Node::new(TICKET)
+            .about(TICKET_ABOUT)
+            .long_about(TICKET_LONG)
+            .subcommand_required(true)
+            .arg_required_else_help(true)
+            .subcommand(new_ticket())
+            .subcommand(ticket_status()),
+    )
 }
 
 fn new_ticket() -> Node {
@@ -321,7 +332,7 @@ fn new_ticket() -> Node {
                 .value_name("TEXT")
                 .required(true)
                 .allow_hyphen_values(true)
-                .value_parser(not_an_option(NEW_TICKET_OPTIONS, text_line))
+                .value_parser(value(text_line))
                 .help("The title of the ticket, on one line"),
         )
         .arg(
@@ -330,7 +341,7 @@ fn new_ticket() -> Node {
                 .value_name("SCOPE_ID")
                 .required(true)
                 .allow_hyphen_values(true)
-                .value_parser(not_an_option(NEW_TICKET_OPTIONS, scope_id))
+                .value_parser(value(scope_id))
                 .help("The scope the ticket belongs to"),
         )
         .arg(
@@ -339,7 +350,7 @@ fn new_ticket() -> Node {
                 .value_name("TEXT")
                 .required(true)
                 .allow_hyphen_values(true)
-                .value_parser(not_an_option(NEW_TICKET_OPTIONS, text_line))
+                .value_parser(value(text_line))
                 .help("The goal of the ticket, on one line"),
         )
         .arg(
@@ -349,7 +360,7 @@ fn new_ticket() -> Node {
                 .required(true)
                 .action(ArgAction::Append)
                 .allow_hyphen_values(true)
-                .value_parser(not_an_option(NEW_TICKET_OPTIONS, text_line))
+                .value_parser(value(text_line))
                 .help("One condition for the ticket to be done. Repeat it for each condition"),
         )
         .arg(
@@ -358,7 +369,7 @@ fn new_ticket() -> Node {
                 .value_name("IDS")
                 .action(ArgAction::Append)
                 .allow_hyphen_values(true)
-                .value_parser(not_an_option(NEW_TICKET_OPTIONS, decision_ids))
+                .value_parser(value(decision_ids))
                 .help("Decisions the ticket applies, such as D-0009,D-0029. Can be repeated"),
         )
         .arg(
@@ -367,10 +378,10 @@ fn new_ticket() -> Node {
                 .value_name("IDS")
                 .action(ArgAction::Append)
                 .allow_hyphen_values(true)
-                .value_parser(not_an_option(NEW_TICKET_OPTIONS, ticket_ids))
+                .value_parser(value(ticket_ids))
                 .help("Tickets that come first, such as T-0008,T-0007. Can be repeated"),
         )
-        .arg(root(NEW_TICKET_OPTIONS))
+        .arg(root())
 }
 
 fn ticket_status() -> Node {
@@ -386,105 +397,131 @@ fn ticket_status() -> Node {
         )
         .arg(
             Arg::new(NEW_STATUS)
-                .value_name("STATUS")
+                .value_name(status_names())
                 .required(true)
                 .value_parser(ticket_status_word)
-                .help("The new status"),
+                .help(format!("The new status: {}", TicketStatus::choices())),
         )
         .arg(
             Arg::new(REASON)
                 .long(REASON)
                 .value_name("TEXT")
                 .allow_hyphen_values(true)
-                .value_parser(not_an_option(TICKET_STATUS_OPTIONS, text_line))
+                .value_parser(value(text_line))
                 .help("Why the ticket is abandoned, on one line. `abandoned` needs it"),
         )
-        .arg(root(TICKET_STATUS_OPTIONS))
+        .arg(root())
 }
 
 fn ui() -> Node {
     Node::new(UI)
         .about(UI_ABOUT)
-        .long_about(UI_LONG)
+        .long_about(ui_long())
         .arg(
             Arg::new(PORT)
                 .long(PORT)
                 .value_name("NUMBER")
                 .allow_hyphen_values(true)
-                .value_parser(not_an_option(UI_OPTIONS, port_number))
+                .value_parser(value(port_number))
                 .help(format!(
                     "The port to listen on, from 0 to 65535. Defaults to {}, and 0 asks the system for a free one",
                     soroe_ui::DEFAULT_PORT
                 )),
         )
-        .arg(root(UI_OPTIONS))
+        .arg(root())
 }
 
 fn hook() -> Node {
-    Node::new(HOOK)
-        .about(HOOK_ABOUT)
-        .long_about(HOOK_LONG)
-        .subcommand_required(true)
-        .arg_required_else_help(true)
-        .subcommand(
-            Node::new(INSTALL)
-                .about(INSTALL_ABOUT)
-                .subcommand_required(true)
-                .arg_required_else_help(true)
-                .subcommand(rooted(
-                    CLAUDE_CODE,
-                    INSTALL_CLAUDE_CODE_ABOUT,
-                    INSTALL_CLAUDE_CODE_LONG,
-                ))
-                .subcommand(rooted(GIT, INSTALL_GIT_ABOUT, INSTALL_GIT_LONG)),
-        )
-        .subcommand(
-            Node::new(UNINSTALL)
-                .about(UNINSTALL_ABOUT)
-                .long_about(UNINSTALL_LONG)
-                .subcommand_required(true)
-                .arg_required_else_help(true)
-                .subcommand(rooted(GIT, UNINSTALL_GIT_ABOUT, UNINSTALL_GIT_LONG)),
-        )
-        .subcommand(
-            Node::new(CLAUDE_CODE)
-                .about(CLAUDE_CODE_HOOK_ABOUT)
-                .long_about(CLAUDE_CODE_HOOK_LONG)
-                .arg(hook_words()),
-        )
-        .subcommand(
-            Node::new(GIT)
-                .about(GIT_HOOK_ABOUT)
-                .long_about(GIT_HOOK_LONG)
-                .arg(hook_words()),
-        )
+    choosing(
+        Node::new(HOOK)
+            .about(HOOK_ABOUT)
+            .long_about(HOOK_LONG)
+            .subcommand_required(true)
+            .arg_required_else_help(true)
+            .subcommand(choosing(
+                Node::new(INSTALL)
+                    .about(INSTALL_ABOUT)
+                    .long_about(INSTALL_LONG)
+                    .subcommand_required(true)
+                    .arg_required_else_help(true)
+                    .subcommand(rooted(
+                        CLAUDE_CODE,
+                        INSTALL_CLAUDE_CODE_ABOUT,
+                        INSTALL_CLAUDE_CODE_LONG,
+                    ))
+                    .subcommand(rooted(GIT, INSTALL_GIT_ABOUT, INSTALL_GIT_LONG)),
+            ))
+            .subcommand(choosing(
+                Node::new(UNINSTALL)
+                    .about(UNINSTALL_ABOUT)
+                    .long_about(UNINSTALL_LONG)
+                    .subcommand_required(true)
+                    .arg_required_else_help(true)
+                    .subcommand(rooted(GIT, UNINSTALL_GIT_ABOUT, UNINSTALL_GIT_LONG))
+                    .subcommand(
+                        Node::new(CLAUDE_CODE)
+                            .about(UNINSTALL_CLAUDE_CODE_ABOUT)
+                            .hide(true),
+                    ),
+            ))
+            .subcommand(
+                Node::new(CLAUDE_CODE)
+                    .about(CLAUDE_CODE_HOOK_ABOUT)
+                    .long_about(CLAUDE_CODE_HOOK_LONG),
+            )
+            .subcommand(
+                Node::new(GIT)
+                    .about(GIT_HOOK_ABOUT)
+                    .long_about(GIT_HOOK_LONG),
+            ),
+    )
 }
 
-fn hook_words() -> Arg {
-    Arg::new(WORDS)
-        .value_name("WORD")
-        .num_args(0..)
-        .allow_hyphen_values(true)
-        .trailing_var_arg(true)
-        .value_parser(word)
-        .help("What the caller passes. Ignored words are named on standard error")
+#[derive(Clone)]
+struct Value<T>(fn(&str) -> Result<T, String>);
+
+fn value<T>(parse: fn(&str) -> Result<T, String>) -> Value<T> {
+    Value(parse)
 }
 
-fn not_an_option<T: Send + Sync + Clone + 'static>(
-    options: &'static [&'static str],
-    parse: fn(&str) -> Result<T, String>,
-) -> impl Fn(&str) -> Result<T, String> + Clone + Send + Sync + 'static {
-    move |text: &str| {
-        if options.contains(&text) {
-            Err(format!("`{text}` is the name of an option, not a value"))
-        } else {
-            parse(text)
-        }
+fn option_names(node: &Node) -> Vec<String> {
+    node.get_arguments()
+        .filter(|argument| argument.get_id() != "help" && argument.get_id() != "version")
+        .filter_map(|argument| argument.get_long())
+        .map(|name| format!("--{name}"))
+        .collect()
+}
+
+impl<T: Send + Sync + Clone + 'static> TypedValueParser for Value<T> {
+    type Value = T;
+
+    fn parse_ref(
+        &self,
+        node: &Node,
+        argument: Option<&Arg>,
+        text: &OsStr,
+    ) -> Result<T, clap::Error> {
+        let options = option_names(node);
+        let parse = self.0;
+        let checked = move |word: &str| -> Result<T, String> {
+            if options.iter().any(|option| option == word) {
+                Err(format!("`{word}` is the name of an option, not a value"))
+            } else {
+                parse(word)
+            }
+        };
+        checked.parse_ref(node, argument, text)
     }
 }
 
-fn word(text: &str) -> Result<String, String> {
-    Ok(text.to_string())
+fn choosing(node: Node) -> Node {
+    let names: Vec<&str> = node
+        .get_subcommands()
+        .filter(|child| !child.is_hide_set())
+        .map(Node::get_name)
+        .collect();
+    let joined = names.join("|");
+    node.subcommand_value_name(joined)
 }
 
 fn directory(text: &str) -> Result<PathBuf, String> {
@@ -521,6 +558,14 @@ fn decision_id(text: &str) -> Result<DecisionId, String> {
 
 fn ticket_id(text: &str) -> Result<TicketId, String> {
     TicketId::try_from(text).map_err(|refusal| refusal.to_string())
+}
+
+fn status_names() -> String {
+    let names: Vec<String> = TicketStatus::IN_BOARD_ORDER
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    names.join("|")
 }
 
 fn ticket_status_word(text: &str) -> Result<TicketStatus, String> {
@@ -567,6 +612,72 @@ mod tests {
             nodes.extend(every_node(child));
         }
         nodes
+    }
+
+    fn every_path<'a>(node: &'a Node, prefix: &[String]) -> Vec<(Vec<String>, &'a Node)> {
+        let mut found = vec![(prefix.to_vec(), node)];
+        for child in node.get_subcommands() {
+            let mut path = prefix.to_vec();
+            path.push(child.get_name().to_string());
+            found.extend(every_path(child, &path));
+        }
+        found
+    }
+
+    #[test]
+    fn no_option_of_a_command_is_taken_as_the_value_of_another_option_of_it() {
+        let tree = command();
+        let mut tried = 0;
+        for (path, node) in every_path(&tree, &[]) {
+            let names = option_names(node);
+            let taking_a_value = node.get_arguments().filter(|argument| {
+                argument.get_long().is_some() && argument.get_action().takes_values()
+            });
+            for argument in taking_a_value {
+                let option = format!("--{}", argument.get_long().unwrap_or_default());
+                for name in &names {
+                    let mut line = vec![NAME.to_string()];
+                    line.extend(path.clone());
+                    line.extend([option.clone(), name.clone()]);
+                    let refused = command().try_get_matches_from(&line);
+                    let message = refused.err().map(|error| error.to_string());
+                    let expected = format!("`{name}` is the name of an option, not a value");
+                    assert!(
+                        message
+                            .as_deref()
+                            .is_some_and(|text| text.contains(&expected)),
+                        "{line:?}: {message:?}"
+                    );
+                    tried += 1;
+                }
+            }
+        }
+        assert!(tried > 40, "{tried}");
+    }
+
+    #[test]
+    fn the_commands_that_list_their_subcommands_name_them_in_their_usage() {
+        let tree = command();
+        for (path, node) in every_path(&tree, &[]) {
+            let visible: Vec<&str> = node
+                .get_subcommands()
+                .filter(|child| !child.is_hide_set())
+                .map(Node::get_name)
+                .collect();
+            if visible.is_empty() {
+                continue;
+            }
+            let mut line = vec![NAME.to_string()];
+            line.extend(path.clone());
+            line.push("no-such-command".to_string());
+            let error = command().try_get_matches_from(&line).err();
+            let message = error.map(|error| error.to_string()).unwrap_or_default();
+            assert!(
+                message.contains(&format!("<{}>", visible.join("|")))
+                    || message.contains(&format!("[{}]", visible.join("|"))),
+                "{line:?}: {message}"
+            );
+        }
     }
 
     #[test]
