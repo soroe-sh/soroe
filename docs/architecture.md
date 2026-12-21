@@ -184,7 +184,7 @@ The code follows domain-driven design first, then SOLID, then design patterns wh
 | --- | --- | --- |
 | Value object | `DecisionId`, `ScopeId`, `GateId`, `TicketId`, `Day`, `AtLeastOne`, `TextLine`, `StatusChange` | An id, a date or a list that must not be empty is checked once, when it is built, and cannot be wrong afterwards |
 | Aggregate | `Knowledge` | It owns every decision, scope, gate and ticket, refuses two items with the same identity, and decides whether a new ticket or a status change is allowed, and what a status change records |
-| Port and adapter | `KnowledgeSource` and `TicketWriter`, implemented by `KnowledgeFiles`, `Clock`, implemented by `SystemClock`, and `DescriptionSource`, implemented by `StandardInput` | The use cases do not know that knowledge lives in files or where today comes from. A test reads and writes in memory, and the journal can plug in later |
+| Port and adapter | `KnowledgeSource` and `TicketWriter`, implemented by `KnowledgeFiles`, `Clock`, implemented by `SystemClock`, `DescriptionSource`, implemented by `StandardInput`, and `RepositoryLayout`, implemented by `Checkouts` | The use cases do not know that knowledge lives in files or where today comes from. A test reads and writes in memory, and the journal can plug in later |
 | Strategy | The list of integrity rules, and the way each kind of file is read | A new rule or a new kind is added beside the others, without editing them |
 
 A broken rule leaves the domain as a violation, which names an item and one of its attributes. The application turns it into a finding with a file and a line, using the locations that the source recorded while reading.

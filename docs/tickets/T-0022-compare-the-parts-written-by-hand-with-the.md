@@ -11,7 +11,7 @@ decisions: [D-0020, D-0027]
 
 ## Goal
 
-Several parts were written by hand while the workspace took no third-party crate: the front matter reader, the reader of Markdown headings. D-0020 now prefers a library that does the job better. The adapters live in `soroe-core`, which takes no crate, so the place of the infrastructure is part of the question.
+Several parts were written by hand while the workspace took no third-party crate: the front matter reader and the reader of Markdown headings. D-0020 now prefers a library that does the job better. The adapters live in `soroe-core`, which takes no crate, so the place of the infrastructure is part of the question.
 
 ## Done when
 
