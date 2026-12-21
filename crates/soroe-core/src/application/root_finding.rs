@@ -8,14 +8,24 @@ pub trait RepositoryLayout {
 
     fn holds_knowledge(&self, directory: &Path) -> bool;
 
-    fn segments_below(&self, root: &Path, path: &Path) -> Option<Vec<String>>;
+    fn segments_below(&self, root: &Path, path: &Path) -> Result<Vec<String>, PathRefusal>;
+
+    fn kind_of(&self, path: &Path) -> PathKind;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathKind {
+    Missing,
+    NotADirectory,
+    Directory,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Surroundings {
     Checkout {
         top: PathBuf,
-        below_top: Vec<String>,
+        standpoint: Standpoint,
+        nested_knowledge: Option<PathBuf>,
     },
     GitDirectory(PathBuf),
     NoCheckout {
@@ -49,6 +59,13 @@ pub enum NoRoot {
         named: PathBuf,
         top: PathBuf,
     },
+    InsideAnotherRepository {
+        start: PathBuf,
+        inner: PathBuf,
+        top: PathBuf,
+    },
+    MissingRoot(PathBuf),
+    RootNotADirectory(PathBuf),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,9 +80,16 @@ pub fn find_root(
 ) -> Result<FoundRoot, NoRoot> {
     match request {
         RootRequest::FromHere(start) => match layout.surroundings(&start) {
-            Surroundings::Checkout { top, below_top } => Ok(FoundRoot {
+            Surroundings::Checkout {
+                top,
+                nested_knowledge: Some(inner),
+                ..
+            } => Err(NoRoot::InsideAnotherRepository { start, inner, top }),
+            Surroundings::Checkout {
+                top, standpoint, ..
+            } => Ok(FoundRoot {
                 directory: top,
-                standpoint: Standpoint::below_the_root(below_top),
+                standpoint,
             }),
             Surroundings::GitDirectory(git_directory) => Err(NoRoot::InGitDirectory {
                 start,
@@ -73,16 +97,20 @@ pub fn find_root(
             }),
             Surroundings::NoCheckout { knowledge } => Err(NoRoot::Outside { start, knowledge }),
         },
-        RootRequest::Named(named) => match layout.surroundings(&named) {
-            Surroundings::Checkout { top, below_top }
-                if !below_top.is_empty() && !layout.holds_knowledge(&named) =>
-            {
-                Err(NoRoot::BelowTheRoot { named, top })
-            }
-            _ => Ok(FoundRoot {
-                directory: named,
-                standpoint: Standpoint::at_the_root(),
-            }),
+        RootRequest::Named(named) => match layout.kind_of(&named) {
+            PathKind::Missing => Err(NoRoot::MissingRoot(named)),
+            PathKind::NotADirectory => Err(NoRoot::RootNotADirectory(named)),
+            PathKind::Directory => match layout.surroundings(&named) {
+                Surroundings::Checkout {
+                    top, standpoint, ..
+                } if !standpoint.is_the_root() && !layout.holds_knowledge(&named) => {
+                    Err(NoRoot::BelowTheRoot { named, top })
+                }
+                _ => Ok(FoundRoot {
+                    directory: named,
+                    standpoint: Standpoint::at_the_root(),
+                }),
+            },
         },
     }
 }
@@ -99,7 +127,6 @@ pub fn paths_given(
             let read = if path.is_absolute() {
                 layout
                     .segments_below(&root.directory, path)
-                    .ok_or(PathRefusal::OutsideTheRepository)
                     .and_then(|segments| Standpoint::below_the_root(segments).path_to("."))
             } else {
                 root.standpoint.path_to(text)
@@ -149,6 +176,42 @@ impl fmt::Display for NoRoot {
                 top.display(),
                 top.display()
             ),
+            Self::InsideAnotherRepository { start, inner, top } => {
+                if start == inner {
+                    write!(
+                        f,
+                        "{} holds knowledge files but no `.git`, and it is inside the git repository at {}, so soroe does not know which of the two to read or write. ",
+                        inner.display(),
+                        top.display()
+                    )?;
+                } else {
+                    write!(
+                        f,
+                        "{} is inside {}, which holds knowledge files but no `.git`, and inside the git repository at {}, so soroe does not know which of the two to read or write. ",
+                        start.display(),
+                        inner.display(),
+                        top.display()
+                    )?;
+                }
+                write!(
+                    f,
+                    "Name the one you mean: `--root {}` for {}, or `--root {}` for the repository at {}",
+                    inner.display(),
+                    inner.display(),
+                    top.display(),
+                    top.display()
+                )
+            }
+            Self::MissingRoot(named) => write!(
+                f,
+                "`--root` names {}, which does not exist. Name the root of a repository with `--root <dir>`",
+                named.display()
+            ),
+            Self::RootNotADirectory(named) => write!(
+                f,
+                "`--root` names {}, which is not a directory. Name the root of a repository with `--root <dir>`",
+                named.display()
+            ),
         }
     }
 }
@@ -173,12 +236,18 @@ mod tests {
     struct Layout {
         surroundings: BTreeMap<PathBuf, Surroundings>,
         knowledge: Vec<PathBuf>,
+        kinds: BTreeMap<PathBuf, PathKind>,
     }
 
     impl Layout {
         fn with(mut self, directory: &str, surroundings: Surroundings) -> Self {
             self.surroundings
                 .insert(PathBuf::from(directory), surroundings);
+            self
+        }
+
+        fn being(mut self, path: &str, kind: PathKind) -> Self {
+            self.kinds.insert(PathBuf::from(path), kind);
             self
         }
 
@@ -200,22 +269,26 @@ mod tests {
             self.knowledge.iter().any(|known| known == directory)
         }
 
-        fn segments_below(&self, root: &Path, path: &Path) -> Option<Vec<String>> {
-            path.strip_prefix(root).ok().map(|rest| {
-                rest.iter()
-                    .map(|segment| segment.to_string_lossy().into_owned())
-                    .collect()
-            })
+        fn segments_below(&self, root: &Path, path: &Path) -> Result<Vec<String>, PathRefusal> {
+            path.strip_prefix(root)
+                .map_err(|_| PathRefusal::OutsideTheRepository)
+                .map(|rest| {
+                    rest.iter()
+                        .map(|segment| segment.to_string_lossy().into_owned())
+                        .collect()
+                })
+        }
+
+        fn kind_of(&self, path: &Path) -> PathKind {
+            self.kinds.get(path).copied().unwrap_or(PathKind::Directory)
         }
     }
 
     fn checkout(top: &str, below_top: &[&str]) -> Surroundings {
         Surroundings::Checkout {
             top: PathBuf::from(top),
-            below_top: below_top
-                .iter()
-                .map(|segment| segment.to_string())
-                .collect(),
+            standpoint: Standpoint::below_the_root(texts(below_top)),
+            nested_knowledge: None,
         }
     }
 
@@ -310,6 +383,73 @@ mod tests {
         assert_eq!(
             refused.to_string(),
             "`--root` names /repo/crates, a directory inside the repository at /repo, not its root. Name the root with `--root /repo`, or leave `--root` out and soroe finds it from the current directory"
+        );
+    }
+
+    fn find_root_from_the_folder() -> String {
+        let layout = Layout::default().with(
+            "/outer/vendor/proj",
+            Surroundings::Checkout {
+                top: PathBuf::from("/outer"),
+                standpoint: Standpoint::below_the_root(texts(&["vendor", "proj"])),
+                nested_knowledge: Some(PathBuf::from("/outer/vendor/proj")),
+            },
+        );
+        find_root(
+            &layout,
+            RootRequest::FromHere(PathBuf::from("/outer/vendor/proj")),
+        )
+        .unwrap_err()
+        .to_string()
+    }
+
+    #[test]
+    fn a_directory_with_knowledge_but_no_git_inside_a_checkout_is_refused_naming_both() {
+        let layout = Layout::default().with(
+            "/outer/vendor/proj/src",
+            Surroundings::Checkout {
+                top: PathBuf::from("/outer"),
+                standpoint: Standpoint::below_the_root(texts(&["vendor", "proj", "src"])),
+                nested_knowledge: Some(PathBuf::from("/outer/vendor/proj")),
+            },
+        );
+        let refused = find_root(
+            &layout,
+            RootRequest::FromHere(PathBuf::from("/outer/vendor/proj/src")),
+        )
+        .unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "/outer/vendor/proj/src is inside /outer/vendor/proj, which holds knowledge files but no `.git`, and inside the git repository at /outer, so soroe does not know which of the two to read or write. Name the one you mean: `--root /outer/vendor/proj` for /outer/vendor/proj, or `--root /outer` for the repository at /outer"
+        );
+        let at_the_folder = find_root_from_the_folder();
+        assert_eq!(
+            at_the_folder,
+            "/outer/vendor/proj holds knowledge files but no `.git`, and it is inside the git repository at /outer, so soroe does not know which of the two to read or write. Name the one you mean: `--root /outer/vendor/proj` for /outer/vendor/proj, or `--root /outer` for the repository at /outer"
+        );
+    }
+
+    #[test]
+    fn a_named_root_that_is_missing_or_not_a_directory_is_refused_before_anything_else() {
+        let layout = Layout::default()
+            .with("/repo/Cargo.toml", checkout("/repo", &["Cargo.toml"]))
+            .with("/repo/missing", checkout("/repo", &["missing"]))
+            .being("/repo/Cargo.toml", PathKind::NotADirectory)
+            .being("/repo/missing", PathKind::Missing);
+        assert_eq!(
+            find_root(
+                &layout,
+                RootRequest::Named(PathBuf::from("/repo/Cargo.toml"))
+            )
+            .unwrap_err()
+            .to_string(),
+            "`--root` names /repo/Cargo.toml, which is not a directory. Name the root of a repository with `--root <dir>`"
+        );
+        assert_eq!(
+            find_root(&layout, RootRequest::Named(PathBuf::from("/repo/missing")))
+                .unwrap_err()
+                .to_string(),
+            "`--root` names /repo/missing, which does not exist. Name the root of a repository with `--root <dir>`"
         );
     }
 

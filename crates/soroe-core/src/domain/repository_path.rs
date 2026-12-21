@@ -14,10 +14,14 @@ pub enum PathRefusal {
     Backslash,
     LeavesTheRepository,
     OutsideTheRepository,
+    NotUtf8,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Standpoint(Vec<String>);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standpoint {
+    Below(Vec<String>),
+    NotUtf8,
+}
 
 impl RepositoryPath {
     pub fn parse(text: &str) -> Result<Self, PathRefusal> {
@@ -54,22 +58,28 @@ impl RepositoryPath {
 
 impl Standpoint {
     pub fn at_the_root() -> Self {
-        Self::default()
+        Self::Below(Vec::new())
     }
 
     pub fn below_the_root(segments: Vec<String>) -> Self {
-        Self(segments)
+        Self::Below(segments)
     }
 
     pub fn is_the_root(&self) -> bool {
-        self.0.is_empty()
+        matches!(self, Self::Below(segments) if segments.is_empty())
     }
 
     pub fn path_to(&self, text: &str) -> Result<RepositoryPath, PathRefusal> {
         if text.starts_with(SEPARATOR) {
             return Err(PathRefusal::Absolute);
         }
-        let mut joined = self.0.clone();
+        if text.is_empty() {
+            return Err(PathRefusal::NamesNothing);
+        }
+        let Self::Below(segments) = self else {
+            return Err(PathRefusal::NotUtf8);
+        };
+        let mut joined = segments.clone();
         joined.push(text.to_string());
         RepositoryPath::parse(&joined.join("/"))
     }
@@ -89,6 +99,9 @@ impl fmt::Display for PathRefusal {
             Self::Backslash => "it holds `\\`: separate the segments of a path with `/`",
             Self::LeavesTheRepository => "it leaves the repository through `..`",
             Self::OutsideTheRepository => "it is outside the repository",
+            Self::NotUtf8 => {
+                "a name on its way, in the path or in the directory soroe runs in, is not UTF-8, and soroe reads paths as UTF-8"
+            }
         })
     }
 }
@@ -173,6 +186,29 @@ mod tests {
             seen_from(&["crates"], "a\\b.rs"),
             Err(PathRefusal::Backslash)
         );
+    }
+
+    #[test]
+    fn an_empty_path_names_nothing_from_any_standpoint() {
+        assert_eq!(seen_from(&[], ""), Err(PathRefusal::NamesNothing));
+        assert_eq!(seen_from(&["crates"], ""), Err(PathRefusal::NamesNothing));
+    }
+
+    #[test]
+    fn a_standpoint_that_is_not_utf8_reads_no_relative_path() {
+        assert_eq!(
+            Standpoint::NotUtf8.path_to("x.rs"),
+            Err(PathRefusal::NotUtf8)
+        );
+        assert_eq!(
+            Standpoint::NotUtf8.path_to(""),
+            Err(PathRefusal::NamesNothing)
+        );
+        assert_eq!(
+            Standpoint::NotUtf8.path_to("/x.rs"),
+            Err(PathRefusal::Absolute)
+        );
+        assert!(!Standpoint::NotUtf8.is_the_root());
     }
 
     #[test]

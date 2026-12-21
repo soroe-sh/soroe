@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use soroe_core::application::{
     FoundRoot, NoRoot, RepositoryLayout, RootRequest, Surroundings, find_root,
 };
-use soroe_core::domain::Standpoint;
+use soroe_core::domain::{PathRefusal, Standpoint};
 use soroe_core::infrastructure::Checkouts;
 
 struct Scratch {
@@ -63,14 +63,16 @@ fn the_nearest_working_tree_above_holds_the_directory() {
         scratch.surroundings("repo/crates/core/src"),
         Surroundings::Checkout {
             top: scratch.path("repo"),
-            below_top: segments(&["crates", "core", "src"]),
+            standpoint: Standpoint::below_the_root(segments(&["crates", "core", "src"])),
+            nested_knowledge: None,
         }
     );
     assert_eq!(
         scratch.surroundings("repo"),
         Surroundings::Checkout {
             top: scratch.path("repo"),
-            below_top: Vec::new(),
+            standpoint: Standpoint::at_the_root(),
+            nested_knowledge: None,
         }
     );
 }
@@ -84,7 +86,8 @@ fn a_worktree_or_a_submodule_marked_by_a_git_file_is_a_working_tree() {
         scratch.surroundings("tree/src"),
         Surroundings::Checkout {
             top: scratch.path("tree"),
-            below_top: segments(&["src"]),
+            standpoint: Standpoint::below_the_root(segments(&["src"])),
+            nested_knowledge: None,
         }
     );
 }
@@ -100,7 +103,8 @@ fn a_nested_working_tree_stops_the_walk_even_without_knowledge() {
         scratch.surroundings("repo/vendor/other/src"),
         Surroundings::Checkout {
             top: scratch.path("repo/vendor/other"),
-            below_top: segments(&["src"]),
+            standpoint: Standpoint::below_the_root(segments(&["src"])),
+            nested_knowledge: None,
         }
     );
 }
@@ -150,7 +154,8 @@ fn the_walk_stops_below_a_ceiling_and_names_the_knowledge_it_met() {
         bounded.surroundings(&scratch.path("above/below")),
         Surroundings::Checkout {
             top: scratch.path("above"),
-            below_top: segments(&["below"]),
+            standpoint: Standpoint::below_the_root(segments(&["below"])),
+            nested_knowledge: None,
         }
     );
 }
@@ -177,7 +182,8 @@ fn a_named_directory_is_walked_from_where_it_really_is() {
         scratch.layout().surroundings(&through_parents),
         Surroundings::Checkout {
             top: scratch.path("repo"),
-            below_top: Vec::new(),
+            standpoint: Standpoint::at_the_root(),
+            nested_knowledge: None,
         }
     );
     assert_eq!(
@@ -210,13 +216,16 @@ fn a_path_below_the_root_is_split_into_segments() {
     let layout = scratch.layout();
     assert_eq!(
         layout.segments_below(&root, &root.join("docs/README.md")),
-        Some(segments(&["docs", "README.md"]))
+        Ok(segments(&["docs", "README.md"]))
     );
     assert_eq!(
         layout.segments_below(&root, &root.join("a/../../x")),
-        Some(segments(&["a", "..", "..", "x"]))
+        Ok(segments(&["a", "..", "..", "x"]))
     );
-    assert_eq!(layout.segments_below(&root, &scratch.path("other/x")), None);
+    assert_eq!(
+        layout.segments_below(&root, &scratch.path("other/x")),
+        Err(PathRefusal::OutsideTheRepository)
+    );
 }
 
 #[cfg(unix)]
@@ -230,6 +239,106 @@ fn a_path_through_a_link_to_the_root_is_below_the_root() {
         scratch
             .layout()
             .segments_below(&root, &scratch.path("alias/docs/README.md")),
-        Some(segments(&["docs", "README.md"]))
+        Ok(segments(&["docs", "README.md"]))
+    );
+}
+
+#[test]
+fn knowledge_without_a_git_entry_below_the_top_of_a_checkout_is_remembered() {
+    let scratch = Scratch::new("vendored");
+    scratch.make("outer/.git");
+    scratch.make("outer/docs/decisions");
+    scratch.make("outer/vendor/proj/docs/scopes");
+    scratch.make("outer/vendor/proj/src");
+    assert_eq!(
+        scratch.surroundings("outer/vendor/proj/src"),
+        Surroundings::Checkout {
+            top: scratch.path("outer"),
+            standpoint: Standpoint::below_the_root(segments(&["vendor", "proj", "src"])),
+            nested_knowledge: Some(scratch.path("outer/vendor/proj")),
+        }
+    );
+    assert_eq!(
+        scratch.surroundings("outer"),
+        Surroundings::Checkout {
+            top: scratch.path("outer"),
+            standpoint: Standpoint::at_the_root(),
+            nested_knowledge: None,
+        }
+    );
+    let refused = find_root(
+        &scratch.layout(),
+        RootRequest::FromHere(scratch.path("outer/vendor/proj/src")),
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused,
+        NoRoot::InsideAnotherRepository {
+            start: scratch.path("outer/vendor/proj/src"),
+            inner: scratch.path("outer/vendor/proj"),
+            top: scratch.path("outer"),
+        }
+    );
+    for named in ["outer", "outer/vendor/proj"] {
+        assert!(
+            find_root(&scratch.layout(), RootRequest::Named(scratch.path(named))).is_ok(),
+            "{named}"
+        );
+    }
+}
+
+#[test]
+fn a_named_root_that_is_missing_or_a_file_is_refused_with_its_own_message() {
+    let scratch = Scratch::new("named-kinds");
+    scratch.make("repo/.git");
+    fs::write(scratch.path("repo/Cargo.toml"), "").unwrap();
+    assert_eq!(
+        find_root(
+            &scratch.layout(),
+            RootRequest::Named(scratch.path("repo/Cargo.toml"))
+        ),
+        Err(NoRoot::RootNotADirectory(scratch.path("repo/Cargo.toml")))
+    );
+    assert_eq!(
+        find_root(
+            &scratch.layout(),
+            RootRequest::Named(scratch.path("repo/missing"))
+        ),
+        Err(NoRoot::MissingRoot(scratch.path("repo/missing")))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_directory_whose_name_is_not_utf8_has_a_standpoint_that_reads_no_relative_path() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let scratch = Scratch::new("not-utf8");
+    scratch.make("repo/.git");
+    let odd = scratch.path("repo").join(OsStr::from_bytes(b"\xff"));
+    fs::create_dir_all(&odd).unwrap();
+    assert_eq!(
+        scratch.layout().surroundings(&odd),
+        Surroundings::Checkout {
+            top: scratch.path("repo"),
+            standpoint: Standpoint::NotUtf8,
+            nested_knowledge: None,
+        }
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_absolute_path_with_a_name_that_is_not_utf8_is_refused_as_such() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let scratch = Scratch::new("not-utf8-absolute");
+    let root = scratch.make("repo");
+    let odd = root.join(OsStr::from_bytes(b"\xff")).join("x.rs");
+    assert_eq!(
+        scratch.layout().segments_below(&root, &odd),
+        Err(PathRefusal::NotUtf8)
     );
 }

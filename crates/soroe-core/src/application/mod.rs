@@ -33,8 +33,8 @@ pub use git_hook::{
 };
 pub use intent_record::{DescriptionSource, check_intent_record};
 pub use root_finding::{
-    FoundRoot, NoRoot, PathNotInRepository, RepositoryLayout, RootRequest, Surroundings, find_root,
-    paths_given,
+    FoundRoot, NoRoot, PathKind, PathNotInRepository, RepositoryLayout, RootRequest, Surroundings,
+    find_root, paths_given,
 };
 pub use ticket_writing::{
     Clock, Created, ExclusiveSession, StatusRecorded, TicketNotWritten, TicketStore, WriteFailure,

@@ -3,8 +3,10 @@ use std::path::{self, Component, Path, PathBuf};
 
 use super::KnowledgeFiles;
 use super::existing_path::resolved;
-use crate::application::{Located, RepositoryLayout, RepositoryRoot, Surroundings, Workspace};
-use crate::domain::RepositoryPath;
+use crate::application::{
+    Located, PathKind, RepositoryLayout, RepositoryRoot, Surroundings, Workspace,
+};
+use crate::domain::{PathRefusal, RepositoryPath, Standpoint};
 
 const GIT: &str = ".git";
 const KNOWLEDGE_DIRECTORIES: [&str; 2] = ["docs/decisions", "docs/scopes"];
@@ -46,7 +48,9 @@ impl Checkouts {
             if directory.join(GIT).exists() {
                 return Surroundings::Checkout {
                     top: directory.to_path_buf(),
-                    below_top: segments(start.strip_prefix(directory).unwrap_or(start)),
+                    standpoint: segments(start.strip_prefix(directory).unwrap_or(start))
+                        .map_or(Standpoint::NotUtf8, Standpoint::below_the_root),
+                    nested_knowledge: knowledge,
                 };
             }
             if is_git_directory(directory) {
@@ -73,12 +77,12 @@ fn is_git_directory(directory: &Path) -> bool {
             .all(|folder| directory.join(folder).is_dir())
 }
 
-fn segments(relative: &Path) -> Vec<String> {
+fn segments(relative: &Path) -> Option<Vec<String>> {
     relative
         .components()
         .filter_map(|component| match component {
-            Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
-            Component::ParentDir => Some("..".to_string()),
+            Component::Normal(name) => Some(name.to_str().map(str::to_string)),
+            Component::ParentDir => Some(Some("..".to_string())),
             Component::CurDir | Component::RootDir | Component::Prefix(_) => None,
         })
         .collect()
@@ -102,14 +106,27 @@ impl RepositoryLayout for Checkouts {
         holds_knowledge(directory)
     }
 
-    fn segments_below(&self, root: &Path, path: &Path) -> Option<Vec<String>> {
-        if let Ok(relative) = path.strip_prefix(root) {
-            return Some(segments(relative));
+    fn segments_below(&self, root: &Path, path: &Path) -> Result<Vec<String>, PathRefusal> {
+        let resolved_path;
+        let relative = match path.strip_prefix(root) {
+            Ok(relative) => relative,
+            Err(_) => {
+                resolved_path = resolved(path);
+                resolved_path
+                    .strip_prefix(resolved(root))
+                    .map_err(|_| PathRefusal::OutsideTheRepository)?
+            }
+        };
+        segments(relative).ok_or(PathRefusal::NotUtf8)
+    }
+
+    fn kind_of(&self, path: &Path) -> PathKind {
+        match fs::metadata(path) {
+            Ok(metadata) if metadata.is_dir() => PathKind::Directory,
+            Ok(_) => PathKind::NotADirectory,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => PathKind::Missing,
+            Err(_) => PathKind::Directory,
         }
-        resolved(path)
-            .strip_prefix(resolved(root))
-            .ok()
-            .map(segments)
     }
 }
 
@@ -121,7 +138,12 @@ impl Workspace for Checkouts {
         if !file.is_absolute() {
             return None;
         }
-        let Surroundings::Checkout { top: root, .. } = self.walk_from(file.parent()?) else {
+        let Surroundings::Checkout {
+            top: root,
+            nested_knowledge: None,
+            ..
+        } = self.walk_from(file.parent()?)
+        else {
             return None;
         };
         if !holds_knowledge(&root) {
@@ -211,6 +233,27 @@ mod tests {
         scratch.make("repo/docs/decisions");
         scratch.make("repo/vendor/other/.git");
         assert_eq!(located(&scratch.path("repo/vendor/other/src/a.rs")), None);
+    }
+
+    #[test]
+    fn a_file_in_a_folder_with_knowledge_but_no_git_inside_a_checkout_is_not_located() {
+        let scratch = Scratch::new("vendored");
+        scratch.make("outer/.git");
+        scratch.make("outer/docs/decisions");
+        scratch.make("outer/vendor/proj/docs/scopes");
+        assert_eq!(located(&scratch.path("outer/vendor/proj/src/a.rs")), None);
+        assert_eq!(
+            located(&scratch.path("outer/vendor/proj/docs/scopes/S-1.md")),
+            None
+        );
+        assert_eq!(
+            located(&scratch.path("outer/vendor/plain/a.rs")),
+            Some("vendor/plain/a.rs".to_string())
+        );
+        assert_eq!(
+            located(&scratch.path("outer/docs/decisions/D-0001-a.md")),
+            Some("docs/decisions/D-0001-a.md".to_string())
+        );
     }
 
     #[test]
