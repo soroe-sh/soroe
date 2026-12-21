@@ -7,6 +7,7 @@ use super::ticket_text::{body_text, file_stem_of, text_of, with_status};
 use super::{KnowledgeFiles, MARKDOWN_SUFFIX};
 use crate::application::{TicketWriter, WriteFailure};
 use crate::domain::{NewTicket, StatusEdit, Ticket, TicketId};
+use crate::infrastructure::replace_whole_file;
 
 impl TicketWriter for KnowledgeFiles {
     fn create(&self, ticket: &NewTicket) -> Result<PathBuf, WriteFailure> {
@@ -31,7 +32,7 @@ impl TicketWriter for KnowledgeFiles {
             WriteFailure::Unavailable(format!("cannot change {}: {problem}", path.display()))
         })?;
         if changed != text {
-            fs::write(&absolute, changed).map_err(|error| cannot_write(&path, &error))?;
+            replace_whole_file(&absolute, &changed).map_err(|error| cannot_write(&path, &error))?;
         }
         Ok(path)
     }
@@ -46,8 +47,10 @@ impl KnowledgeFiles {
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(absolute)?;
-        file.write_all(text.as_bytes())
+            .open(&absolute)?;
+        file.write_all(text.as_bytes()).inspect_err(|_| {
+            let _ = fs::remove_file(&absolute);
+        })
     }
 
     fn file_of(&self, ticket: &TicketId) -> io::Result<PathBuf> {
@@ -190,6 +193,41 @@ mod tests {
             ticket.map(|ticket| ticket.status),
             Some(TicketStatus::Abandoned)
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_status_change_replaces_the_file_whole_and_keeps_its_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = Scratch::new("whole");
+        let files = scratch.files();
+        let path = scratch
+            .0
+            .join(files.create(&new_ticket(1, "Write tickets")).unwrap());
+        let opened_before = fs::File::open(&path).unwrap();
+        let before = fs::read_to_string(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        let done = StatusEdit {
+            status: TicketStatus::Done,
+            reason_to_add: None,
+        };
+
+        files
+            .change_status(&TicketId::numbered(1).unwrap(), &done)
+            .unwrap();
+
+        assert_eq!(
+            std::io::read_to_string(opened_before).unwrap(),
+            before,
+            "the old file was written over in place"
+        );
+        assert_ne!(fs::read_to_string(&path).unwrap(), before);
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
     }
 
     #[test]

@@ -69,7 +69,7 @@ replaces: [D-0007]
 
 A link between two items is declared on one side only, so that it cannot contradict itself: a gate lists the decisions it `enforces`, a decision lists the ones it `replaces`, a scope names the one it `inherits` from.
 
-The knowledge directories and the tickets directory hold those files and nothing else, not even a `README.md`. Their documentation is this file.
+The knowledge directories and the tickets directory hold those files and nothing else, not even a `README.md`. A file whose name starts with a dot, such as `.DS_Store` or `.gitkeep`, is not read and is no problem. Their documentation is this file.
 
 ### Decisions
 
@@ -91,7 +91,7 @@ The body has three sections: `## Decision`, `## Why` and `## Check`. The last on
 | --- | --- |
 | `proposed` | Applied for now, waiting for an owner of the scope to rule. Anyone, person or agent, may propose |
 | `accepted` | An owner of the scope validated it |
-| `replaced` | A later accepted decision lists it under `replaces`, because its subject was split or merged. The file stays, so that its id still leads somewhere |
+| `replaced` | A later decision lists it under `replaces`, and is accepted or was itself replaced by one that leads to an accepted decision, because its subject was split or merged. The file stays, so that its id still leads somewhere |
 | `rejected` | Ruled out, and no other decision covers its subject. The file stays, so that nobody proposes it again without new facts |
 
 ### Scopes
