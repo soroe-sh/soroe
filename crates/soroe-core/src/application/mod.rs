@@ -38,8 +38,9 @@ pub use root_finding::{
     find_root, paths_given,
 };
 pub use set_up::{
-    Creation, Done, HarnessHook, PlannedSetUp, Programs, Remotes, RepositoryToSetUp, SetUpDone,
-    SetUpFailure, SetUpNotPossible, StepDone, TreeUnavailable, WorkingTree,
+    Creation, Done, FilesOfTheTeam, HarnessHook, PlannedSetUp, Programs, Remotes,
+    RepositoryToSetUp, SetUpDone, SetUpFailure, SetUpNotPossible, SparseCheckout, StepDone,
+    TreeUnavailable, WorkingTree,
 };
 pub use ticket_writing::{
     Clock, Created, ExclusiveSession, StatusRecorded, TicketNotWritten, TicketStore, WriteFailure,

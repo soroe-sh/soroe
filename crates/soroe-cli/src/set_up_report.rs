@@ -7,7 +7,7 @@ use soroe_core::application::{
 use soroe_core::domain::{
     AGENTS_FILE, ForgeOfOrigin, GIT_HOOK_WITHOUT_SOROE, Harness, HookPlan, HookRefusal, Item,
     KNOWLEDGE_FOLDERS, LeftOut, Outcome as Planned, SET_ASIDE_HOOK, SOROE_INSTALL, SetUpRefusal,
-    UNTIL_A_RELEASE,
+    UNTIL_A_RELEASE, soroe_install_at,
 };
 use soroe_hooks::claude_code::{CLAUDE_CODE_HOOK_WITHOUT_SOROE, PROJECT_FOLDER, SETTINGS_FILE};
 
@@ -101,6 +101,11 @@ pub fn not_possible(
             } else {
                 format!("{link} is a symbolic link on the way to {path}")
             }
+        ),
+        SetUpNotPossible::Refused(SetUpRefusal::NotCheckedOut(path)) => format!(
+            "{path} is committed, but this sparse checkout leaves it out, so soroe init cannot see what it holds and could write over it. Nothing was written. Check it out, for instance with `git sparse-checkout add {}`, and run `soroe init` again",
+            path.rsplit_once('/')
+                .map_or(format!("/{path}"), |(folder, _)| folder.to_string())
         ),
         SetUpNotPossible::Knowledge(error) => format!("{error}. Nothing was written"),
         SetUpNotPossible::Git(error) => format!(
@@ -197,9 +202,22 @@ fn report(root: &Path, planned: &PlannedSetUp, lines: &[(Item, Line)], mode: Mod
             "Git keeps no empty folder, so a clone has only the folders that hold a file. soroe reads an absent docs/decisions, docs/gates or docs/tickets as empty wherever docs/scopes holds a scope.".to_string(),
         );
     }
-    if written(&Item::Workflow) {
+    if let (true, Some(commit)) = (written(&Item::Workflow), &planned.plan.installed_commit) {
         notes.push(format!(
-            "On each run, the workflow installs soroe with `{SOROE_INSTALL}` in the temporary folder of the runner, so that it builds soroe from its source with the Rust toolchain that soroe pins, which takes a few minutes. {UNTIL_A_RELEASE}"
+            "On each run, the workflow installs soroe at the commit {commit}, the one this soroe was built from, with `{}` in the temporary folder of the runner, so that it builds soroe from its source with the Rust toolchain that soroe pins, which takes a few minutes. It stays on that commit until you change it in the workflow, and the install fails if the repository of soroe does not hold that commit.",
+            soroe_install_at(commit)
+        ));
+    }
+    if let Some(kept) = &planned.plan.template_the_workflow_refuses {
+        let lacks: Vec<String> = kept
+            .lacks
+            .iter()
+            .map(|section| format!("`{section}`"))
+            .collect();
+        notes.push(format!(
+            "The step `intent-record` of the workflow refuses a pull request written from {} as it is: it lacks {}. Add each as a `##` heading, or remove that step.",
+            kept.path,
+            lacks.join(", ")
         ));
     }
     if present(&Item::GitHook) {
@@ -340,6 +358,12 @@ fn reason(item: Item, left_out: &LeftOut, hooks: &HooksDirectory) -> String {
     match left_out {
         LeftOut::AnotherScopeIsThere => {
             "docs/scopes already holds a scope, so the repository needs no first one".to_string()
+        }
+        LeftOut::AnotherTemplateIsThere(path) => format!(
+            "{path} is there, and GitHub already reads it as the pull request template"
+        ),
+        LeftOut::NoCommitToInstall => {
+            "this soroe was not built in a clone of its repository, so it cannot name the commit that the workflow would install: install soroe as its README says and run `soroe init` again".to_string()
         }
         LeftOut::NoOrigin => {
             "there is no `origin` remote, so soroe cannot tell the forge: pass `--forge github` if the repository is on GitHub".to_string()

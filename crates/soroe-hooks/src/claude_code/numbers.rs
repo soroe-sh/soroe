@@ -57,6 +57,9 @@ impl Scanner<'_> {
                 b'"' => {
                     let name = self.string();
                     self.skip_whitespace();
+                    if self.bytes.get(self.at) != Some(&b':') {
+                        return None;
+                    }
                     self.at += 1;
                     let child = if key.is_empty() {
                         name
@@ -175,6 +178,20 @@ mod tests {
             decimal("1.2345678901234568e+29"),
             Some((false, "12345678901234568".to_string(), 13))
         );
+    }
+
+    #[test]
+    fn a_text_that_is_not_json_is_left_to_the_parser_and_never_panics() {
+        for text in [
+            "{\"hooks\"\u{ff1a} {}}",
+            "{\"a\"\u{e9}1e400}",
+            "{\"a\" 1e400}",
+            "{\"a\\\u{e9}",
+            "[\u{e9}",
+        ] {
+            let _ = first_that_would_change(text);
+        }
+        assert_eq!(first_that_would_change("{\"hooks\"\u{ff1a} {}}"), None);
     }
 
     #[test]

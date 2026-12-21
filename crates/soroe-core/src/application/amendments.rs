@@ -12,6 +12,7 @@ const LINE_OF_THE_PROOF: &str = "proven";
 pub struct KnowledgeAtRevision {
     pub knowledge: RecordedKnowledge,
     pub locations: Locations,
+    pub not_compared: Vec<String>,
 }
 
 pub trait KnowledgeHistory {
@@ -28,6 +29,7 @@ pub struct Revisions {
 pub struct AmendmentReview {
     pub amended: Vec<DecisionId>,
     pub refused: Vec<Finding>,
+    pub not_compared: Vec<String>,
 }
 
 impl AmendmentReview {
@@ -52,7 +54,10 @@ pub fn review_amendments(
         base: &base.knowledge,
         head: &head,
     };
-    let mut review = AmendmentReview::default();
+    let mut review = AmendmentReview {
+        not_compared: [main.not_compared, base.not_compared].concat(),
+        ..AmendmentReview::default()
+    };
     for removed in change.removed_from_main() {
         review.refused.push(finding_on(
             &main.locations,
