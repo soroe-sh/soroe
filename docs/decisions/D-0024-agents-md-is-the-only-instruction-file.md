@@ -15,7 +15,7 @@ Instructions for agents live in `AGENTS.md` and nowhere else. The repository hol
 
 ## Why
 
-`AGENTS.md` is the standard that harnesses share, and Claude Code reads it when a project has no `CLAUDE.md`. A second file, even a link, is one more thing that can drift or break. D-0018 proposed a link and was rejected for that reason.
+`AGENTS.md` is the standard that harnesses share, and Claude Code reads it when a project has no `CLAUDE.md`. A second file, even a link, is one more thing that can drift or break. A `CLAUDE.md` that links to `AGENTS.md` was considered and ruled out for that reason.
 
 This relies on a Claude Code recent enough to read `AGENTS.md`. An older one loads no instructions here, and nothing in this repository can detect that.
 
