@@ -11,6 +11,7 @@ use crate::application::{
     WriteFailure,
 };
 use crate::domain::{NewTicket, StatusEdit, Ticket, TicketId};
+use crate::infrastructure::replace_whole_file;
 
 pub struct TicketsHeld<'a> {
     files: &'a KnowledgeFiles,
@@ -77,7 +78,7 @@ impl ExclusiveSession for TicketsHeld<'_> {
             WriteFailure::Unavailable(format!("cannot change {}: {problem}", path.display()))
         })?;
         if changed != text {
-            fs::write(&absolute, changed).map_err(|error| cannot_write(&path, &error))?;
+            replace_whole_file(&absolute, &changed).map_err(|error| cannot_write(&path, &error))?;
         }
         Ok(path)
     }
@@ -94,11 +95,14 @@ impl TicketsHeld<'_> {
 
 impl KnowledgeFiles {
     fn write_new(&self, path: &Path, text: &str) -> io::Result<()> {
+        let absolute = self.root.join(path);
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(self.root.join(path))?;
-        file.write_all(text.as_bytes())
+            .open(&absolute)?;
+        file.write_all(text.as_bytes()).inspect_err(|_| {
+            let _ = fs::remove_file(&absolute);
+        })
     }
 
     fn file_of(&self, ticket: &TicketId) -> io::Result<PathBuf> {
@@ -408,6 +412,35 @@ mod tests {
                 .unwrap()
                 .contains("status: done\n")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_status_change_replaces_the_file_whole_and_keeps_its_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = Scratch::new("whole");
+        let files = scratch.files();
+        let path = scratch
+            .0
+            .join(create(&files, &new_ticket(1, "Write tickets")).unwrap());
+        let opened_before = fs::File::open(&path).unwrap();
+        let before = fs::read_to_string(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+
+        change(&files, 1, &done()).unwrap();
+
+        assert_eq!(
+            std::io::read_to_string(opened_before).unwrap(),
+            before,
+            "the old file was written over in place"
+        );
+        assert_ne!(fs::read_to_string(&path).unwrap(), before);
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
     }
 
     #[test]

@@ -6,11 +6,11 @@ use std::time::Duration;
 
 use super::bounded_lock::lock_within;
 use crate::application::{HeldRecord, MemoryUnavailable, RepositoryRoot, SessionMemory};
-use crate::domain::{DecisionId, DeliveryRecord, Recipient};
+use crate::domain::{DeliveryRecord, GivenDecision, Recipient};
 
 const PATIENCE: Duration = Duration::from_secs(2);
 const BUSY: &str = "another hook of this session has held its record for more than 2 seconds";
-const HEADER: &str = "soroe delivered decisions, version 2";
+const HEADER: &str = "soroe delivered decisions, version 3";
 const REPOSITORY: &str = "repository: ";
 const PROBLEMS_REPORTED: &str = "problems reported";
 const SUFFIX: &str = ".delivered";
@@ -284,7 +284,7 @@ fn parse(text: &str, repository: &str) -> Option<DeliveryRecord> {
         if line == PROBLEMS_REPORTED {
             problems_reported = true;
         } else {
-            given.push(DecisionId::parse(line)?);
+            given.push(GivenDecision::parse(line)?);
         }
     }
     Some(DeliveryRecord::recalled(given, problems_reported))
@@ -296,8 +296,8 @@ fn written(record: &DeliveryRecord, repository: &str) -> String {
         text.push_str(PROBLEMS_REPORTED);
         text.push('\n');
     }
-    for id in record.given() {
-        text.push_str(id.as_str());
+    for given in record.given() {
+        text.push_str(&given.to_string());
         text.push('\n');
     }
     text
@@ -580,8 +580,8 @@ mod tests {
         RepositoryRoot::at(text)
     }
 
-    fn id(text: &str) -> DecisionId {
-        DecisionId::parse(text).unwrap()
+    fn id(text: &str) -> GivenDecision {
+        GivenDecision::parse(&format!("{text} 00000000000000ff")).unwrap()
     }
 
     fn names_in(directory: &Path) -> Vec<String> {
@@ -631,7 +631,7 @@ mod tests {
         let name = record_name(&main_agent("s1"), Path::new("/work/repo"));
         assert_eq!(
             fs::read_to_string(scratch.0.join("s1").join(name)).unwrap(),
-            "soroe delivered decisions, version 2\nrepository: /work/repo\nproblems reported\nD-0001\nD-0002\n"
+            "soroe delivered decisions, version 3\nrepository: /work/repo\nproblems reported\nD-0001 00000000000000ff\nD-0002 00000000000000ff\n"
         );
         assert_eq!(
             files
@@ -730,8 +730,10 @@ mod tests {
         for garbled in [
             "",
             "D-0001\n",
-            "soroe delivered decisions, version 2\nrepository: /r\nD-00\n",
-            "soroe delivered decisions, version 2\nD-0001\n",
+            "soroe delivered decisions, version 3\nrepository: /r\nD-00 ff\n",
+            "soroe delivered decisions, version 3\nrepository: /r\nD-0001\n",
+            "soroe delivered decisions, version 3\nD-0001 ff\n",
+            "soroe delivered decisions, version 2\nrepository: /r\nD-0001\n",
             "soroe delivered decisions, version 1\nD-0001\n",
         ] {
             fs::write(&path, garbled).unwrap();
@@ -758,7 +760,7 @@ mod tests {
                     barrier.wait();
                     let mut held = files.hold(&main_agent("shared"), &root("/r")).unwrap();
                     let recalled = held.recall();
-                    let mut given: Vec<DecisionId> = recalled.given().cloned().collect();
+                    let mut given: Vec<GivenDecision> = recalled.given().cloned().collect();
                     given.push(id(&format!("D-{:04}", index + 1)));
                     thread::sleep(Duration::from_millis(2));
                     held.keep(&DeliveryRecord::recalled(given, false)).unwrap();
