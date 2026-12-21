@@ -253,11 +253,20 @@ fn an_abandoned_ticket_stays_abandoned_whatever_runs_beside_it() {
     }
 }
 
+struct StopsReading<'a>(&'a AtomicBool);
+
+impl Drop for StopsReading<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 #[test]
 fn a_reader_beside_writers_never_sees_a_problem() {
     let scratch = Scratch::new("reader-beside-writers");
     let writing = AtomicBool::new(true);
-    let checks = thread::scope(|scope| {
+    let (outputs, checks) = thread::scope(|scope| {
+        let _stops = StopsReading(&writing);
         let reader = scope.spawn(|| {
             let mut outputs = Vec::new();
             while writing.load(Ordering::SeqCst) {
@@ -292,14 +301,17 @@ fn a_reader_beside_writers_never_sees_a_problem() {
             ]));
         }
         let deadline = Instant::now() + PATIENCE;
-        for writer in writers {
-            let output = finished(writer, deadline);
-            assert_eq!(output.status.code(), Some(0), "{}", said(&output));
-        }
+        let outputs: Vec<Output> = writers
+            .into_iter()
+            .map(|writer| finished(writer, deadline))
+            .collect();
         writing.store(false, Ordering::SeqCst);
-        reader.join().unwrap()
+        (outputs, reader.join().unwrap())
     });
 
+    for output in &outputs {
+        assert_eq!(output.status.code(), Some(0), "{}", said(output));
+    }
     assert!(!checks.is_empty());
     for output in &checks {
         assert_eq!(output.status.code(), Some(0), "{}", said(output));
