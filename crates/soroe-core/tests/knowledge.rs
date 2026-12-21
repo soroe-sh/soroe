@@ -234,6 +234,21 @@ fn refuses_broken_files() {
 }
 
 #[test]
+fn a_hidden_file_among_the_knowledge_is_no_knowledge_and_no_problem() {
+    let repo = Repo::valid("hidden-files");
+    for path in [
+        "docs/decisions/.DS_Store",
+        "docs/scopes/.billing.md.swp",
+        "docs/gates/.gitkeep",
+        "docs/tickets/.T-0001-refund-in-cents.md",
+    ] {
+        repo.write(path, "not knowledge");
+    }
+    let report = application::check(&KnowledgeFiles::at(&repo.root)).unwrap();
+    assert!(report.is_clean(), "{:#?}", report.findings);
+}
+
+#[test]
 fn refuses_incomplete_decisions() {
     expect_finding(
         "missing-origin",

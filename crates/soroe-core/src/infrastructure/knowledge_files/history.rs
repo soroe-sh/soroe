@@ -16,6 +16,7 @@ use crate::infrastructure::frontmatter::{self, Document, Value};
 use crate::infrastructure::markdown_sections::sections_of;
 
 const MARKDOWN_SUFFIX: &str = ".md";
+const HIDDEN_PREFIX: char = '.';
 const BLOB: &str = "blob";
 const DECISION_TITLE: &str = "Decision";
 const PROOF_TITLE: &str = "Proof";
@@ -93,7 +94,10 @@ impl GitHistory {
             let (_mode, kind, object) = (words.next(), words.next(), words.next());
             let is_a_decision_file = kind == Some(BLOB)
                 && path.ends_with(MARKDOWN_SUFFIX)
-                && Path::new(path).parent() == Some(Path::new(directory));
+                && Path::new(path).parent() == Some(Path::new(directory))
+                && !Path::new(path)
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with(HIDDEN_PREFIX));
             if let (true, Some(object)) = (is_a_decision_file, object) {
                 files.push((path.to_string(), object.to_string()));
             }
@@ -145,34 +149,38 @@ impl KnowledgeHistory for GitHistory {
         self.is_at_the_top_of_a_repository().map_err(unavailable)?;
         let commit = self.commit_named_by(revision).map_err(unavailable)?;
         let mut at_revision = KnowledgeAtRevision::default();
-        for (path, text) in self
+        let mut not_compared = Vec::new();
+        let mut leave_out = |path: &str, reason: &str| {
+            not_compared.push(format!("{path} at {revision}: {reason}"));
+        };
+        let decisions = self
             .texts_in(&commit, <Decision as Record>::DIRECTORY)
-            .map_err(unavailable)?
-        {
-            let (decision, lines) = recorded_decision(&text)
-                .map_err(|reason| unavailable(format!("{path}: {reason}")))?;
+            .map_err(unavailable)?;
+        for (path, (decision, lines)) in readable_once(
+            &decisions,
+            recorded_decision,
+            |(decision, _)| decision.id.to_string(),
+            &mut leave_out,
+        ) {
             let reference = Reference::Decision(decision.id.clone());
-            at_revision
-                .knowledge
-                .decisions
-                .add(decision)
-                .map_err(|id| {
-                    unavailable(format!("{path}: the id `{id}` is used by another file too"))
-                })?;
-            at_revision
-                .locations
-                .record(reference, Location::new(PathBuf::from(path), lines));
+            if at_revision.knowledge.decisions.add(decision).is_ok() {
+                at_revision
+                    .locations
+                    .record(reference, Location::new(PathBuf::from(path), lines));
+            }
         }
-        for (path, text) in self
+        let gates = self
             .texts_in(&commit, <Gate as Record>::DIRECTORY)
-            .map_err(unavailable)?
-        {
-            let gate =
-                recorded_gate(&text).map_err(|reason| unavailable(format!("{path}: {reason}")))?;
-            at_revision.knowledge.gates.add(gate).map_err(|id| {
-                unavailable(format!("{path}: the id `{id}` is used by another file too"))
-            })?;
+            .map_err(unavailable)?;
+        for (_, gate) in readable_once(
+            &gates,
+            recorded_gate,
+            |gate| gate.id.to_string(),
+            &mut leave_out,
+        ) {
+            let _ = at_revision.knowledge.gates.add(gate);
         }
+        at_revision.not_compared = not_compared;
         Ok(at_revision)
     }
 }
@@ -184,6 +192,34 @@ impl GitHistory {
         let texts = self.texts_of(&objects)?;
         Ok(files.into_iter().map(|(path, _)| path).zip(texts).collect())
     }
+}
+
+fn readable_once<'t, R>(
+    files: &'t [(String, String)],
+    read: impl Fn(&str) -> Result<R, String>,
+    id_of: impl Fn(&R) -> String,
+    leave_out: &mut impl FnMut(&str, &str),
+) -> Vec<(&'t str, R)> {
+    let mut readable = Vec::new();
+    for (path, text) in files {
+        match read(text) {
+            Ok(record) => readable.push((path.as_str(), record)),
+            Err(reason) => leave_out(path, &reason),
+        }
+    }
+    let mut files_with_id: BTreeMap<String, usize> = BTreeMap::new();
+    for (_, record) in &readable {
+        *files_with_id.entry(id_of(record)).or_default() += 1;
+    }
+    readable.retain(|(path, record)| {
+        let id = id_of(record);
+        let is_the_only_one = files_with_id.get(&id) == Some(&1);
+        if !is_the_only_one {
+            leave_out(path, &format!("the id `{id}` is used by another file too"));
+        }
+        is_the_only_one
+    });
+    readable
 }
 
 fn git_argument(revision: &Revision) -> Result<&str, String> {
