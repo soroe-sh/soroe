@@ -24,6 +24,7 @@ cargo test --locked --package soroe-core --test comments
 cargo test --locked --package soroe-core --test crates
 test -z "$(git ls-files '*CLAUDE.md')"
 rustup toolchain install stable --profile minimal --no-self-update && test "$(rustc +stable --version)" = "$(rustc --version)"
+grep -qx 'license = "MIT"' Cargo.toml && test -s LICENSE && test -z "$(grep -L -x 'license.workspace = true' crates/*/Cargo.toml)"
 ```
 
 `docs/gates/` registers each gate with the decisions it enforces and the day it was last seen failing. A new gate is not trusted until you have injected a violation and watched it fail (D-0005).
