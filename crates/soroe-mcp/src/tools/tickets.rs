@@ -76,7 +76,7 @@ fn statuses_in(arguments: &Map<String, Value>) -> Result<Vec<TicketStatus>, Tool
             .ok_or_else(|| {
                 ToolResult::refusal(format!(
                     "Unknown status `{text}`: use {}.",
-                    TicketStatus::CHOICES
+                    TicketStatus::choices()
                 ))
             }),
     }

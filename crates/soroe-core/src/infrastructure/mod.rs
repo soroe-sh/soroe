@@ -1,5 +1,6 @@
 mod bounded_lock;
 mod checkouts;
+mod existing_path;
 pub mod frontmatter;
 mod knowledge_files;
 mod markdown_sections;

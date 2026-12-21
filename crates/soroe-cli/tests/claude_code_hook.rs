@@ -641,7 +641,7 @@ fn install_refuses_a_root_that_does_not_exist_and_warns_about_one_without_knowle
         b"",
     );
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("is not a directory"));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("does not exist"));
     assert!(!missing.exists());
 
     let bare = scratch.root.join("bare");
@@ -871,4 +871,28 @@ fn with_no_place_for_the_memory_every_edit_delivers_and_says_why() {
     ));
     no_temporary_file_in(&temporary);
     assert!(names_in(&scratch.memory()).is_empty());
+}
+
+#[test]
+fn the_hook_delivers_and_exits_with_0_whatever_word_follows_it() {
+    let plain_scratch = Scratch::new("word-plain");
+    let plain = plain_scratch.edit("s1", "billing/a.rs");
+    let plain_context = context_of(&plain);
+    assert!(plain_context.contains("D-0002"), "{plain_context}");
+    assert!(plain.stderr.is_empty(), "{plain:?}");
+
+    for (index, word) in ["--help", "-h", "help", "--", "--version", "-V", "--bogus"]
+        .into_iter()
+        .enumerate()
+    {
+        let scratch = Scratch::new(&format!("word-{index}"));
+        let input = edit_input("s1", &scratch.file("billing/a.rs"));
+        let output = scratch.soroe(&["hook", "claude-code", word], input.as_bytes());
+        assert_eq!(context_of(&output), plain_context, "{word}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            format!("soroe hook: ignored the argument `{word}`\n"),
+            "{word}"
+        );
+    }
 }
