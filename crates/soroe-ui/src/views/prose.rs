@@ -146,9 +146,7 @@ fn without_link_targets(text: &str) -> String {
         let after_open = &rest[open + 1..];
         let target = after_open.find("](").and_then(|close| {
             let after_close = &after_open[close + 2..];
-            after_close
-                .find(')')
-                .map(|end| (close, close + 2 + end + 1))
+            length_of_a_link_target(after_close).map(|end| (close, close + 2 + end + 1))
         });
         match target {
             Some((label_end, consumed)) if !after_open[..label_end].contains('[') => {
@@ -164,6 +162,19 @@ fn without_link_targets(text: &str) -> String {
     }
     kept.push_str(rest);
     kept
+}
+
+fn length_of_a_link_target(after_opening_parenthesis: &str) -> Option<usize> {
+    let mut depth = 0_usize;
+    for (index, character) in after_opening_parenthesis.char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(index),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
 }
 
 fn words(text: &str) -> Html {
@@ -252,6 +263,33 @@ mod tests {
         assert_eq!(
             inline("[D-0017](decisions/D-0017-x.md), [plain](http://e.example) [x]").into_string(),
             "<a href=\"/decisions/D-0017\" class=\"id\">D-0017</a>, plain [x]"
+        );
+    }
+
+    #[test]
+    fn a_link_target_with_parentheses_is_dropped_whole() {
+        assert_eq!(
+            inline("[click](javascript:alert(4)) after").into_string(),
+            "click after"
+        );
+        assert_eq!(
+            inline("See [Rust](https://en.wikipedia.org/wiki/Rust_(programming_language)), then D-0001.")
+                .into_string(),
+            "See Rust, then <a href=\"/decisions/D-0001\" class=\"id\">D-0001</a>."
+        );
+        assert_eq!(inline("[a](x(y(z)))) and [b](c)").into_string(), "a) and b");
+    }
+
+    #[test]
+    fn a_link_whose_target_never_closes_stays_text() {
+        assert_eq!(
+            inline("[click](javascript:alert(4) and more").into_string(),
+            "[click](javascript:alert(4) and more"
+        );
+        assert!(
+            !inline("[click](javascript:alert(4))")
+                .into_string()
+                .contains("<a")
         );
     }
 

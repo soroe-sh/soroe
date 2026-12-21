@@ -109,12 +109,8 @@ impl Knowledge {
     }
 
     pub fn decisions_without_gate(&self) -> Vec<&Decision> {
-        let enforced: BTreeSet<&DecisionId> = self
-            .gates()
-            .flat_map(|gate| gate.enforces.as_slice())
-            .collect();
         self.decisions()
-            .filter(|decision| decision.is_in_force() && !enforced.contains(&decision.id))
+            .filter(|decision| self.is_in_force_without_gate(decision))
             .collect()
     }
 
@@ -130,7 +126,13 @@ impl Knowledge {
 
     pub fn decisions_replacing(&self, decision: &DecisionId) -> Vec<&Decision> {
         self.decisions()
-            .filter(|later| later.replaces.contains(decision))
+            .filter(|later| later.is_replacing(decision))
+            .collect()
+    }
+
+    pub fn decisions_proposing_to_replace(&self, decision: &DecisionId) -> Vec<&Decision> {
+        self.decisions()
+            .filter(|later| later.is_proposing_to_replace(decision))
             .collect()
     }
 
@@ -248,13 +250,50 @@ mod tests {
     }
 
     #[test]
-    fn the_decisions_replacing_one_are_those_that_list_it() {
+    fn only_an_accepted_decision_that_lists_another_replaces_it() {
         let knowledge = knowledge();
         assert_eq!(
             ids(knowledge.decisions_replacing(&id("D-0001"))),
-            ["D-0002", "D-0003"]
+            ["D-0002"]
         );
         assert!(knowledge.decisions_replacing(&id("D-0002")).is_empty());
+    }
+
+    #[test]
+    fn a_proposed_decision_that_lists_another_only_proposes_to_replace_it() {
+        let knowledge = knowledge();
+        assert_eq!(
+            ids(knowledge.decisions_proposing_to_replace(&id("D-0001"))),
+            ["D-0003"]
+        );
+        assert!(
+            knowledge
+                .decisions_proposing_to_replace(&id("D-0002"))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_rejected_decision_neither_replaces_nor_proposes_to_replace() {
+        let mut knowledge = knowledge();
+        knowledge
+            .add_decision(decision("D-0005", Status::Rejected, "billing", &["D-0002"]))
+            .unwrap();
+        assert!(knowledge.decisions_replacing(&id("D-0002")).is_empty());
+        assert!(
+            knowledge
+                .decisions_proposing_to_replace(&id("D-0002"))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_decision_that_lists_itself_replaces_nothing() {
+        let mut knowledge = Knowledge::default();
+        knowledge
+            .add_decision(decision("D-0001", Status::Accepted, "billing", &["D-0001"]))
+            .unwrap();
+        assert!(knowledge.decisions_replacing(&id("D-0001")).is_empty());
     }
 
     #[test]

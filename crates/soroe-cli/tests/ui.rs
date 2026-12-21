@@ -186,6 +186,7 @@ fn serves_every_page_on_the_loopback_interface_read_only_and_always_fresh() {
             "X-Content-Type-Options: nosniff",
             "Referrer-Policy: no-referrer",
             "Cache-Control: no-store",
+            "Cross-Origin-Resource-Policy: same-origin",
             "Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         ] {
             assert!(
@@ -232,6 +233,24 @@ fn serves_every_page_on_the_loopback_interface_read_only_and_always_fresh() {
     assert!(!foreign.body.contains("Refunds"));
     let missing_host = served.send("GET / HTTP/1.1\r\n\r\n");
     assert_eq!(missing_host.status, 400);
+
+    let from_another_site = served.send(&format!(
+        "GET / HTTP/1.1\r\nHost: {}\r\nSec-Fetch-Site: cross-site\r\n\r\n",
+        served.host()
+    ));
+    assert_eq!(from_another_site.status, 403);
+    assert!(!from_another_site.body.contains("Refunds"));
+    assert!(
+        from_another_site.has_header("Cross-Origin-Resource-Policy: same-origin"),
+        "{}",
+        from_another_site.head
+    );
+    assert!(from_another_site.has_header("X-Content-Type-Options: nosniff"));
+    let from_the_page_itself = served.send(&format!(
+        "GET / HTTP/1.1\r\nHost: {}\r\nSec-Fetch-Site: same-origin\r\n\r\n",
+        served.host()
+    ));
+    assert_eq!(from_the_page_itself.status, 200);
 
     repo.write(
         "docs/tickets/T-0001-refunds.md",
@@ -286,6 +305,84 @@ fn a_client_that_sends_nothing_does_not_stop_the_others_and_is_let_go() {
     assert_eq!(garbage.status, 400);
 
     assert_eq!(served.get("/").status, 200);
+}
+
+const MOST_CONNECTIONS_AT_ONCE: usize = 32;
+const TIME_TO_SEND_THE_HEAD: Duration = Duration::from_secs(5);
+const LET_GO_WITHIN: Duration = Duration::from_secs(7);
+const ONE_BYTE_EVERY: Duration = Duration::from_secs(1);
+const MOST_BYTES_A_SLOW_CLIENT_TRIES: usize = 15;
+
+fn trickle_until_let_go(
+    mut stream: TcpStream,
+    request: Vec<u8>,
+    started: Instant,
+) -> (Duration, TcpStream) {
+    stream.set_read_timeout(Some(ONE_BYTE_EVERY)).unwrap();
+    stream.set_write_timeout(Some(ONE_BYTE_EVERY)).unwrap();
+    let mut answer = [0; 512];
+    for byte in request.iter().take(MOST_BYTES_A_SLOW_CLIENT_TRIES) {
+        if stream.write_all(&[*byte]).is_err() {
+            return (started.elapsed(), stream);
+        }
+        loop {
+            match stream.read(&mut answer) {
+                Ok(0) => return (started.elapsed(), stream),
+                Ok(_) => continue,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    break;
+                }
+                Err(_) => return (started.elapsed(), stream),
+            }
+        }
+    }
+    panic!(
+        "the server still held a client that sent one byte a second after {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn a_client_that_sends_one_byte_a_second_is_let_go_and_does_not_block_the_others() {
+    let repo = Repo::new("trickle");
+    let served = Served::start(repo.path());
+    let request = format!(
+        "GET / HTTP/1.1\r\nHost: {}\r\nX-Padding: {}\r\n\r\n",
+        served.host(),
+        "p".repeat(64)
+    )
+    .into_bytes();
+    let started = Instant::now();
+    let slow_clients: Vec<_> = (0..MOST_CONNECTIONS_AT_ONCE)
+        .map(|_| {
+            let stream = served.connect();
+            let request = request.clone();
+            thread::spawn(move || trickle_until_let_go(stream, request, started))
+        })
+        .collect();
+    let let_go: Vec<(Duration, TcpStream)> = slow_clients
+        .into_iter()
+        .map(|client| client.join().unwrap())
+        .collect();
+    for (elapsed, _) in &let_go {
+        assert!(
+            *elapsed >= TIME_TO_SEND_THE_HEAD - Duration::from_millis(500),
+            "{elapsed:?}"
+        );
+        assert!(*elapsed < LET_GO_WITHIN, "{elapsed:?}");
+    }
+    if let Some(wait) = LET_GO_WITHIN.checked_sub(started.elapsed()) {
+        thread::sleep(wait);
+    }
+    let answer = served.get("/gates");
+    assert_eq!(answer.status, 200, "{}", answer.head);
+    assert!(answer.body.contains("<h1>Gates</h1>"));
+    drop(let_go);
 }
 
 #[test]

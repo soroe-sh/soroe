@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use super::{Decision, DecisionId, Knowledge, Reference, ScopeId, Status};
+use super::{Decision, Knowledge, Reference, ScopeId, Status};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Attribute {
@@ -184,17 +184,11 @@ fn an_accepted_decision_marks_what_it_replaces_as_replaced(
 }
 
 fn a_replaced_decision_has_an_accepted_successor(knowledge: &Knowledge) -> Vec<Violation> {
-    let replaced_by_an_accepted_decision: BTreeSet<&DecisionId> = knowledge
-        .decisions()
-        .filter(|decision| decision.is_accepted())
-        .flat_map(|successor| predecessors(knowledge, successor))
-        .map(|predecessor| &predecessor.id)
-        .collect();
     knowledge
         .decisions()
         .filter(|decision| {
             decision.status == Status::Replaced
-                && !replaced_by_an_accepted_decision.contains(&decision.id)
+                && knowledge.decisions_replacing(&decision.id).is_empty()
         })
         .map(|decision| {
             violation(
@@ -287,6 +281,7 @@ fn a_ticket_comes_after_other_tickets(knowledge: &Knowledge) -> Vec<Violation> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::DecisionId;
     use crate::domain::TicketText;
     use crate::domain::{
         AtLeastOne, Day, DecisionText, Gate, GateId, Origin, Proof, Scope, Ticket, TicketId,

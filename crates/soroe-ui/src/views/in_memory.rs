@@ -151,9 +151,18 @@ pub fn sound_reading() -> Reading {
         ))
         .unwrap();
     knowledge
+        .add_decision(decision(
+            "D-0005",
+            "Amounts in mills",
+            Status::Proposed,
+            "billing",
+            &["D-0001"],
+        ))
+        .unwrap();
+    knowledge
         .add_gate(gate(
             "no-float-money",
-            &["D-0001"],
+            &["D-0001", "D-0005"],
             Proof::On(day("2026-11-12")),
         ))
         .unwrap();

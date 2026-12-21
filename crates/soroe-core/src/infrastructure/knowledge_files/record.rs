@@ -247,6 +247,7 @@ impl Record for Ticket {
         let abandoned_for = fields
             .lines_under(WHY_ABANDONED)
             .into_iter()
+            .map(without_a_bullet)
             .filter_map(TextLine::parse)
             .collect();
         id?;
@@ -272,12 +273,20 @@ impl Record for Ticket {
     }
 }
 
+fn after_a_bullet(line: &str) -> Option<&str> {
+    BULLET_MARKERS
+        .iter()
+        .find_map(|marker| line.strip_prefix(marker))
+}
+
+fn without_a_bullet(line: &str) -> &str {
+    after_a_bullet(line).map_or(line, str::trim)
+}
+
 fn conditions_in(lines: &[&str]) -> Vec<String> {
     let mut conditions: Vec<String> = Vec::new();
     for line in lines {
-        let bullet = BULLET_MARKERS
-            .iter()
-            .find_map(|marker| line.strip_prefix(marker));
+        let bullet = after_a_bullet(line);
         match (bullet, conditions.last_mut()) {
             (Some(condition), _) => conditions.push(condition.trim().to_string()),
             (None, Some(previous)) => {
@@ -350,6 +359,20 @@ mod tests {
         );
         assert_eq!(conditions_in(&["A sentence alone."]), ["A sentence alone."]);
         assert!(conditions_in(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_reason_written_as_a_bullet_reads_without_its_bullet() {
+        assert_eq!(
+            without_a_bullet("- Superseded by T-0005."),
+            "Superseded by T-0005."
+        );
+        assert_eq!(without_a_bullet("*  Too costly."), "Too costly.");
+        assert_eq!(without_a_bullet("Superseded."), "Superseded.");
+        assert_eq!(
+            without_a_bullet("-1 is not a bullet."),
+            "-1 is not a bullet."
+        );
     }
 
     #[test]

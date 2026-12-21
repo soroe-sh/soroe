@@ -2,18 +2,20 @@ use std::io::{self, Read};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use soroe_core::application::KnowledgeSource;
 
-use crate::http::{HostCheck, Method, Request, Response, Status, Unreadable, read_request};
+use crate::http::{
+    BoundedStream, Deadline, HostCheck, Method, Request, Response, Status, Unreadable, read_request,
+};
 use crate::site::Site;
 
 pub const DEFAULT_PORT: u16 = 7313;
 const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
-const READ_TIMEOUT: Duration = Duration::from_secs(5);
-const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
-const DRAIN_TIMEOUT: Duration = Duration::from_millis(200);
+const TIME_TO_SEND_THE_HEAD: Duration = Duration::from_secs(5);
+const TIME_TO_TAKE_THE_ANSWER: Duration = Duration::from_secs(10);
+const TIME_TO_DRAIN: Duration = Duration::from_millis(500);
 const LONGEST_DRAIN: u64 = 64 * 1024;
 const MOST_CONNECTIONS_AT_ONCE: usize = 32;
 const PAUSE_AFTER_A_FAILED_ACCEPT: Duration = Duration::from_millis(50);
@@ -44,8 +46,8 @@ impl LocalServer {
         let open = AtomicUsize::new(0);
         thread::scope(|scope| {
             loop {
-                let stream = match self.listener.accept() {
-                    Ok((stream, _)) => stream,
+                let (stream, accepted) = match self.listener.accept() {
+                    Ok((stream, _)) => (stream, Instant::now()),
                     Err(error) => {
                         eprintln!("soroe ui: cannot accept a connection: {error}");
                         thread::sleep(PAUSE_AFTER_A_FAILED_ACCEPT);
@@ -62,7 +64,7 @@ impl LocalServer {
                     .name("soroe-ui-connection".to_string())
                     .spawn_scoped(scope, move || {
                         let _slot = slot;
-                        exchange(stream, site, port);
+                        exchange(stream, accepted, site, port);
                     });
                 if let Err(error) = spawned {
                     eprintln!("soroe ui: cannot start a thread for a connection: {error}");
@@ -91,13 +93,14 @@ impl Drop for Slot<'_> {
     }
 }
 
-fn exchange<S: KnowledgeSource>(mut stream: TcpStream, site: &Site<'_, S>, port: u16) {
-    if stream.set_read_timeout(Some(READ_TIMEOUT)).is_err()
-        || stream.set_write_timeout(Some(WRITE_TIMEOUT)).is_err()
-    {
-        return;
-    }
-    let answer = match read_request(&stream) {
+fn exchange<S: KnowledgeSource>(
+    stream: TcpStream,
+    accepted: Instant,
+    site: &Site<'_, S>,
+    port: u16,
+) {
+    let head_deadline = Deadline::after(accepted, TIME_TO_SEND_THE_HEAD);
+    let (response, with_body) = match read_request(BoundedStream::until(&stream, head_deadline)) {
         Ok(request) => answer(&request, site, port),
         Err(Unreadable::NothingSent) => {
             let _ = stream.shutdown(Shutdown::Both);
@@ -105,10 +108,13 @@ fn exchange<S: KnowledgeSource>(mut stream: TcpStream, site: &Site<'_, S>, port:
         }
         Err(unreadable) => (refusal(unreadable), true),
     };
-    let (response, with_body) = answer;
-    if response.write_to(&mut stream, with_body).is_ok() {
+    let answer_deadline = Deadline::from_now(TIME_TO_TAKE_THE_ANSWER);
+    if response
+        .write_to(BoundedStream::until(&stream, answer_deadline), with_body)
+        .is_ok()
+    {
         let _ = stream.shutdown(Shutdown::Write);
-        drain(&mut stream);
+        drain(&stream);
     }
 }
 
@@ -134,6 +140,15 @@ pub fn answer<S: KnowledgeSource>(
                 true,
             );
         }
+    }
+    if request.from_another_site {
+        return (
+            Response::plain(
+                Status::Forbidden,
+                "This page does not answer a request that a browser sent from another website.",
+            ),
+            true,
+        );
     }
     match &request.method {
         Method::Get => (site.answer(request.path()), true),
@@ -165,11 +180,9 @@ fn refusal(unreadable: Unreadable) -> Response {
     }
 }
 
-fn drain(stream: &mut TcpStream) {
-    if stream.set_read_timeout(Some(DRAIN_TIMEOUT)).is_err() {
-        return;
-    }
-    let _ = io::copy(&mut stream.take(LONGEST_DRAIN), &mut io::sink());
+fn drain(stream: &TcpStream) {
+    let bounded = BoundedStream::until(stream, Deadline::from_now(TIME_TO_DRAIN));
+    let _ = io::copy(&mut bounded.take(LONGEST_DRAIN), &mut io::sink());
 }
 
 #[cfg(test)]
@@ -182,6 +195,7 @@ mod tests {
             method,
             target: "/gates?x".to_string(),
             host: host.map(str::to_string),
+            from_another_site: false,
         }
     }
 
@@ -238,6 +252,21 @@ mod tests {
             9,
         );
         assert_eq!(post.status, Status::MisdirectedRequest);
+    }
+
+    #[test]
+    fn a_request_sent_from_another_site_is_refused() {
+        let source = InMemory(sound_reading());
+        let site = Site::over(&source);
+        let mut from_elsewhere = request(Method::Get, Some("localhost:9"));
+        from_elsewhere.from_another_site = true;
+        let (refused, with_body) = answer(&from_elsewhere, &site, 9);
+        assert_eq!(refused.status, Status::Forbidden);
+        assert!(with_body);
+        assert!(!String::from_utf8_lossy(&refused.body).contains("Board"));
+        let mut posted = request(Method::Other("POST".to_string()), Some("localhost:9"));
+        posted.from_another_site = true;
+        assert_eq!(answer(&posted, &site, 9).0.status, Status::Forbidden);
     }
 
     #[test]

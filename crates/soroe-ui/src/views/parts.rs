@@ -49,7 +49,10 @@ pub fn decision_links_with_titles(knowledge: &Knowledge, ids: &[DecisionId]) -> 
         .map(|id| {
             let title = knowledge
                 .decision(id)
-                .map(|decision| Html::text(&format!(" {}", decision.title)))
+                .map(|decision| {
+                    Html::text(&format!(" {} ", decision.title))
+                        .and(decision_status(decision.status))
+                })
                 .unwrap_or_default();
             Html::element("li", &[], decision_link(id).and(title))
         })

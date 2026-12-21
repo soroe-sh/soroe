@@ -1,6 +1,6 @@
 use std::io::{self, Write};
 
-const SECURITY_HEADERS: [(&str, &str); 4] = [
+const SECURITY_HEADERS: [(&str, &str); 5] = [
     (
         "Content-Security-Policy",
         "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -8,6 +8,7 @@ const SECURITY_HEADERS: [(&str, &str); 4] = [
     ("X-Content-Type-Options", "nosniff"),
     ("Referrer-Policy", "no-referrer"),
     ("Cache-Control", "no-store"),
+    ("Cross-Origin-Resource-Policy", "same-origin"),
 ];
 
 pub const HTML: &str = "text/html; charset=utf-8";
@@ -19,6 +20,7 @@ pub const SVG: &str = "image/svg+xml; charset=utf-8";
 pub enum Status {
     Ok,
     BadRequest,
+    Forbidden,
     NotFound,
     MethodNotAllowed,
     RequestTimeout,
@@ -32,6 +34,7 @@ impl Status {
         match self {
             Self::Ok => 200,
             Self::BadRequest => 400,
+            Self::Forbidden => 403,
             Self::NotFound => 404,
             Self::MethodNotAllowed => 405,
             Self::RequestTimeout => 408,
@@ -45,6 +48,7 @@ impl Status {
         match self {
             Self::Ok => "OK",
             Self::BadRequest => "Bad Request",
+            Self::Forbidden => "Forbidden",
             Self::NotFound => "Not Found",
             Self::MethodNotAllowed => "Method Not Allowed",
             Self::RequestTimeout => "Request Timeout",
@@ -128,6 +132,7 @@ mod tests {
             "X-Content-Type-Options: nosniff\r\n",
             "Referrer-Policy: no-referrer\r\n",
             "Cache-Control: no-store\r\n",
+            "Cross-Origin-Resource-Policy: same-origin\r\n",
         ] {
             assert!(text.contains(line), "{line} is missing from {text}");
         }

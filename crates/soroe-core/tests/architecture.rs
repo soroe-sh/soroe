@@ -19,6 +19,8 @@ const DOMAIN: Layer = Layer {
         "infrastructure::",
         "crate::infrastructure",
         "std::{",
+        "std as ",
+        "extern crate",
         "std::path",
         "std::fs",
         "std::io",
@@ -35,6 +37,8 @@ const APPLICATION: Layer = Layer {
         "infrastructure::",
         "crate::infrastructure",
         "std::{",
+        "std as ",
+        "extern crate",
         "std::fs",
         "std::io",
         "std::env",
@@ -51,6 +55,8 @@ const SURFACE_OUTSIDE_ITS_COMPOSITION_ROOT: Layer = Layer {
         "soroe_core::infrastructure",
         "soroe_core::{",
         "std::{",
+        "std as ",
+        "extern crate",
         "std::fs",
         "std::net",
     ],
@@ -66,6 +72,8 @@ const SURFACE_WITHOUT_A_COMPOSITION_ROOT: Layer = Layer {
         "soroe_core::infrastructure",
         "soroe_core::{",
         "std::{",
+        "std as ",
+        "extern crate",
         "std::fs",
         "std::net",
         "std::env",
@@ -81,6 +89,8 @@ const LOCAL_PAGE: Layer = Layer {
         "soroe_core::infrastructure",
         "soroe_core::{",
         "std::{",
+        "std as ",
+        "extern crate",
         "std::fs",
         "std::path",
         "std::env",
@@ -236,6 +246,27 @@ fn a_grouped_import_cannot_hide_a_forbidden_name() {
         names_it_must_not("use std::{fmt, fs};\n", &DOMAIN),
         ["line 1: std::{"]
     );
+}
+
+#[test]
+fn a_renamed_standard_library_cannot_hide_a_forbidden_name() {
+    for layer in [
+        &DOMAIN,
+        &APPLICATION,
+        &SURFACE_OUTSIDE_ITS_COMPOSITION_ROOT,
+        &SURFACE_WITHOUT_A_COMPOSITION_ROOT,
+        &LOCAL_PAGE,
+    ] {
+        assert_eq!(
+            names_it_must_not(
+                "use std as standard;\nextern crate std as base;\nfn f() { standard::fs::read(\"x\"); }\n",
+                layer
+            ),
+            ["line 1: std as ", "line 2: std as ", "line 2: extern crate"],
+            "{}",
+            layer.directory
+        );
+    }
 }
 
 #[test]

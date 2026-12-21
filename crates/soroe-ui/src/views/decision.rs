@@ -1,5 +1,5 @@
 use soroe_core::application::Report;
-use soroe_core::domain::{Decision, Knowledge};
+use soroe_core::domain::{Decision, DecisionId, Knowledge, Status};
 
 use super::html::Html;
 use super::parts::{
@@ -27,26 +27,36 @@ impl Page for DecisionPage {
 }
 
 fn shown(knowledge: &Knowledge, decision: &Decision) -> Html {
-    let replaced_by: Vec<_> = knowledge
-        .decisions_replacing(&decision.id)
-        .into_iter()
-        .map(|later| later.id.clone())
-        .collect();
-    let mut html = facts(vec![
+    let ids = |decisions: Vec<&Decision>| -> Vec<DecisionId> {
+        decisions
+            .into_iter()
+            .map(|later| later.id.clone())
+            .collect()
+    };
+    let replaced_by = ids(knowledge.decisions_replacing(&decision.id));
+    let proposed_replacements = ids(knowledge.decisions_proposing_to_replace(&decision.id));
+    let mut rows = vec![
         ("Status", decision_status(decision.status)),
         ("Scope", scope_link(&decision.scope)),
         ("Origin", Html::text(&decision.origin.to_string())),
         ("Date", Html::text(&decision.date.to_string())),
         ("Gates", gates_of(knowledge, decision)),
         (
-            "Replaces",
+            what_its_list_does(decision.status),
             decision_links_with_titles(knowledge, &decision.replaces),
         ),
         (
             "Replaced by",
             decision_links_with_titles(knowledge, &replaced_by),
         ),
-    ]);
+    ];
+    if !proposed_replacements.is_empty() {
+        rows.push((
+            "Proposed replacement",
+            decision_links_with_titles(knowledge, &proposed_replacements),
+        ));
+    }
+    let mut html = facts(rows);
     for (id, heading, text) in [
         ("decision", "Decision", &decision.text.decision),
         ("why", "Why", &decision.text.why),
@@ -60,6 +70,14 @@ fn shown(knowledge: &Knowledge, decision: &Decision) -> Html {
         html.push(section(id, Html::text(heading), content));
     }
     html
+}
+
+fn what_its_list_does(status: Status) -> &'static str {
+    match status {
+        Status::Accepted | Status::Replaced => "Replaces",
+        Status::Proposed => "Proposes to replace",
+        Status::Rejected => "Proposed to replace",
+    }
 }
 
 #[cfg(test)]
@@ -86,12 +104,57 @@ mod tests {
         }
     }
 
+    fn row(html: &str, term: &str) -> String {
+        let start = format!("<dt>{term}</dt><dd>");
+        let from = html
+            .find(&start)
+            .unwrap_or_else(|| panic!("no {term} in {html}"));
+        let rest = &html[from + start.len()..];
+        rest[..rest.find("</dd>").unwrap()].to_string()
+    }
+
     #[test]
-    fn a_decision_shows_what_replaces_it() {
+    fn an_accepted_decision_that_lists_another_is_shown_as_replacing_it() {
         let html = page("/decisions/D-0002").unwrap().content.into_string();
-        assert!(html.contains("Replaced by"));
-        assert!(html.contains("<a href=\"/decisions/D-0003\" class=\"id\">D-0003</a>"));
-        assert!(html.contains("replaced"));
+        let replaced_by = row(&html, "Replaced by");
+        assert!(
+            replaced_by.contains("<a href=\"/decisions/D-0003\" class=\"id\">D-0003</a>"),
+            "{replaced_by}"
+        );
+        assert!(replaced_by.contains("status accepted"), "{replaced_by}");
+        assert!(!html.contains("Proposed replacement"), "{html}");
+        let replaces = row(
+            &page("/decisions/D-0003").unwrap().content.into_string(),
+            "Replaces",
+        );
+        assert!(
+            replaces.contains("D-0002</a> Offsets for pages"),
+            "{replaces}"
+        );
+        assert!(replaces.contains("status replaced"), "{replaces}");
+    }
+
+    #[test]
+    fn a_proposed_decision_that_lists_another_is_only_a_proposed_replacement() {
+        let html = page("/decisions/D-0001").unwrap().content.into_string();
+        let replaced_by = row(&html, "Replaced by");
+        assert!(!replaced_by.contains("D-0005"), "{replaced_by}");
+        assert!(replaced_by.contains("None"), "{replaced_by}");
+        let proposed = row(&html, "Proposed replacement");
+        assert!(
+            proposed
+                .contains("<a href=\"/decisions/D-0005\" class=\"id\">D-0005</a> Amounts in mills"),
+            "{proposed}"
+        );
+        assert!(proposed.contains("status proposed"), "{proposed}");
+        let own = page("/decisions/D-0005").unwrap().content.into_string();
+        let proposes = row(&own, "Proposes to replace");
+        assert!(
+            proposes.contains("D-0001</a> Amounts in cents"),
+            "{proposes}"
+        );
+        assert!(proposes.contains("status accepted"), "{proposes}");
+        assert!(!own.contains("<dt>Replaces</dt>"), "{own}");
     }
 
     #[test]

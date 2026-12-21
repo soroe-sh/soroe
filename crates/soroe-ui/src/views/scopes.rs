@@ -73,7 +73,6 @@ fn shown(knowledge: &Knowledge, scope: &Scope) -> Html {
     };
     let heading = Html::element("span", &[("class", "id")], Html::text(scope.id.as_str()))
         .and(Html::text(&format!(" {}", scope.title)));
-    let decisions_heading_id = format!("{anchor}-decisions");
     Html::element(
         "section",
         &[("aria-labelledby", &anchor), ("class", "scope")],
@@ -83,11 +82,7 @@ fn shown(knowledge: &Knowledge, scope: &Scope) -> Html {
                 ("Paths", joined(paths, " ")),
                 ("Inherits from", inherits),
             ]))
-            .and(Html::element(
-                "h3",
-                &[("id", &decisions_heading_id)],
-                Html::text("Decisions in force"),
-            ))
+            .and(Html::element("h3", &[], Html::text("Decisions in force")))
             .and(in_force),
     )
 }
@@ -117,6 +112,13 @@ mod tests {
         ] {
             assert!(html.contains(expected), "{expected} is not in {html}");
         }
+    }
+
+    #[test]
+    fn only_the_scope_heading_carries_an_id() {
+        let html = listed_in(&sound());
+        assert!(html.contains("<h3>Decisions in force</h3>"), "{html}");
+        assert!(!html.contains("-decisions\""), "{html}");
     }
 
     #[test]

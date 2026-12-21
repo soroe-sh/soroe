@@ -2,7 +2,46 @@ use super::html::Html;
 use super::{Section, View};
 use crate::addresses;
 
-const TOGGLE: &str = "navigation-toggle";
+struct NavigationControl {
+    id: &'static str,
+    name: &'static str,
+}
+
+const COLLAPSE: NavigationControl = NavigationControl {
+    id: "collapse-navigation",
+    name: "Collapse the navigation",
+};
+
+const SHOW: NavigationControl = NavigationControl {
+    id: "show-navigation",
+    name: "Show the navigation",
+};
+
+impl NavigationControl {
+    fn checkbox(&self) -> Html {
+        Html::void(
+            "input",
+            &[
+                ("type", "checkbox"),
+                ("id", self.id),
+                ("class", self.id),
+                ("aria-label", self.name),
+            ],
+        )
+    }
+
+    fn label(&self) -> Html {
+        Html::element(
+            "label",
+            &[
+                ("for", self.id),
+                ("class", &format!("toggle {}-label", self.id)),
+                ("aria-hidden", "true"),
+            ],
+            Html::element("span", &[("class", "toggle-icon")], Html::text("☰")),
+        )
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Frame<'a> {
@@ -37,14 +76,8 @@ pub fn document(frame: Frame<'_>, view: &View) -> String {
         &[("class", "skip"), ("href", "#main")],
         Html::text("Skip to the content"),
     )
-    .and(Html::void(
-        "input",
-        &[
-            ("type", "checkbox"),
-            ("id", TOGGLE),
-            ("class", "navigation-toggle"),
-        ],
-    ))
+    .and(COLLAPSE.checkbox())
+    .and(SHOW.checkbox())
     .and(Html::element(
         "div",
         &[("class", "frame")],
@@ -59,26 +92,14 @@ pub fn document(frame: Frame<'_>, view: &View) -> String {
 }
 
 fn rail(frame: Frame<'_>) -> Html {
-    let toggle = Html::element(
-        "label",
-        &[("for", TOGGLE), ("class", "toggle")],
-        Html::element(
-            "span",
-            &[("aria-hidden", "true"), ("class", "toggle-icon")],
-            Html::text("☰"),
-        )
-        .and(Html::element(
-            "span",
-            &[("class", "visually-hidden")],
-            Html::text("Show or hide the navigation"),
-        )),
-    );
+    let toggles = COLLAPSE.label().and(SHOW.label());
     let current = frame.current.map_or_else(Html::default, |section| {
-        Html::element(
+        Html::text(" ").and(Html::element(
             "span",
             &[("class", "current-section")],
-            Html::text(section.label),
-        )
+            Html::element("span", &[("aria-hidden", "true")], Html::text("/ "))
+                .and(Html::text(section.label)),
+        ))
     });
     let brand = Html::element(
         "p",
@@ -99,6 +120,7 @@ fn rail(frame: Frame<'_>) -> Html {
                 &[("class", "initial"), ("aria-hidden", "true")],
                 Html::text(section.initial),
             )
+            .and(Html::text(" "))
             .and(Html::element(
                 "span",
                 &[("class", "label")],
@@ -110,7 +132,7 @@ fn rail(frame: Frame<'_>) -> Html {
     Html::element(
         "header",
         &[("class", "rail")],
-        Html::element("div", &[("class", "bar")], toggle.and(brand)).and(Html::element(
+        Html::element("div", &[("class", "bar")], toggles.and(brand)).and(Html::element(
             "nav",
             &[("aria-label", "Sections")],
             Html::element("ul", &[], entries),
@@ -208,8 +230,42 @@ mod tests {
         let html = page(Some(1), 0, "Decisions");
         assert_eq!(html.matches("aria-current=\"page\"").count(), 1);
         assert!(html.contains("<a href=\"/decisions\" aria-current=\"page\">"));
-        assert!(html.contains("<span class=\"current-section\">Decisions</span>"));
+        assert!(html.contains(
+            "soroe</a> <span class=\"current-section\"><span aria-hidden=\"true\">/ </span>Decisions</span>"
+        ));
         assert!(!page(None, 0, "Nothing").contains("aria-current"));
+    }
+
+    #[test]
+    fn each_navigation_control_is_named_once_and_says_what_it_does() {
+        let html = page(Some(0), 0, "Board");
+        for (control, name) in [
+            ("collapse-navigation", "Collapse the navigation"),
+            ("show-navigation", "Show the navigation"),
+        ] {
+            assert!(
+                html.contains(&format!(
+                    "<input type=\"checkbox\" id=\"{control}\" class=\"{control}\" aria-label=\"{name}\">"
+                )),
+                "{html}"
+            );
+            assert!(
+                html.contains(&format!(
+                    "<label for=\"{control}\" class=\"toggle {control}-label\" aria-hidden=\"true\">"
+                )),
+                "{html}"
+            );
+            assert_eq!(html.matches(name).count(), 1, "{name}");
+        }
+        assert!(!html.contains("visually-hidden"), "{html}");
+    }
+
+    #[test]
+    fn the_navigation_reads_as_words_without_the_stylesheet() {
+        let html = page(Some(0), 0, "Board");
+        assert!(html.contains(
+            "<span class=\"initial\" aria-hidden=\"true\">B</span> <span class=\"label\">Board</span>"
+        ));
     }
 
     #[test]

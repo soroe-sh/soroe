@@ -124,7 +124,8 @@ code {
   transform: none;
 }
 
-.navigation-toggle {
+.collapse-navigation,
+.show-navigation {
   position: absolute;
   top: 0;
   left: 0;
@@ -134,7 +135,8 @@ code {
   opacity: 0;
 }
 
-.navigation-toggle:focus-visible + .frame .toggle {
+.collapse-navigation:focus-visible ~ .frame .collapse-navigation-label,
+.show-navigation:focus-visible ~ .frame .show-navigation-label {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
@@ -195,10 +197,6 @@ code {
   text-overflow: ellipsis;
 }
 
-.current-section::before {
-  content: "/ ";
-}
-
 nav ul {
   margin: 0;
   padding: 0 0.5rem 1rem;
@@ -249,6 +247,7 @@ nav a[aria-current="page"] .initial {
 main {
   min-width: 0;
   padding: 1.5rem 2rem 3rem;
+  overflow-wrap: anywhere;
 }
 
 main:focus {
@@ -522,17 +521,19 @@ td {
     border-right-width: 1px;
   }
 
-  .current-section {
+  .current-section,
+  .show-navigation,
+  .show-navigation-label {
     display: none;
   }
 
-  .navigation-toggle:checked + .frame {
+  .collapse-navigation:checked ~ .frame {
     grid-template-columns: 4.25rem minmax(0, 1fr);
     background: linear-gradient(to right, var(--surface) calc(4.25rem - 1px), var(--border) calc(4.25rem - 1px), var(--border) 4.25rem, transparent 4.25rem);
   }
 
-  .navigation-toggle:checked + .frame .brand,
-  .navigation-toggle:checked + .frame nav .label {
+  .collapse-navigation:checked ~ .frame .brand,
+  .collapse-navigation:checked ~ .frame nav .label {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -541,11 +542,11 @@ td {
     white-space: nowrap;
   }
 
-  .navigation-toggle:checked + .frame nav ul {
+  .collapse-navigation:checked ~ .frame nav ul {
     padding: 0 0.5rem;
   }
 
-  .navigation-toggle:checked + .frame nav a {
+  .collapse-navigation:checked ~ .frame nav a {
     justify-content: center;
     padding: 0.45rem 0;
   }
@@ -567,15 +568,17 @@ td {
     padding: 0.5rem 0.75rem;
   }
 
-  .rail nav {
+  .rail nav,
+  .collapse-navigation,
+  .collapse-navigation-label {
     display: none;
   }
 
-  .navigation-toggle:checked + .frame .rail nav {
+  .show-navigation:checked ~ .frame .rail nav {
     display: block;
   }
 
-  .navigation-toggle:checked + .frame .current-section {
+  .show-navigation:checked ~ .frame .current-section {
     display: none;
   }
 

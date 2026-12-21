@@ -4,6 +4,8 @@ const LONGEST_HEAD: u64 = 16 * 1024;
 const MOST_HEADER_LINES: usize = 64;
 const VERSION_PREFIX: &str = "HTTP/1.";
 const HOST: &str = "host";
+const FETCH_SITE: &str = "sec-fetch-site";
+const ANOTHER_SITE: &str = "cross-site";
 const LOOPBACK_NAMES: [&str; 2] = ["127.0.0.1", "localhost"];
 const PORT_WHEN_NONE_IS_NAMED: u16 = 80;
 
@@ -29,6 +31,7 @@ pub struct Request {
     pub method: Method,
     pub target: String,
     pub host: Option<String>,
+    pub from_another_site: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +82,7 @@ pub fn read_request(stream: impl Read) -> Result<Request, Unreadable> {
     };
     let (method, target) = parse_request_line(&request_line)?;
     let mut host = None;
+    let mut from_another_site = false;
     let mut header_lines = 0;
     loop {
         let Some(line) = next_line(&mut reader, &mut head_length)? else {
@@ -98,11 +102,15 @@ pub fn read_request(stream: impl Read) -> Result<Request, Unreadable> {
             }
             host = Some(value.to_string());
         }
+        if name.eq_ignore_ascii_case(FETCH_SITE) && value.eq_ignore_ascii_case(ANOTHER_SITE) {
+            from_another_site = true;
+        }
     }
     Ok(Request {
         method,
         target,
         host,
+        from_another_site,
     })
 }
 
@@ -220,6 +228,31 @@ mod tests {
     }
 
     #[test]
+    fn notes_a_request_that_a_browser_sent_from_another_site() {
+        for header in ["Sec-Fetch-Site: cross-site", "sec-fetch-site: CROSS-SITE"] {
+            let request = read(&format!(
+                "GET / HTTP/1.1\r\nHost: localhost:1\r\n{header}\r\n\r\n"
+            ))
+            .unwrap();
+            assert!(request.from_another_site, "{header}");
+        }
+        for header in [
+            "Sec-Fetch-Site: same-origin",
+            "Sec-Fetch-Site: same-site",
+            "Sec-Fetch-Site: none",
+            "X-Other: cross-site",
+        ] {
+            let request = read(&format!(
+                "GET / HTTP/1.1\r\nHost: localhost:1\r\n{header}\r\n\r\n"
+            ))
+            .unwrap();
+            assert!(!request.from_another_site, "{header}");
+        }
+        let both = read("GET / HTTP/1.1\r\nSec-Fetch-Site: none\r\nSec-Fetch-Site: cross-site\r\nHost: localhost:1\r\n\r\n").unwrap();
+        assert!(both.from_another_site);
+    }
+
+    #[test]
     fn keeps_a_method_it_does_not_serve_so_that_it_can_be_refused() {
         let request = read("POST / HTTP/1.1\r\nHost: localhost:1\r\n\r\n").unwrap();
         assert_eq!(request.method, Method::Other("POST".to_string()));
@@ -272,6 +305,7 @@ mod tests {
             method: Method::Get,
             target: "/".to_string(),
             host: host.map(str::to_string),
+            from_another_site: false,
         }
     }
 
