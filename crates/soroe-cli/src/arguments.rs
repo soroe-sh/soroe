@@ -54,6 +54,10 @@ repository, an unreadable or unwritable repository or unreadable standard input.
 `context` exits with 0 when it could answer, also for a path that belongs to no scope.
 `mcp` exits with 0 when standard input ends, and with 2 when it cannot write its answers.
 `ui` runs until it is stopped, and exits with 2 when it cannot listen on its port.
+`hook install claude-code` exits with 0 when the settings hold the hook, and with 2 when
+it could not run on the settings file: a root that is not a directory, a file that
+cannot be read or written, or one that soroe cannot rewrite without changing it. No rule
+of soroe refuses anything there, so it never exits with 1.
 `hook claude-code` exits with 0 whatever happens, so that it never blocks the agent.";
 
 const CURRENT_DIRECTORY: &str = ".";

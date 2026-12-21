@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use soroe_core::application::{self, Report, SourceUnavailable};
 use soroe_core::infrastructure::{
-    Checkouts, KnowledgeFiles, SessionFiles, StandardInput, SystemClock,
+    Checkouts, KnowledgeFiles, SessionFiles, StandardInput, SystemClock, replace_whole_file,
 };
 use soroe_hooks::claude_code;
 
@@ -115,35 +115,41 @@ const SESSION_MEMORY: &str = "SOROE_SESSION_MEMORY";
 const RUNTIME_DIRECTORY: &str = "XDG_RUNTIME_DIR";
 
 fn answer_the_claude_code_hook(unexpected: &[String]) {
+    let memory = session_memory();
     let answered = panic::catch_unwind(AssertUnwindSafe(|| {
         let mut bytes = Vec::new();
         if let Err(error) = io::stdin().lock().read_to_end(&mut bytes) {
-            return claude_code::HookAnswer {
-                stdout: String::new(),
-                diagnostics: vec![format!("cannot read standard input: {error}")],
-            };
+            return claude_code::HookAnswer::silent(vec![format!(
+                "cannot read standard input: {error}"
+            )]);
         }
         let Ok(input) = String::from_utf8(bytes) else {
-            return claude_code::HookAnswer {
-                stdout: String::new(),
-                diagnostics: vec!["standard input is not UTF-8".to_string()],
-            };
+            return claude_code::HookAnswer::silent(vec![
+                "standard input is not UTF-8".to_string(),
+            ]);
         };
-        claude_code::answer(&input, &Checkouts, &session_memory())
+        claude_code::answer(&input, &Checkouts, &memory)
     }));
-    let answer = answered.unwrap_or_else(|_| claude_code::HookAnswer {
-        stdout: String::new(),
-        diagnostics: vec!["the hook stopped on an internal error".to_string()],
-    });
-    let mut output = io::stdout().lock();
-    let _ = output
-        .write_all(answer.stdout.as_bytes())
-        .and_then(|()| output.flush());
+    let diagnostics = match answered {
+        Ok(answer) => {
+            let mut output = io::stdout().lock();
+            let printed = output
+                .write_all(answer.stdout.as_bytes())
+                .and_then(|()| output.flush());
+            drop(output);
+            panic::catch_unwind(AssertUnwindSafe(move || match printed {
+                Ok(()) => answer.written(),
+                Err(error) => answer.not_written(&error.to_string()),
+            }))
+            .unwrap_or_else(|_| vec!["the hook stopped on an internal error".to_string()])
+        }
+        Err(_) => vec!["the hook stopped on an internal error".to_string()],
+    };
     let mut errors = io::stderr().lock();
     for word in unexpected {
         let _ = writeln!(errors, "soroe hook: ignored the argument `{word}`");
     }
-    for diagnostic in &answer.diagnostics {
+    for diagnostic in &diagnostics {
         let _ = writeln!(errors, "soroe hook: {diagnostic}");
     }
 }
@@ -158,6 +164,12 @@ fn session_memory() -> SessionFiles {
 }
 
 fn install_the_claude_code_hook(root: &Path) -> Result<Outcome, SourceUnavailable> {
+    if !root.is_dir() {
+        return Err(SourceUnavailable(format!(
+            "{} is not a directory, so there is no repository to add the hook to. Nothing was written",
+            root.display()
+        )));
+    }
     let settings = root.join(claude_code::SETTINGS_FILE);
     let shown = settings.display().to_string();
     let existing = match fs::read_to_string(&settings) {
@@ -180,11 +192,18 @@ fn install_the_claude_code_hook(root: &Path) -> Result<Outcome, SourceUnavailabl
                 SourceUnavailable(format!("cannot create {}: {error}", directory.display()))
             })?;
         }
-        fs::write(&settings, &installation.text)
-            .map_err(|error| SourceUnavailable(format!("cannot write {shown}: {error}")))?;
+        replace_whole_file(&settings, &installation.text).map_err(|error| {
+            SourceUnavailable(format!(
+                "cannot write {shown}: {error}. The file was left as it was"
+            ))
+        })?;
     }
     Ok(presentation::hook_installed(
-        claude_code::installation_report(&shown, &installation),
+        claude_code::installation_report(
+            &shown,
+            &installation,
+            Checkouts::is_checkout_with_knowledge(root),
+        ),
     ))
 }
 

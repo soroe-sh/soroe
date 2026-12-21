@@ -1,5 +1,5 @@
 use serde_json::Value;
-use soroe_core::domain::SessionId;
+use soroe_core::domain::{AgentId, Recipient, SessionId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolEvent {
@@ -20,11 +20,11 @@ impl ToolEvent {
 pub enum HookCall {
     FileEdited {
         event: ToolEvent,
-        session: Result<SessionId, String>,
+        recipient: Result<Recipient, String>,
         file: String,
     },
     ContextReplaced {
-        session: Result<SessionId, String>,
+        recipient: Result<Recipient, String>,
         source: String,
     },
     Ignored(String),
@@ -40,7 +40,7 @@ pub fn read(input: &str) -> HookCall {
     let Some(event) = value.get("hook_event_name").and_then(Value::as_str) else {
         return HookCall::Ignored("the input names no `hook_event_name`".to_string());
     };
-    let session = session_of(&value);
+    let recipient = recipient_of(&value);
     match event {
         "PreToolUse" | "PostToolUse" => {
             let event = if event == "PreToolUse" {
@@ -55,7 +55,7 @@ pub fn read(input: &str) -> HookCall {
             {
                 Some(file) => HookCall::FileEdited {
                     event,
-                    session,
+                    recipient,
                     file: file.to_string(),
                 },
                 None => HookCall::Ignored(format!(
@@ -67,7 +67,7 @@ pub fn read(input: &str) -> HookCall {
         "SessionStart" => match value.get("source").and_then(Value::as_str) {
             Some(source) if CONTEXT_REPLACING_SOURCES.contains(&source) => {
                 HookCall::ContextReplaced {
-                    session,
+                    recipient,
                     source: source.to_string(),
                 }
             }
@@ -80,20 +80,27 @@ pub fn read(input: &str) -> HookCall {
     }
 }
 
-fn session_of(value: &Value) -> Result<SessionId, String> {
+fn recipient_of(value: &Value) -> Result<Recipient, String> {
     let text = value
         .get("session_id")
         .and_then(Value::as_str)
         .ok_or_else(|| "the input carries no `session_id`".to_string())?;
-    SessionId::parse(text).map_err(|refusal| refusal.to_string())
+    let session = SessionId::parse(text).map_err(|refusal| refusal.to_string())?;
+    match value.get("agent_id") {
+        None | Some(Value::Null) => Ok(Recipient::main_agent_of(session)),
+        Some(Value::String(agent)) => AgentId::parse(agent)
+            .map(|agent| Recipient::subagent(session, agent))
+            .map_err(|refusal| refusal.to_string()),
+        Some(_) => Err("the `agent_id` of the input is not a string".to_string()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn session(text: &str) -> Result<SessionId, String> {
-        Ok(SessionId::parse(text).unwrap())
+    fn session(text: &str) -> Result<Recipient, String> {
+        Ok(Recipient::main_agent_of(SessionId::parse(text).unwrap()))
     }
 
     #[test]
@@ -114,7 +121,7 @@ mod tests {
             read(input),
             HookCall::FileEdited {
                 event: ToolEvent::PostToolUse,
-                session: session("abc123"),
+                recipient: session("abc123"),
                 file: "/work/repo/src/a.rs".to_string()
             }
         );
@@ -123,20 +130,52 @@ mod tests {
     #[test]
     fn an_edit_without_a_usable_session_still_names_its_file() {
         let input = r#"{"hook_event_name":"PostToolUse","tool_name":"Edit","session_id":"../x","tool_input":{"file_path":"/r/a.rs","old_string":"a","new_string":"b"}}"#;
-        let HookCall::FileEdited { session, file, .. } = read(input) else {
+        let HookCall::FileEdited {
+            recipient, file, ..
+        } = read(input)
+        else {
             panic!("not an edit");
         };
         assert_eq!(file, "/r/a.rs");
-        assert!(session.unwrap_err().contains("holds '.'"));
+        assert!(recipient.unwrap_err().contains("holds '.'"));
         let missing = r#"{"hook_event_name":"PreToolUse","tool_input":{"file_path":"/r/a.rs"}}"#;
         assert!(matches!(
             read(missing),
             HookCall::FileEdited {
                 event: ToolEvent::PreToolUse,
-                session: Err(_),
+                recipient: Err(_),
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn an_edit_inside_a_subagent_names_the_agent() {
+        let input = r#"{"session_id":"s1","agent_id":"agent-abc123","agent_type":"Explore","hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"/r/a.rs"}}"#;
+        assert_eq!(
+            read(input),
+            HookCall::FileEdited {
+                event: ToolEvent::PostToolUse,
+                recipient: Ok(Recipient::subagent(
+                    SessionId::parse("s1").unwrap(),
+                    AgentId::parse("agent-abc123").unwrap()
+                )),
+                file: "/r/a.rs".to_string()
+            }
+        );
+        for (agent, reason) in [
+            (r#""../x""#, "the agent id holds '.'"),
+            (r#""""#, "the agent id is empty"),
+            ("7", "the `agent_id` of the input is not a string"),
+        ] {
+            let input = format!(
+                r#"{{"session_id":"s1","agent_id":{agent},"hook_event_name":"PostToolUse","tool_input":{{"file_path":"/r/a.rs"}}}}"#
+            );
+            let HookCall::FileEdited { recipient, .. } = read(&input) else {
+                panic!("not an edit");
+            };
+            assert!(recipient.unwrap_err().starts_with(reason), "{agent}");
+        }
     }
 
     #[test]
@@ -148,7 +187,7 @@ mod tests {
             assert_eq!(
                 read(&input),
                 HookCall::ContextReplaced {
-                    session: session("abc"),
+                    recipient: session("abc"),
                     source: source.to_string()
                 }
             );

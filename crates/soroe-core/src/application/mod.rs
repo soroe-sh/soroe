@@ -13,8 +13,8 @@ pub use check::{
 pub use context::contexts_of;
 pub use decision::decision_of;
 pub use delivery::{
-    Briefing, HeldRecord, Located, MemoryUnavailable, News, SessionMemory, Workspace,
-    brief_on_edit, forget_deliveries,
+    Briefing, HeldRecord, Located, MemoryUnavailable, News, RepositoryRoot, SessionMemory,
+    Workspace, brief_on_edit, forget_deliveries,
 };
 pub use intent_record::{DescriptionSource, check_intent_record};
 pub use ticket_writing::{

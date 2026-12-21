@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
@@ -133,13 +133,33 @@ fn silent(output: &Output) {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "", "{output:?}");
 }
 
-fn memory_files(scratch: &Scratch) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(scratch.memory())
+fn names_in(directory: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(directory)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
     names
+}
+
+fn memory_files(scratch: &Scratch) -> Vec<String> {
+    names_in(&scratch.memory())
+}
+
+fn records_of(scratch: &Scratch, session: &str) -> Vec<String> {
+    let directory = scratch.memory().join(session);
+    names_in(&directory)
+        .into_iter()
+        .map(|name| fs::read_to_string(directory.join(name)).unwrap())
+        .collect()
+}
+
+fn given_in(record: &str) -> Vec<String> {
+    record
+        .lines()
+        .filter(|line| line.starts_with("D-"))
+        .map(str::to_string)
+        .collect()
 }
 
 #[test]
@@ -275,10 +295,8 @@ fn an_edit_brings_the_decisions_once_per_session_and_again_after_a_compaction() 
     silent(&scratch.hook(&session_start("session-2", "clear")));
     assert!(context_of(&scratch.edit("session-2", "src/lib.rs")).contains("D-0001"));
 
-    assert_eq!(
-        memory_files(&scratch),
-        ["session-1.delivered", "session-2.delivered"]
-    );
+    assert_eq!(memory_files(&scratch), ["session-1", "session-2"]);
+    assert_eq!(names_in(&scratch.memory().join("session-1")).len(), 1);
 }
 
 #[test]
@@ -312,7 +330,7 @@ fn whatever_goes_wrong_the_hook_exits_with_0() {
         "tool_input": {"file_path": scratch.file("src/a.rs")}
     });
     assert!(context_of(&scratch.hook(&anonymous.to_string())).contains("D-0001"));
-    assert_eq!(memory_files(&scratch), ["session-9.delivered"]);
+    assert_eq!(memory_files(&scratch), ["session-9"]);
 }
 
 #[test]
@@ -388,6 +406,293 @@ fn edits_of_one_session_at_once_deliver_each_decision_once() {
         .filter(|stdout| !stdout.is_empty())
         .collect();
     assert_eq!(printed.len(), 1, "{printed:?}");
-    let written = fs::read_to_string(scratch.memory().join("session-1.delivered")).unwrap();
-    assert_eq!(written, "soroe delivered decisions, version 1\nD-0001\n");
+    let records = records_of(&scratch, "session-1");
+    assert_eq!(records.len(), 1);
+    assert_eq!(given_in(&records[0]), ["D-0001"]);
+    assert!(records[0].starts_with("soroe delivered decisions, version 2\nrepository: "));
+}
+
+fn decision_file(id: &str, title: &str, status: &str, replaces: &str, text: &str) -> String {
+    format!(
+        "---\nid: {id}\ntitle: {title}\nstatus: {status}\nscope: cross-cutting\norigin: inferred\ndate: 2026-12-21\n{replaces}---\n\n# {id}: {title}\n\n## Decision\n\n{text}\n\n## Why\n\nA reason.\n\n## Check\n\nNone yet.\n"
+    )
+}
+
+fn subagent_edit(session: &str, agent: &str, file: &str) -> String {
+    let mut input: Value = serde_json::from_str(&edit_input(session, file)).unwrap();
+    input["agent_id"] = json!(agent);
+    input["agent_type"] = json!("Explore");
+    input.to_string()
+}
+
+#[test]
+fn two_repositories_with_the_same_ids_are_remembered_apart_in_one_session() {
+    let scratch = Scratch::new("two-repositories");
+    let other = Scratch::new("two-repositories-other");
+    let first = context_of(&scratch.edit("session-1", "billing/a.rs"));
+    assert!(first.contains("D-0001 (accepted"), "{first}");
+    let second = context_of(&scratch.hook(&edit_input("session-1", &other.file("src/a.rs"))));
+    assert!(second.contains("D-0001 (accepted"), "{second}");
+    assert!(!second.contains("listed earlier"), "{second}");
+    silent(&scratch.hook(&edit_input("session-1", &other.file("src/b.rs"))));
+    silent(&scratch.edit("session-1", "billing/b.rs"));
+    assert_eq!(records_of(&scratch, "session-1").len(), 2);
+}
+
+#[test]
+fn a_subagent_gets_the_decisions_itself_and_a_compaction_forgets_only_the_main_agent() {
+    let scratch = Scratch::new("subagent");
+    let other = Scratch::new("subagent-other");
+    let main_here = scratch.file("src/a.rs");
+    let main_there = other.file("src/a.rs");
+    context_of(&scratch.hook(&edit_input("session-1", &main_here)));
+    context_of(&scratch.hook(&edit_input("session-1", &main_there)));
+    let sub = context_of(&scratch.hook(&subagent_edit("session-1", "agent-7", &main_here)));
+    assert!(sub.contains("D-0001 (accepted"), "{sub}");
+    silent(&scratch.hook(&subagent_edit("session-1", "agent-7", &main_here)));
+    let hostile = scratch.hook(&subagent_edit("session-1", "../x", &main_here));
+    assert!(context_of(&hostile).contains("D-0001"));
+    assert!(String::from_utf8_lossy(&hostile.stderr).contains("the agent id holds '.'"));
+    silent(&scratch.hook(&session_start("session-1", "compact")));
+    assert!(context_of(&scratch.hook(&edit_input("session-1", &main_here))).contains("D-0001"));
+    assert!(context_of(&scratch.hook(&edit_input("session-1", &main_there))).contains("D-0001"));
+    silent(&scratch.hook(&subagent_edit("session-1", "agent-7", &main_here)));
+}
+
+#[test]
+fn a_path_inside_the_git_directory_gets_nothing() {
+    let scratch = Scratch::new("git-directory");
+    silent(&scratch.edit("session-1", ".git/config"));
+    assert!(memory_files(&scratch).is_empty());
+}
+
+#[test]
+fn every_decision_comes_in_full_exactly_once_over_a_few_edits_and_nothing_unshown_is_kept() {
+    let scratch = Scratch::new("batches");
+    for n in 3..=30 {
+        let id = format!("D-{n:04}");
+        scratch.write(
+            &format!("docs/decisions/{id}-long.md"),
+            &decision_file(
+                &id,
+                &format!("Long decision {n}"),
+                "proposed",
+                "",
+                &format!("Rule {n}. {}", "word ".repeat(150)),
+            ),
+        );
+    }
+    let mut shown_in_full: Vec<String> = Vec::new();
+    let mut edits_with_news = 0;
+    for _ in 0..10 {
+        let output = scratch.edit("session-1", "src/a.rs");
+        if output.stdout.is_empty() {
+            silent(&output);
+            break;
+        }
+        edits_with_news += 1;
+        let context = context_of(&output);
+        assert!(context.encode_utf16().count() <= 9_000);
+        for line in context.lines() {
+            if let Some((id, _)) = line.split_once(" (")
+                && id.starts_with("D-")
+                && !line.starts_with("- ")
+            {
+                shown_in_full.push(id.to_string());
+            }
+        }
+        let mut kept = given_in(&records_of(&scratch, "session-1")[0]);
+        let mut expected = shown_in_full.clone();
+        kept.sort();
+        expected.sort();
+        assert_eq!(kept, expected, "{context}");
+        if edits_with_news == 1 {
+            assert!(
+                context.contains("did not fit within the size limit"),
+                "{context}"
+            );
+        }
+    }
+    assert!((2..10).contains(&edits_with_news), "{edits_with_news}");
+    let mut every: Vec<String> = (1..=30)
+        .filter(|n| *n != 2)
+        .map(|n| format!("D-{n:04}"))
+        .collect();
+    let mut seen = shown_in_full.clone();
+    seen.sort();
+    every.sort();
+    assert_eq!(seen, every);
+}
+
+#[test]
+fn an_oversized_decision_does_not_hold_back_a_short_one() {
+    let scratch = Scratch::new("oversized");
+    scratch.write(
+        "docs/decisions/D-0003-huge.md",
+        &decision_file("D-0003", "Huge", "proposed", "", &"word ".repeat(4_000)),
+    );
+    let context = context_of(&scratch.edit("session-1", "src/a.rs"));
+    assert!(
+        context.contains("> Every surface goes through the core."),
+        "{context}"
+    );
+    assert!(
+        context.contains(
+            "D-0003 (proposed, scope `cross-cutting`): Huge\nIts text is too long to quote"
+        ),
+        "{context}"
+    );
+    silent(&scratch.edit("session-1", "src/a.rs"));
+}
+
+#[test]
+fn a_decision_that_a_proposed_one_would_replace_says_so() {
+    let scratch = Scratch::new("replacement");
+    scratch.write(
+        "docs/decisions/D-0003-new-path.md",
+        &decision_file(
+            "D-0003",
+            "A new write path",
+            "proposed",
+            "replaces: [D-0001]\n",
+            "Surfaces write through the journal.",
+        ),
+    );
+    let context = context_of(&scratch.edit("session-1", "src/a.rs"));
+    assert!(
+        context.contains("D-0001 (accepted, scope `cross-cutting`): One write path\nD-0003, proposed and not yet ruled on, would replace it.\n"),
+        "{context}"
+    );
+}
+
+#[test]
+fn a_delivery_that_cannot_be_written_is_not_remembered() {
+    let scratch = Scratch::new("closed-stdout");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_soroe"))
+        .args(["hook", "claude-code"])
+        .env("SOROE_SESSION_MEMORY", scratch.memory())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(edit_input("session-1", &scratch.file("src/a.rs")).as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("nothing is remembered as given"),
+        "{output:?}"
+    );
+    assert!(context_of(&scratch.edit("session-1", "src/a.rs")).contains("D-0001"));
+}
+
+#[test]
+fn install_refuses_a_root_that_does_not_exist_and_warns_about_one_without_knowledge() {
+    let scratch = Scratch::new("install-root");
+    let missing = scratch.root.join("nonexistent-root");
+    let refused = scratch.soroe(
+        &[
+            "hook",
+            "install",
+            "claude-code",
+            "--root",
+            missing.to_str().unwrap(),
+        ],
+        b"",
+    );
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("is not a directory"));
+    assert!(!missing.exists());
+
+    let bare = scratch.root.join("bare");
+    fs::create_dir_all(&bare).unwrap();
+    let output = scratch.soroe(
+        &[
+            "hook",
+            "install",
+            "claude-code",
+            "--root",
+            bare.to_str().unwrap(),
+        ],
+        b"",
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("the hook stays silent there until the repository has knowledge")
+    );
+    assert!(bare.join(".claude/settings.json").is_file());
+
+    let root = scratch.repository();
+    let output = scratch.soroe(
+        &[
+            "hook",
+            "install",
+            "claude-code",
+            "--root",
+            root.to_str().unwrap(),
+        ],
+        b"",
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("stays silent"));
+}
+
+#[test]
+fn install_keeps_soroe_entries_of_other_events_and_replaces_the_shell_form_with_a_path() {
+    let scratch = Scratch::new("install-entries");
+    let root = scratch.repository();
+    let root = root.to_str().unwrap();
+    scratch.write(
+        ".claude/settings.json",
+        r#"{"hooks": {
+            "Stop": [{"hooks": [{"type": "command", "command": "soroe", "args": ["hook", "claude-code"]}]}],
+            "PostToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "/usr/local/bin/soroe hook claude-code"}]}]
+        }}"#,
+    );
+    let output = scratch.soroe(&["hook", "install", "claude-code", "--root", root], b"");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("It replaced 1 older entry of soroe.")
+    );
+    let written: Value = serde_json::from_str(
+        &fs::read_to_string(scratch.repository().join(".claude/settings.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(written["hooks"]["Stop"][0]["hooks"][0]["command"], "soroe");
+    assert_eq!(written["hooks"]["PostToolUse"].as_array().unwrap().len(), 1);
+    assert_eq!(written["hooks"]["PostToolUse"][0]["matcher"], "Edit|Write");
+    let leftovers: Vec<String> = names_in(&scratch.repository().join(".claude"));
+    assert_eq!(leftovers, ["settings.json"]);
+}
+
+#[test]
+fn install_refuses_a_file_whose_values_would_change_and_one_with_a_byte_order_mark() {
+    let scratch = Scratch::new("install-values");
+    let root = scratch.repository();
+    let root = root.to_str().unwrap();
+    for (text, reason) in [
+        (
+            r#"{"limits": {"big": 123456789012345678901234567890}}"#,
+            "the number 123456789012345678901234567890 at `limits.big` would not be written back with the same value",
+        ),
+        ("\u{FEFF}{}", "byte order mark"),
+    ] {
+        scratch.write(".claude/settings.json", text);
+        let refused = scratch.soroe(&["hook", "install", "claude-code", "--root", root], b"");
+        assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains(reason),
+            "{refused:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(scratch.repository().join(".claude/settings.json")).unwrap(),
+            text
+        );
+    }
 }

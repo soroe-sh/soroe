@@ -2,10 +2,14 @@ use std::fmt;
 
 use serde_json::{Map, Value, json};
 
+use super::numbers;
+
 pub const SETTINGS_FILE: &str = ".claude/settings.json";
 pub const PROGRAM: &str = "soroe";
 pub const ARGUMENTS: [&str; 2] = ["hook", "claude-code"];
 pub const TIMEOUT_SECONDS: u64 = 10;
+const BYTE_ORDER_MARK: char = '\u{FEFF}';
+const WINDOWS_PROGRAM: &str = "soroe.exe";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -58,6 +62,8 @@ pub struct Installation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsRefusal {
+    ByteOrderMark,
+    NumberWouldChange { key: String, number: String },
     NotJson(String),
     NotAnObject,
     HooksNotAnObject,
@@ -70,6 +76,13 @@ pub enum SettingsRefusal {
 impl fmt::Display for SettingsRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::ByteOrderMark => f.write_str(
+                "it begins with a UTF-8 byte order mark, which JSON does not allow: remove the mark, the three bytes EF BB BF at its start",
+            ),
+            Self::NumberWouldChange { key, number } => write!(
+                f,
+                "the number {number} at `{key}` would not be written back with the same value, since soroe reads numbers as 64-bit integers or floating-point numbers"
+            ),
             Self::NotJson(error) => write!(f, "it is not valid JSON ({error})"),
             Self::NotAnObject => f.write_str("it does not hold a JSON object"),
             Self::HooksNotAnObject => f.write_str("its `hooks` is not an object of events"),
@@ -100,10 +113,16 @@ pub fn install(existing: Option<&str>) -> Result<Installation, SettingsRefusal> 
             replaced_handlers: 0,
         });
     };
+    if existing.starts_with(BYTE_ORDER_MARK) {
+        return Err(SettingsRefusal::ByteOrderMark);
+    }
     let mut value: Value = serde_json::from_str(existing)
         .map_err(|error| SettingsRefusal::NotJson(error.to_string()))?;
     let settings = value.as_object_mut().ok_or(SettingsRefusal::NotAnObject)?;
     check_shape(settings)?;
+    if let Some((key, number)) = numbers::first_that_would_change(existing) {
+        return Err(SettingsRefusal::NumberWouldChange { key, number });
+    }
     if is_installed(settings) {
         return Ok(Installation {
             change: Change::Unchanged,
@@ -161,12 +180,31 @@ fn check_shape(settings: &Map<String, Value>) -> Result<(), SettingsRefusal> {
     Ok(())
 }
 
+fn is_soroe(program: &str) -> bool {
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    name == PROGRAM || name == WINDOWS_PROGRAM
+}
+
+fn program_and_rest(command: &str) -> (&str, &str) {
+    for quote in ['"', '\''] {
+        if let Some(quoted) = command.strip_prefix(quote) {
+            return match quoted.find(quote) {
+                Some(end) => (&quoted[..end], &quoted[end + 1..]),
+                None => (command, ""),
+            };
+        }
+    }
+    match command.find(char::is_whitespace) {
+        Some(end) => (&command[..end], &command[end..]),
+        None => (command, ""),
+    }
+}
+
 fn is_ours(handler: &Value) -> bool {
     let Some(command) = handler.get("command").and_then(Value::as_str) else {
         return false;
     };
-    let program = command.rsplit(['/', '\\']).next().unwrap_or(command);
-    let exec_form = (program == PROGRAM || program == "soroe.exe")
+    let exec_form = is_soroe(command)
         && handler
             .get("args")
             .and_then(Value::as_array)
@@ -177,20 +215,18 @@ fn is_ours(handler: &Value) -> bool {
                         .zip(ARGUMENTS)
                         .all(|(given, expected)| given.as_str() == Some(expected))
             });
+    let (program, rest) = program_and_rest(command.trim_start());
     let shell_form = handler.get("args").is_none()
-        && command
-            .split_whitespace()
-            .take(3)
-            .eq([PROGRAM, ARGUMENTS[0], ARGUMENTS[1]]);
+        && is_soroe(program)
+        && rest.split_whitespace().take(2).eq(ARGUMENTS);
     exec_form || shell_form
 }
 
 fn handlers_of(settings: &Map<String, Value>) -> impl Iterator<Item = &Value> {
-    settings
-        .get("hooks")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flat_map(|hooks| hooks.values())
+    let hooks = settings.get("hooks").and_then(Value::as_object);
+    ENTRIES
+        .iter()
+        .filter_map(move |entry| hooks.and_then(|hooks| hooks.get(entry.event)))
         .filter_map(Value::as_array)
         .flatten()
         .filter_map(|group| group.get("hooks").and_then(Value::as_array))
@@ -218,7 +254,10 @@ fn remove_ours(settings: &mut Map<String, Value>) -> usize {
     };
     let mut removed = 0;
     let mut emptied_events = Vec::new();
-    for (event, groups) in hooks.iter_mut() {
+    for (event, groups) in hooks
+        .iter_mut()
+        .filter(|(event, _)| ENTRIES.iter().any(|entry| entry.event == event.as_str()))
+    {
         let Some(groups) = groups.as_array_mut() else {
             continue;
         };
@@ -352,6 +391,78 @@ mod tests {
             ours()["PostToolUse"][0].clone()
         ]);
         assert_eq!(parsed(&installation.text), json!({ "hooks": expected }));
+    }
+
+    #[test]
+    fn a_soroe_entry_under_another_event_is_kept() {
+        let elsewhere = json!({"matcher": "", "hooks": [{"type": "command", "command": "soroe", "args": ["hook", "claude-code"]}]});
+        let existing = json!({"hooks": {"Stop": [elsewhere.clone()]}});
+        let installation = install(Some(&existing.to_string())).unwrap();
+        assert_eq!(installation.replaced_handlers, 0);
+        let mut expected = ours();
+        expected["Stop"] = json!([elsewhere]);
+        assert_eq!(parsed(&installation.text), json!({ "hooks": expected }));
+        let again = install(Some(&installation.text)).unwrap();
+        assert_eq!(again.change, Change::Unchanged);
+    }
+
+    #[test]
+    fn the_shell_form_with_a_path_is_ours() {
+        for command in [
+            "soroe hook claude-code",
+            "/usr/local/bin/soroe hook claude-code",
+            "\"/opt/my tools/soroe\" hook claude-code",
+            "'/usr/bin/soroe' hook claude-code --x",
+            "C:\\bin\\soroe.exe hook claude-code",
+        ] {
+            assert!(is_ours(&json!({"command": command})), "{command}");
+        }
+        for command in [
+            "/usr/local/bin/soroe-other hook claude-code",
+            "/usr/local/bin/soroe hook other",
+            "soroe hook",
+            "echo soroe hook claude-code",
+        ] {
+            assert!(!is_ours(&json!({"command": command})), "{command}");
+        }
+        let existing = json!({"hooks": {"PostToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "/usr/local/bin/soroe hook claude-code"}]}]}});
+        let installation = install(Some(&existing.to_string())).unwrap();
+        assert_eq!(installation.replaced_handlers, 1);
+        assert_eq!(parsed(&installation.text), json!({ "hooks": ours() }));
+    }
+
+    #[test]
+    fn a_number_that_would_change_is_refused_with_its_key() {
+        let text =
+            r#"{"env": {"LIMIT": "1"}, "limits": [1, {"big": 123456789012345678901234567890}]}"#;
+        assert_eq!(
+            install(Some(text)),
+            Err(SettingsRefusal::NumberWouldChange {
+                key: "limits[1].big".to_string(),
+                number: "123456789012345678901234567890".to_string()
+            })
+        );
+        assert_eq!(
+            install(Some(r#"{"a\u0062c": 0.10000000000000000000001}"#)),
+            Err(SettingsRefusal::NumberWouldChange {
+                key: "abc".to_string(),
+                number: "0.10000000000000000000001".to_string()
+            })
+        );
+        for kept in [
+            r#"{"n": 18446744073709551615}"#,
+            r#"{"n": -9223372036854775808}"#,
+            r#"{"n": 1e2, "m": 1.5E-3, "z": -0, "f": 0.1, "q": "123456789012345678901234567890"}"#,
+        ] {
+            assert!(install(Some(kept)).is_ok(), "{kept}");
+        }
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_refused_with_a_clear_reason() {
+        let refusal = install(Some("\u{FEFF}{}")).unwrap_err();
+        assert_eq!(refusal, SettingsRefusal::ByteOrderMark);
+        assert!(refusal.to_string().contains("byte order mark"));
     }
 
     #[test]

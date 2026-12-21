@@ -19,7 +19,10 @@ pub use at_least_one::AtLeastOne;
 pub use context::{Context, ContextScope};
 pub use day::Day;
 pub use decision::{Decision, DecisionText, Origin, Status};
-pub use delivery::{DeliveredDecision, Delivery, DeliveryRecord, NotASessionId, SessionId};
+pub use delivery::{
+    AgentId, DeliveredDecision, Delivery, DeliveryRecord, Form, HarnessIdKind, LONGEST_HARNESS_ID,
+    NotAHarnessId, Recipient, SessionId, Shown,
+};
 pub use gate::{Gate, Proof};
 pub use identifier::{DecisionId, GateId, IdRefusal, Reference, ScopeId, TicketId};
 pub use intent_record::{Description, IntentSection, Shortfall, WrittenSection};

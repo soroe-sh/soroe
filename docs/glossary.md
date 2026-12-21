@@ -31,8 +31,8 @@ One meaning per term, used the same way in the code and in the documents.
 | Mirror | A one-way sync, per field, with a tool already in place |
 | Push, pull | Context arrives without being sought, or the agent has to go and get it |
 | Hook | A command that a harness runs at a point of its life cycle, such as after a tool call, with a JSON input. `soroe hook claude-code` is such a command |
-| Session | One conversation of an agent in a harness, named by the id the harness gives it. soroe remembers per session which decisions it has delivered |
-| Delivery | The decisions in force for an edited file that a session had not been given yet, handed to the agent at once. Each decision is delivered once per session, and again after a compaction or `/clear` |
+| Session | One conversation in a harness, named by the id the harness gives it. A session has a main agent and may start subagents, each with a context of its own. soroe remembers per agent of a session and per repository which decisions it has given |
+| Delivery | The decisions in force for an edited file that an agent of a session had not been given yet in that repository, handed to it at once: as many in full as fit, the others announced for a later edit. A decision counts as given once its text was shown, or once it was named with where to read it because its text can never fit. It is given again to the main agent after a compaction or `/clear` |
 | Git ref | A named pointer in a repository. Dedicated refs live outside the code branches |
 | Violation | An integrity rule broken by an item of knowledge, before anyone knows where that item is written |
 | Finding | One problem reported by `soroe check`, with its file and line |

@@ -1,13 +1,26 @@
+use std::fs;
 use std::path::{Component, Path};
 
 use super::KnowledgeFiles;
-use crate::application::{Located, Workspace};
+use crate::application::{Located, RepositoryRoot, Workspace};
 use crate::domain::RepositoryPath;
 
 const GIT: &str = ".git";
 const KNOWLEDGE_DIRECTORIES: [&str; 2] = ["docs/decisions", "docs/scopes"];
 
 pub struct Checkouts;
+
+impl Checkouts {
+    pub fn is_checkout_with_knowledge(root: &Path) -> bool {
+        root.join(GIT).exists() && holds_knowledge(root)
+    }
+}
+
+fn holds_knowledge(root: &Path) -> bool {
+    KNOWLEDGE_DIRECTORIES
+        .iter()
+        .any(|knowledge| root.join(knowledge).is_dir())
+}
 
 impl Workspace for Checkouts {
     type Source = KnowledgeFiles;
@@ -21,10 +34,7 @@ impl Workspace for Checkouts {
             .ancestors()
             .skip(1)
             .find(|directory| directory.join(GIT).exists())?;
-        if !KNOWLEDGE_DIRECTORIES
-            .iter()
-            .any(|knowledge| root.join(knowledge).is_dir())
-        {
+        if !holds_knowledge(root) {
             return None;
         }
         let segments = file
@@ -38,9 +48,14 @@ impl Workspace for Checkouts {
                 Component::RootDir | Component::Prefix(_) => None,
             })
             .collect::<Option<Vec<String>>>()?;
+        if segments.iter().any(|segment| segment == GIT) {
+            return None;
+        }
+        let identity = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         Some(Located {
             knowledge: KnowledgeFiles::at(root),
             path: RepositoryPath::parse(&segments.join("/")).ok()?,
+            repository: RepositoryRoot::at(identity),
         })
     }
 }
@@ -115,6 +130,54 @@ mod tests {
         assert_eq!(located(&scratch.path("plain/src/a.rs")), None);
         assert_eq!(located("src/a.rs"), None);
         assert_eq!(located(""), None);
+    }
+
+    #[test]
+    fn a_file_inside_the_git_directory_is_not_located() {
+        let scratch = Scratch::new("git-directory");
+        scratch.make("repo/.git/hooks");
+        scratch.make("repo/docs/scopes");
+        assert_eq!(located(&scratch.path("repo/.git/config")), None);
+        assert_eq!(located(&scratch.path("repo/.git/hooks/pre-commit")), None);
+        assert_eq!(located(&scratch.path("repo/src/.git/x")), None);
+        assert_eq!(
+            located(&scratch.path("repo/.github/workflows/a.yml")),
+            Some(".github/workflows/a.yml".to_string())
+        );
+    }
+
+    #[test]
+    fn a_located_file_names_the_canonical_root_of_its_repository() {
+        let scratch = Scratch::new("identity");
+        scratch.make("repo/.git");
+        scratch.make("repo/docs/scopes");
+        let canonical = fs::canonicalize(scratch.0.join("repo")).unwrap();
+        let located = Checkouts.locate(&scratch.path("repo/src/a.rs")).unwrap();
+        assert_eq!(located.repository.as_path(), canonical);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(scratch.0.join("repo"), scratch.0.join("alias")).unwrap();
+            let through_link = Checkouts.locate(&scratch.path("alias/src/a.rs")).unwrap();
+            assert_eq!(through_link.repository, located.repository);
+        }
+    }
+
+    #[test]
+    fn a_checkout_with_knowledge_is_told_apart_from_a_bare_directory() {
+        let scratch = Scratch::new("with-knowledge");
+        scratch.make("repo/.git");
+        scratch.make("repo/docs/decisions");
+        scratch.make("plain/docs/decisions");
+        scratch.make("empty/.git");
+        assert!(Checkouts::is_checkout_with_knowledge(
+            &scratch.0.join("repo")
+        ));
+        assert!(!Checkouts::is_checkout_with_knowledge(
+            &scratch.0.join("plain")
+        ));
+        assert!(!Checkouts::is_checkout_with_knowledge(
+            &scratch.0.join("empty")
+        ));
     }
 
     #[test]
