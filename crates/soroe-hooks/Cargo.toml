@@ -4,6 +4,7 @@ description = "Harness hooks of soroe: push the decisions in force for an edited
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]
