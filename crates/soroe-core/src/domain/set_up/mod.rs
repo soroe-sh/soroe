@@ -88,6 +88,7 @@ pub struct Survey {
     pub workflow: Presence,
     pub origin: Option<String>,
     pub git_hook: Result<HookPlan, HookRefusal>,
+    pub git_hooks_of_this_clone: bool,
     pub harnesses: Vec<HarnessSurvey>,
 }
 
@@ -128,6 +129,7 @@ pub enum LeftOut {
     NoOrigin,
     OriginNotOnGitHub(ForgeOfOrigin),
     HarnessNotFound,
+    GitHooksElsewhere,
     GitHookNeedsItsCommand(HookPlan),
     GitHookRefused(HookRefusal),
     SettingsHoldOtherSettings,
@@ -253,6 +255,7 @@ pub fn plan_set_up(request: &SetUpRequest, survey: &Survey) -> Result<SetUpPlan,
     steps.push(Step {
         item: Item::GitHook,
         outcome: match survey.git_hook {
+            _ if !survey.git_hooks_of_this_clone => Outcome::LeaveOut(LeftOut::GitHooksElsewhere),
             Ok(HookPlan::Create) => Outcome::Write,
             Ok(HookPlan::Unchanged) => Outcome::Keep,
             Ok(plan) => Outcome::LeaveOut(LeftOut::GitHookNeedsItsCommand(plan)),
@@ -334,6 +337,7 @@ mod tests {
             workflow: Presence::Absent,
             origin: Some("git@github.com:acme/shop.git".to_string()),
             git_hook: Ok(HookPlan::Create),
+            git_hooks_of_this_clone: true,
             harnesses: vec![HarnessSurvey {
                 harness: Harness::ClaudeCode,
                 in_use: false,
@@ -584,6 +588,22 @@ mod tests {
             };
             let plan = plan_set_up(&ana(), &survey).unwrap();
             assert_eq!(outcome_of(&plan, Item::GitHook), outcome);
+        }
+    }
+
+    #[test]
+    fn the_git_hook_is_left_out_where_the_configuration_sends_hooks_elsewhere() {
+        for hook in [Ok(HookPlan::Create), Ok(HookPlan::Unchanged)] {
+            let survey = Survey {
+                git_hook: hook,
+                git_hooks_of_this_clone: false,
+                ..empty()
+            };
+            let plan = plan_set_up(&ana(), &survey).unwrap();
+            assert_eq!(
+                outcome_of(&plan, Item::GitHook),
+                Outcome::LeaveOut(LeftOut::GitHooksElsewhere)
+            );
         }
     }
 

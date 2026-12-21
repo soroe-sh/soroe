@@ -286,7 +286,11 @@ fn items_text(root: &Path, hooks: &HooksDirectory, lines: &[(Item, Line)], mode:
                 "  {KEPT:<12}{path}: it appeared while soroe was working, left as it is"
             ),
             Line::LeftOut(left_out) => {
-                writeln!(text, "  {LEFT_OUT:<12}{path}: {}", reason(*item, left_out))
+                writeln!(
+                    text,
+                    "  {LEFT_OUT:<12}{path}: {}",
+                    reason(*item, left_out, hooks)
+                )
             }
         };
     }
@@ -309,7 +313,7 @@ fn shown_item(root: &Path, hooks: &HooksDirectory, item: Item) -> String {
     }
 }
 
-fn reason(item: Item, left_out: &LeftOut) -> String {
+fn reason(item: Item, left_out: &LeftOut, hooks: &HooksDirectory) -> String {
     match left_out {
         LeftOut::AnotherScopeIsThere => {
             "docs/scopes already holds a scope, so the repository needs no first one".to_string()
@@ -336,6 +340,16 @@ fn reason(item: Item, left_out: &LeftOut) -> String {
             ),
             _ => "the harness is not used here".to_string(),
         },
+        LeftOut::GitHooksElsewhere => format!(
+            "git runs the hooks of this clone from {}, as its configuration sets it, such as `core.hooksPath`, and not from the `.git/hooks` of this clone{}. soroe init writes the git hook only in the `.git/hooks` of this clone, so it leaves it out: run `soroe hook install git` to install it in {} knowingly",
+            hooks.shown(),
+            if hooks.inside_working_tree {
+                ": that directory is inside the working tree, where a hook that is committed reaches every clone"
+            } else {
+                ": that directory may be shared with other repositories"
+            },
+            hooks.shown()
+        ),
         LeftOut::GitHookNeedsItsCommand(HookPlan::SetAsideThenCreate) => format!(
             "a `prepare-commit-msg` hook that is not soroe's is there, and soroe init changes nothing that exists: `soroe hook install git` keeps it under the name {SET_ASIDE_HOOK} and runs it first"
         ),

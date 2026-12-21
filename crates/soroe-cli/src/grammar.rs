@@ -74,8 +74,9 @@ fn init_long() -> String {
 Set up the git repository it runs in for soroe: the folders of knowledge and tickets,
 a first scope `cross-cutting` over every path when there is no scope yet, AGENTS.md,
 and, for GitHub, the pull request template and the workflow .github/workflows/soroe.yml.
-It installs the git hook, and the hook of Claude Code when the root holds `.claude` or
-`--harness claude-code` asks for it. It first plans everything and checks every
+It installs the git hook in the `.git/hooks` of the clone, and leaves it out, naming the
+directory, where the configuration of git sends the hooks elsewhere. It installs the
+hook of Claude Code when the root holds `.claude` or `--harness claude-code` asks for it. It first plans everything and checks every
 precondition, then writes. It never changes a file that is there, and a second run
 writes nothing. It prints one line per item: written, kept or left out, and why.
 

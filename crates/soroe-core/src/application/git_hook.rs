@@ -10,6 +10,7 @@ use crate::domain::{
 pub struct HooksDirectory {
     path: PathBuf,
     pub inside_working_tree: bool,
+    pub of_this_clone: bool,
 }
 
 impl HooksDirectory {
@@ -17,7 +18,13 @@ impl HooksDirectory {
         Self {
             path,
             inside_working_tree,
+            of_this_clone: true,
         }
+    }
+
+    pub(crate) fn set_by_the_configuration(mut self) -> Self {
+        self.of_this_clone = false;
+        self
     }
 
     pub(crate) fn as_path(&self) -> &Path {

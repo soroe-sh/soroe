@@ -148,6 +148,7 @@ where
             workflow: presence(WORKFLOW_FILE)?,
             origin: self.git.origin_url().map_err(SetUpNotPossible::Git)?,
             git_hook: slots.plan(),
+            git_hooks_of_this_clone: hooks_directory.of_this_clone,
             harnesses,
         };
         let plan = match plan_set_up(request, &survey) {

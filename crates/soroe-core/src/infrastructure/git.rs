@@ -175,7 +175,7 @@ impl Trailers for Git {
 impl GitRepository for Git {
     fn hooks_directory(&self) -> Result<HooksDirectory, GitUnavailable> {
         let hooks = self.run(
-            &["rev-parse", "--path-format=absolute", "--git-path", "hooks"],
+            &["rev-parse", "--path-format=absolute", "--git-path", HOOKS],
             "",
         )?;
         let path = PathBuf::from(hooks.trim_end_matches(['\n', '\r']));
@@ -184,11 +184,23 @@ impl GitRepository for Git {
             .ok()
             .map(|top| PathBuf::from(top.trim_end_matches(['\n', '\r'])))
             .is_some_and(|top| is_inside(&path, &top));
-        Ok(HooksDirectory::at(path, inside_working_tree))
+        let own = self
+            .run(
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                "",
+            )
+            .map(|common| PathBuf::from(common.trim_end_matches(['\n', '\r'])).join(HOOKS))?;
+        let directory = HooksDirectory::at(path.clone(), inside_working_tree);
+        Ok(if resolved(&own) == resolved(&path) {
+            directory
+        } else {
+            directory.set_by_the_configuration()
+        })
     }
 }
 
 const ORIGIN: &str = "origin";
+const HOOKS: &str = "hooks";
 const FETCH: &str = " (fetch)";
 
 impl Remotes for Git {

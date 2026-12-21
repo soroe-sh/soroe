@@ -1164,3 +1164,53 @@ fn in_the_git_directory_it_names_the_working_tree_instead_of_asking_for_git_init
     }
     assert!(snapshot(&repository) == before);
 }
+
+#[test]
+fn a_hooks_directory_that_the_configuration_sets_elsewhere_is_named_and_left_alone() {
+    let lab = Lab::new("hooks-path");
+    let shared = lab.root.join("shared-hooks");
+    fs::create_dir_all(&shared).unwrap();
+    for (name, hooks_path, shown) in [
+        ("outside", shared.display().to_string(), shared.clone()),
+        (
+            "inside",
+            "tools/hooks".to_string(),
+            lab.root.join("inside/tools/hooks"),
+        ),
+    ] {
+        let repository = lab.repository(name, Some(GITHUB_HTTPS));
+        lab.git(&repository, &["config", "core.hooksPath", &hooks_path])
+            .success();
+        let before = snapshot(&lab.root.join("shared-hooks"));
+        let ran = lab.soroe(&repository, &["init", "--owner", "ana"]);
+        ran.success();
+        let output = ran.stdout();
+        let line = output
+            .lines()
+            .find(|line| line.contains("prepare-commit-msg"))
+            .unwrap();
+        assert!(
+            line.contains(&format!(
+                "left out    {}: git runs the hooks of this clone from {}, as its configuration sets it, such as `core.hooksPath`, and not from the `.git/hooks` of this clone",
+                if name == "inside" {
+                    "tools/hooks/prepare-commit-msg".to_string()
+                } else {
+                    shown.join("prepare-commit-msg").display().to_string()
+                },
+                shown.display()
+            )),
+            "{name}: {output}"
+        );
+        assert!(
+            line.contains("run `soroe hook install git` to install it in"),
+            "{line}"
+        );
+        assert!(
+            !output.contains("The git hook is local to this clone"),
+            "{output}"
+        );
+        assert!(!shown.join("prepare-commit-msg").exists(), "{name}");
+        assert!(!repository.join(HOOK).exists(), "{name}");
+        assert!(snapshot(&lab.root.join("shared-hooks")) == before);
+    }
+}
