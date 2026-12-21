@@ -27,8 +27,8 @@ pub use context::{Context, ContextScope};
 pub use day::Day;
 pub use decision::{Decision, DecisionText, Origin, Status};
 pub use delivery::{
-    AgentId, DeliveredDecision, Delivery, DeliveryRecord, Form, HarnessIdKind, LONGEST_HARNESS_ID,
-    NotAHarnessId, Recipient, SessionId, Shown,
+    AgentId, DeliveredDecision, Delivery, DeliveryRecord, Form, GivenDecision, HarnessIdKind,
+    LONGEST_HARNESS_ID, NotAHarnessId, Recipient, SessionId, Shown,
 };
 pub use gate::{Gate, Proof};
 pub use git_hook::{
