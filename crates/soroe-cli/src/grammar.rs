@@ -94,7 +94,8 @@ It builds soroe from its source with the Rust toolchain that soroe pins.
 Exit codes: 0 when the repository holds what init gives, also when it held it already,
 1 when the knowledge already there has problems, which it prints, and nothing is
 written, 2 when it could not run: not in a git repository, no `--owner` where a scope
-must be written, something in the way of a file or folder, git missing from the PATH or
+must be written, something in the way of a file or folder, such as a symbolic link at
+or on the way to it, git missing from the PATH or
 a file that cannot be read or written."
     )
 }
