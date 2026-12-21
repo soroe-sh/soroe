@@ -1,10 +1,10 @@
 # Roadmap
 
-This file explains. The decisions in [`decisions/`](decisions) rule. The order of the steps is itself a proposed decision: [D-0022](decisions/D-0022-entry-gestures-ship-before-the-core.md).
+This file explains. The decisions in [`decisions/`](decisions) rule. The order of the steps is itself a proposed decision: [D-0022](decisions/D-0022-the-core-mcp-and-a-first-interface-are-built-first.md).
 
-## Before any product code
+## The incident log
 
-For two weeks on a real project, log every misalignment incident and classify it.
+Every misalignment incident met while soroe is built in this repository is logged and classified, as it happens. There is no fixed duration and no outside project: the repository is its own first client.
 
 | What happened | Class |
 | --- | --- |
@@ -14,11 +14,11 @@ For two weeks on a real project, log every misalignment incident and classify it
 | A check existed but verified nothing | Proof |
 | People really disagreed | Outside the scope of soroe |
 
-The split confirms the order of the steps or changes it.
+The split confirms the order of the steps or changes it. It comes from one repository with one owner, so it says what goes wrong here, and not yet what goes wrong in a team.
 
-[D-0034](decisions/D-0034-the-core-mcp-and-a-first-interface-are-built-now.md), proposed, departs from this: it lets the core, the MCP server and a first interface be built while the log is kept. Until an owner rules between it and D-0022, D-0034 is applied.
+D-0022 lets the core, the MCP server and a first interface be built while the log is kept.
 
-What this repository holds today is not that product code. It is the skeleton that lets the project follow its own conventions from the first commit ([D-0016](decisions/D-0016-soroe-is-its-own-first-client.md)): the knowledge files, and the command that checks them.
+What this repository holds today is not product code yet. It is the skeleton that lets the project follow its own conventions from the first commit ([D-0016](decisions/D-0016-soroe-is-its-own-first-client.md)): the knowledge files, and the command that checks them.
 
 ## Two entry gestures
 

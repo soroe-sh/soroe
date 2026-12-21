@@ -41,7 +41,7 @@ The code carries no comments (D-0023): put what a comment would say into a name,
 - A choice made in a conversation does not exist until it is a file in `docs/decisions/`.
 - Before you pin or add a tool, a CI action or a dependency, look up its latest stable release. Do not trust the version you remember or the one already installed (D-0025).
 - Do not add a third-party crate without a decision that names it (D-0020).
-- Do not edit a decision to make it say something else. Write a new one that replaces it.
+- When the rule on a subject changes, amend the decision that holds it, in place, and keep its id. Do not write a second decision on the same subject (D-0042).
 
 ## Layout
 
