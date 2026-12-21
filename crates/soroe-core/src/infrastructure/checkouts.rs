@@ -1,18 +1,62 @@
 use std::fs;
-use std::path::{Component, Path};
+use std::path::{self, Component, Path, PathBuf};
 
 use super::KnowledgeFiles;
-use crate::application::{Located, RepositoryRoot, Workspace};
+use super::existing_path::resolved;
+use crate::application::{Located, RepositoryLayout, RepositoryRoot, Surroundings, Workspace};
 use crate::domain::RepositoryPath;
 
 const GIT: &str = ".git";
 const KNOWLEDGE_DIRECTORIES: [&str; 2] = ["docs/decisions", "docs/scopes"];
+const GIT_DIRECTORY_FILE: &str = "HEAD";
+const GIT_DIRECTORY_FOLDERS: [&str; 2] = ["objects", "refs"];
 
-pub struct Checkouts;
+#[derive(Debug, Clone, Default)]
+pub struct Checkouts {
+    ceilings: Vec<PathBuf>,
+}
 
 impl Checkouts {
+    pub fn bounded_by(ceilings: impl IntoIterator<Item = PathBuf>) -> Self {
+        let mut kept = Vec::new();
+        for ceiling in ceilings.into_iter().filter(|ceiling| ceiling.is_absolute()) {
+            let canonical = resolved(&ceiling);
+            if canonical != ceiling {
+                kept.push(canonical);
+            }
+            kept.push(ceiling);
+        }
+        Self { ceilings: kept }
+    }
+
     pub fn is_checkout_with_knowledge(root: &Path) -> bool {
         root.join(GIT).exists() && holds_knowledge(root)
+    }
+
+    fn is_ceiling(&self, directory: &Path) -> bool {
+        self.ceilings.iter().any(|ceiling| ceiling == directory)
+    }
+
+    fn walk_from(&self, start: &Path) -> Surroundings {
+        let mut knowledge = None;
+        for (steps, directory) in start.ancestors().enumerate() {
+            if steps > 0 && self.is_ceiling(directory) {
+                break;
+            }
+            if directory.join(GIT).exists() {
+                return Surroundings::Checkout {
+                    top: directory.to_path_buf(),
+                    below_top: segments(start.strip_prefix(directory).unwrap_or(start)),
+                };
+            }
+            if is_git_directory(directory) {
+                return Surroundings::GitDirectory(directory.to_path_buf());
+            }
+            if knowledge.is_none() && holds_knowledge(directory) {
+                knowledge = Some(directory.to_path_buf());
+            }
+        }
+        Surroundings::NoCheckout { knowledge }
     }
 }
 
@@ -20,6 +64,53 @@ fn holds_knowledge(root: &Path) -> bool {
     KNOWLEDGE_DIRECTORIES
         .iter()
         .any(|knowledge| root.join(knowledge).is_dir())
+}
+
+fn is_git_directory(directory: &Path) -> bool {
+    directory.join(GIT_DIRECTORY_FILE).is_file()
+        && GIT_DIRECTORY_FOLDERS
+            .iter()
+            .all(|folder| directory.join(folder).is_dir())
+}
+
+fn segments(relative: &Path) -> Vec<String> {
+    relative
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+            Component::ParentDir => Some("..".to_string()),
+            Component::CurDir | Component::RootDir | Component::Prefix(_) => None,
+        })
+        .collect()
+}
+
+impl RepositoryLayout for Checkouts {
+    fn surroundings(&self, directory: &Path) -> Surroundings {
+        let plain = directory.is_absolute()
+            && !directory
+                .components()
+                .any(|component| component == Component::ParentDir);
+        let start = if plain {
+            directory.to_path_buf()
+        } else {
+            resolved(&path::absolute(directory).unwrap_or_else(|_| directory.to_path_buf()))
+        };
+        self.walk_from(&start)
+    }
+
+    fn holds_knowledge(&self, directory: &Path) -> bool {
+        holds_knowledge(directory)
+    }
+
+    fn segments_below(&self, root: &Path, path: &Path) -> Option<Vec<String>> {
+        if let Ok(relative) = path.strip_prefix(root) {
+            return Some(segments(relative));
+        }
+        resolved(path)
+            .strip_prefix(resolved(root))
+            .ok()
+            .map(segments)
+    }
 }
 
 impl Workspace for Checkouts {
@@ -30,15 +121,14 @@ impl Workspace for Checkouts {
         if !file.is_absolute() {
             return None;
         }
-        let root = file
-            .ancestors()
-            .skip(1)
-            .find(|directory| directory.join(GIT).exists())?;
-        if !holds_knowledge(root) {
+        let Surroundings::Checkout { top: root, .. } = self.walk_from(file.parent()?) else {
+            return None;
+        };
+        if !holds_knowledge(&root) {
             return None;
         }
         let segments = file
-            .strip_prefix(root)
+            .strip_prefix(&root)
             .ok()?
             .components()
             .map(|component| match component {
@@ -51,9 +141,9 @@ impl Workspace for Checkouts {
         if segments.iter().any(|segment| segment == GIT) {
             return None;
         }
-        let identity = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let identity = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
         Some(Located {
-            knowledge: KnowledgeFiles::at(root),
+            knowledge: KnowledgeFiles::at(&root),
             path: RepositoryPath::parse(&segments.join("/")).ok()?,
             repository: RepositoryRoot::at(identity),
         })
@@ -94,7 +184,7 @@ mod tests {
     }
 
     fn located(file: &str) -> Option<String> {
-        Checkouts
+        Checkouts::default()
             .locate(file)
             .map(|located| located.path.to_string())
     }
@@ -152,12 +242,16 @@ mod tests {
         scratch.make("repo/.git");
         scratch.make("repo/docs/scopes");
         let canonical = fs::canonicalize(scratch.0.join("repo")).unwrap();
-        let located = Checkouts.locate(&scratch.path("repo/src/a.rs")).unwrap();
+        let located = Checkouts::default()
+            .locate(&scratch.path("repo/src/a.rs"))
+            .unwrap();
         assert_eq!(located.repository.as_path(), canonical);
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(scratch.0.join("repo"), scratch.0.join("alias")).unwrap();
-            let through_link = Checkouts.locate(&scratch.path("alias/src/a.rs")).unwrap();
+            let through_link = Checkouts::default()
+                .locate(&scratch.path("alias/src/a.rs"))
+                .unwrap();
             assert_eq!(through_link.repository, located.repository);
         }
     }

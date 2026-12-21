@@ -5,10 +5,10 @@ use std::env;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::panic::{self, AssertUnwindSafe};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use soroe_core::application::{self, Report, SourceUnavailable};
+use soroe_core::application::{self, FoundRoot, Report, RootRequest, SourceUnavailable};
 use soroe_core::domain::{MessageSource, SESSION_VARIABLE};
 use soroe_core::infrastructure::{
     Checkouts, CommitMessageFile, EnvironmentFile, Git, GitHistory, GitHookFiles, KnowledgeFiles,
@@ -16,7 +16,7 @@ use soroe_core::infrastructure::{
 };
 use soroe_hooks::claude_code;
 
-use arguments::Command;
+use arguments::{Command, NamedRoot};
 use presentation::Outcome;
 
 const EXIT_PROBLEM_FOUND: u8 = 1;
@@ -52,21 +52,27 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
         Command::Check(root) => presentation::check(&report_on(root)?),
         Command::Gates(root) => presentation::gates(&report_on(root)?),
         Command::Board(root) => presentation::board(&report_on(root)?),
-        Command::Context { root, paths } => presentation::contexts(application::contexts_of(
-            &KnowledgeFiles::at(root),
-            paths.as_slice(),
-        ))?,
+        Command::Context { root, paths } => {
+            let found = root_of(root)?;
+            let paths = application::paths_given(&checkouts(), &found, paths.as_slice())
+                .map_err(|refused| SourceUnavailable(refused.to_string()))?;
+            presentation::contexts(application::contexts_of(
+                &KnowledgeFiles::at(&found.directory),
+                &paths,
+            ))?
+        }
         Command::Intent => presentation::intent(&application::check_intent_record(&StandardInput)?),
         Command::Amendments { root, revisions } => {
+            let root = root_directory(root)?;
             presentation::amendments(application::review_amendments(
-                &KnowledgeFiles::at(root),
-                &GitHistory::at(root),
+                &KnowledgeFiles::at(&root),
+                &GitHistory::at(&root),
                 &StandardInput,
                 revisions,
             ))?
         }
         Command::NewTicket { root, draft } => {
-            let files = KnowledgeFiles::at(root);
+            let files = KnowledgeFiles::at(root_directory(root)?);
             let created = application::open_ticket(&SystemClock, &files, draft.clone());
             presentation::ticket_created(created)?
         }
@@ -76,20 +82,30 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
             status,
             reason,
         } => {
-            let files = KnowledgeFiles::at(root);
+            let files = KnowledgeFiles::at(root_directory(root)?);
             let recorded =
                 application::change_ticket_status(&files, ticket, *status, reason.clone());
             presentation::ticket_status(recorded)?
         }
-        Command::Mcp(root) => serve_over_mcp(root)?,
-        Command::Ui { root, port } => serve_the_page(root, *port)?,
-        Command::InstallClaudeCodeHook(root) => install_the_claude_code_hook(root)?,
-        Command::InstallGitHook(root) => presentation::git_hook_installed(
-            application::install_git_hook(&Git::in_directory(a_directory(root)?), &GitHookFiles),
-        )?,
-        Command::UninstallGitHook(root) => presentation::git_hook_removed(
-            application::uninstall_git_hook(&Git::in_directory(a_directory(root)?), &GitHookFiles),
-        )?,
+        Command::Mcp(root) => serve_over_mcp(&root_directory(root)?)?,
+        Command::Ui { root, port } => serve_the_page(&root_directory(root)?, *port)?,
+        Command::InstallClaudeCodeHook(root) => {
+            install_the_claude_code_hook(&root_directory(root)?)?
+        }
+        Command::InstallGitHook(root) => {
+            let root = root_directory(root)?;
+            presentation::git_hook_installed(application::install_git_hook(
+                &Git::in_directory(a_directory(&root)?),
+                &GitHookFiles,
+            ))?
+        }
+        Command::UninstallGitHook(root) => {
+            let root = root_directory(root)?;
+            presentation::git_hook_removed(application::uninstall_git_hook(
+                &Git::in_directory(a_directory(&root)?),
+                &GitHookFiles,
+            ))?
+        }
         Command::GitHook(words) => {
             answer_the_git_hook(words);
             presentation::served()
@@ -195,7 +211,7 @@ fn answer_the_claude_code_hook(unexpected: &[String]) {
         };
         claude_code::answer(
             &input,
-            &Checkouts,
+            &checkouts(),
             &memory,
             &EnvironmentFile::named(env::var_os(CLAUDE_ENV_FILE)),
         )
@@ -280,6 +296,33 @@ fn install_the_claude_code_hook(root: &Path) -> Result<Outcome, SourceUnavailabl
     ))
 }
 
-fn report_on(root: &Path) -> Result<Report, SourceUnavailable> {
-    application::check(&KnowledgeFiles::at(root))
+fn report_on(root: &NamedRoot) -> Result<Report, SourceUnavailable> {
+    application::check(&KnowledgeFiles::at(root_directory(root)?))
+}
+
+const CEILING_DIRECTORIES: &str = "GIT_CEILING_DIRECTORIES";
+
+fn checkouts() -> Checkouts {
+    Checkouts::bounded_by(
+        env::var_os(CEILING_DIRECTORIES)
+            .map(|ceilings| env::split_paths(&ceilings).collect::<Vec<_>>())
+            .unwrap_or_default(),
+    )
+}
+
+fn root_of(named: &NamedRoot) -> Result<FoundRoot, SourceUnavailable> {
+    let request = match named {
+        Some(directory) => RootRequest::Named(directory.clone()),
+        None => RootRequest::FromHere(env::current_dir().map_err(|error| {
+            SourceUnavailable(format!(
+                "cannot tell which directory soroe runs in, so it cannot find the repository: {error}. Name its root with `--root <dir>`"
+            ))
+        })?),
+    };
+    application::find_root(&checkouts(), request)
+        .map_err(|no_root| SourceUnavailable(no_root.to_string()))
+}
+
+fn root_directory(named: &NamedRoot) -> Result<PathBuf, SourceUnavailable> {
+    root_of(named).map(|found| found.directory)
 }

@@ -762,8 +762,7 @@ fn an_install_that_cannot_run_says_why_and_exits_with_2() {
         .unwrap());
     assert_eq!(ran.code(), Some(2));
     assert!(
-        ran.stderr()
-            .contains("cannot find where git keeps the hooks"),
+        ran.stderr().contains("is in no git repository"),
         "{}",
         ran.stderr()
     );

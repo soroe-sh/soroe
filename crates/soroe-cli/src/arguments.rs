@@ -2,8 +2,7 @@ use std::path::PathBuf;
 
 use soroe_core::application::Revisions;
 use soroe_core::domain::{
-    AtLeastOne, DecisionId, RepositoryPath, Revision, ScopeId, TextLine, TicketDraft, TicketId,
-    TicketStatus,
+    AtLeastOne, DecisionId, Revision, ScopeId, TextLine, TicketDraft, TicketId, TicketStatus,
 };
 
 pub const USAGE: &str = "\
@@ -86,7 +85,6 @@ or written, or a name that soroe would need and that something else holds.
 `hook claude-code` and `hook git` exit with 0 whatever happens, so that they never
 block the agent or the commit.";
 
-const CURRENT_DIRECTORY: &str = ".";
 const NEW_TICKET_OPTIONS: [&str; 7] = [
     "--root",
     "--title",
@@ -108,38 +106,40 @@ const HARNESS: &str = "claude-code";
 const GIT: &str = "git";
 const PREPARE_COMMIT_MESSAGE: &str = "prepare-commit-msg";
 
+pub type NamedRoot = Option<PathBuf>;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
-    Check(PathBuf),
-    Gates(PathBuf),
-    Board(PathBuf),
-    Mcp(PathBuf),
+    Check(NamedRoot),
+    Gates(NamedRoot),
+    Board(NamedRoot),
+    Mcp(NamedRoot),
     Ui {
-        root: PathBuf,
+        root: NamedRoot,
         port: u16,
     },
     Context {
-        root: PathBuf,
-        paths: AtLeastOne<RepositoryPath>,
+        root: NamedRoot,
+        paths: AtLeastOne<String>,
     },
     Intent,
     Amendments {
-        root: PathBuf,
+        root: NamedRoot,
         revisions: Revisions,
     },
     NewTicket {
-        root: PathBuf,
+        root: NamedRoot,
         draft: TicketDraft,
     },
     TicketStatus {
-        root: PathBuf,
+        root: NamedRoot,
         ticket: TicketId,
         status: TicketStatus,
         reason: Option<TextLine>,
     },
-    InstallClaudeCodeHook(PathBuf),
-    InstallGitHook(PathBuf),
-    UninstallGitHook(PathBuf),
+    InstallClaudeCodeHook(NamedRoot),
+    InstallGitHook(NamedRoot),
+    UninstallGitHook(NamedRoot),
     GitHook(Vec<String>),
     ClaudeCodeHook {
         unexpected: Vec<String>,
@@ -153,7 +153,7 @@ pub fn parse(words: &[String]) -> Result<Command, String> {
     let Some(name) = words.next() else {
         return Ok(Command::Help);
     };
-    let command_on: fn(PathBuf) -> Command = match name {
+    let command_on: fn(NamedRoot) -> Command = match name {
         "intent" => {
             return words.next().map_or(Ok(Command::Intent), |other| {
                 Err(format!("unexpected argument `{other}` after `{name}`"))
@@ -172,11 +172,11 @@ pub fn parse(words: &[String]) -> Result<Command, String> {
         "--help" | "-h" | "help" => return Ok(Command::Help),
         other => return Err(format!("unknown command `{other}`")),
     };
-    let mut root = PathBuf::from(CURRENT_DIRECTORY);
+    let mut root = None;
     while let Some(word) = words.next() {
         match word {
             "--root" => match words.next() {
-                Some(directory) => root = PathBuf::from(directory),
+                Some(directory) => once(&mut root, word, PathBuf::from(directory))?,
                 None => return Err("`--root` needs a directory".into()),
             },
             other => return Err(format!("unexpected argument `{other}` after `{name}`")),
@@ -200,7 +200,7 @@ fn amendments<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, 
     }
     let needs = |option: &str| format!("`amendments` needs `{option}`");
     Ok(Command::Amendments {
-        root: root.unwrap_or_else(|| PathBuf::from(CURRENT_DIRECTORY)),
+        root,
         revisions: Revisions {
             base: base.ok_or_else(|| needs("--base"))?,
             main: main.ok_or_else(|| needs("--main"))?,
@@ -226,7 +226,7 @@ fn ui<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, String> 
         }
     }
     Ok(Command::Ui {
-        root: root.unwrap_or_else(|| PathBuf::from(CURRENT_DIRECTORY)),
+        root,
         port: port.unwrap_or(soroe_ui::DEFAULT_PORT),
     })
 }
@@ -249,7 +249,6 @@ fn hook<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, String
                 )?;
                 once(&mut root, option, PathBuf::from(value))?;
             }
-            let root = root.unwrap_or_else(|| PathBuf::from(CURRENT_DIRECTORY));
             match (action, target) {
                 ("install", Some(HARNESS)) => Ok(Command::InstallClaudeCodeHook(root)),
                 ("install", Some(GIT)) => Ok(Command::InstallGitHook(root)),
@@ -324,17 +323,17 @@ fn context<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, Str
     while let Some(word) = words.next() {
         if word == END_OF_OPTIONS {
             for path in words.by_ref() {
-                paths.push(repository_path(path)?);
+                paths.push(path.to_string());
             }
         } else if word.starts_with("--") {
             let value = value_of(word, words, &CONTEXT_OPTIONS, "context")?;
             once(&mut root, word, PathBuf::from(value))?;
         } else {
-            paths.push(repository_path(word)?);
+            paths.push(word.to_string());
         }
     }
     Ok(Command::Context {
-        root: root.unwrap_or_else(|| PathBuf::from(CURRENT_DIRECTORY)),
+        root,
         paths: AtLeastOne::from_vec(paths)
             .ok_or_else(|| "`context` needs at least one path".to_string())?,
     })
@@ -386,9 +385,7 @@ fn new_ticket<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, 
         after: options.after,
     };
     Ok(Command::NewTicket {
-        root: options
-            .root
-            .unwrap_or_else(|| PathBuf::from(CURRENT_DIRECTORY)),
+        root: options.root,
         draft,
     })
 }
@@ -416,7 +413,7 @@ fn ticket_status<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Comman
         }
     }
     Ok(Command::TicketStatus {
-        root: root.unwrap_or_else(|| PathBuf::from(CURRENT_DIRECTORY)),
+        root,
         ticket,
         status,
         reason,
@@ -466,11 +463,6 @@ fn ticket_id(text: &str) -> Result<TicketId, String> {
     TicketId::try_from(text).map_err(|refusal| refusal.to_string())
 }
 
-fn repository_path(text: &str) -> Result<RepositoryPath, String> {
-    RepositoryPath::parse(text)
-        .map_err(|refusal| format!("`{text}` is not a path in the repository: {refusal}"))
-}
-
 fn ids<T>(text: &str, parse: fn(&str) -> Result<T, String>) -> Result<Vec<T>, String> {
     let pieces: Vec<&str> = text.split(ID_SEPARATOR).collect();
     let last = pieces.len().saturating_sub(1);
@@ -505,22 +497,16 @@ mod tests {
     fn parses_commands() {
         assert_eq!(parse(&words(&[])), Ok(Command::Help));
         assert_eq!(parse(&words(&["--version"])), Ok(Command::Version));
-        assert_eq!(
-            parse(&words(&["check"])),
-            Ok(Command::Check(PathBuf::from(".")))
-        );
+        assert_eq!(parse(&words(&["check"])), Ok(Command::Check(None)));
         assert_eq!(
             parse(&words(&["gates", "--root", "/repo"])),
-            Ok(Command::Gates(PathBuf::from("/repo")))
+            Ok(Command::Gates(Some(PathBuf::from("/repo"))))
         );
-        assert_eq!(
-            parse(&words(&["board"])),
-            Ok(Command::Board(PathBuf::from(".")))
-        );
+        assert_eq!(parse(&words(&["board"])), Ok(Command::Board(None)));
         assert_eq!(parse(&words(&["intent"])), Ok(Command::Intent));
         assert_eq!(
             parse(&words(&["mcp", "--root", "/repo"])),
-            Ok(Command::Mcp(PathBuf::from("/repo")))
+            Ok(Command::Mcp(Some(PathBuf::from("/repo"))))
         );
         assert_eq!(
             parse(&words(&["mcp", "--stdio"])),
@@ -539,7 +525,7 @@ mod tests {
                 "abc123"
             ])),
             Ok(Command::Amendments {
-                root: PathBuf::from("."),
+                root: None,
                 revisions: Revisions {
                     base: Revision::parse("abc123").unwrap(),
                     main: Revision::parse("origin/main").unwrap(),
@@ -564,7 +550,7 @@ mod tests {
     fn parses_the_hook_commands() {
         assert_eq!(
             parse(&words(&["hook", "install", "claude-code"])),
-            Ok(Command::InstallClaudeCodeHook(PathBuf::from(".")))
+            Ok(Command::InstallClaudeCodeHook(None))
         );
         assert_eq!(
             parse(&words(&[
@@ -574,15 +560,15 @@ mod tests {
                 "--root",
                 "/repo"
             ])),
-            Ok(Command::InstallClaudeCodeHook(PathBuf::from("/repo")))
+            Ok(Command::InstallClaudeCodeHook(Some(PathBuf::from("/repo"))))
         );
         assert_eq!(
             parse(&words(&["hook", "install", "git", "--root", "/repo"])),
-            Ok(Command::InstallGitHook(PathBuf::from("/repo")))
+            Ok(Command::InstallGitHook(Some(PathBuf::from("/repo"))))
         );
         assert_eq!(
             parse(&words(&["hook", "uninstall", "git"])),
-            Ok(Command::UninstallGitHook(PathBuf::from(".")))
+            Ok(Command::UninstallGitHook(None))
         );
         assert_eq!(
             parse(&words(&["hook", "claude-code"])),
@@ -653,14 +639,14 @@ mod tests {
         assert_eq!(
             parse(&words(&["ui"])),
             Ok(Command::Ui {
-                root: PathBuf::from("."),
+                root: None,
                 port: 7313
             })
         );
         assert_eq!(
             parse(&words(&["ui", "--port", "0", "--root", "/repo"])),
             Ok(Command::Ui {
-                root: PathBuf::from("/repo"),
+                root: Some(PathBuf::from("/repo")),
                 port: 0
             })
         );
@@ -710,7 +696,7 @@ mod tests {
         let Ok(Command::NewTicket { root, draft }) = command else {
             panic!("{command:?}");
         };
-        assert_eq!(root, PathBuf::from("/repo"));
+        assert_eq!(root, Some(PathBuf::from("/repo")));
         assert_eq!(draft.title.as_str(), "Write tickets");
         assert_eq!(draft.done_when.as_slice().len(), 2);
         assert_eq!(draft.decisions.len(), 2);
@@ -814,7 +800,7 @@ mod tests {
                 "Superseded."
             ])),
             Ok(Command::TicketStatus {
-                root: PathBuf::from("."),
+                root: None,
                 ticket: TicketId::parse("T-0009").unwrap(),
                 status: TicketStatus::Abandoned,
                 reason: TextLine::parse("Superseded."),
@@ -980,32 +966,36 @@ mod tests {
         ])) else {
             panic!("not a context command");
         };
-        assert_eq!(root, PathBuf::from("/repo"));
-        let paths: Vec<&str> = paths.as_slice().iter().map(|path| path.as_str()).collect();
-        assert_eq!(paths, ["src/lib.rs", "docs"]);
+        assert_eq!(root, Some(PathBuf::from("/repo")));
+        let paths: Vec<&str> = paths.as_slice().iter().map(String::as_str).collect();
+        assert_eq!(paths, ["./src//lib.rs", "docs"]);
     }
 
     #[test]
-    fn refuses_a_context_command_without_a_readable_path() {
+    fn refuses_a_context_command_without_a_path_or_with_a_wrong_option() {
         assert_eq!(
             parse(&words(&["context"])),
             Err("`context` needs at least one path".to_string())
-        );
-        assert_eq!(
-            parse(&words(&["context", "../outside.rs"])),
-            Err(
-                "`../outside.rs` is not a path in the repository: it leaves the repository through `..`"
-                    .to_string()
-            )
         );
         for wrong in [
             &["context", "a.rs", "--root"][..],
             &["context", "a.rs", "--fast", "x"],
             &["context", "a.rs", "--root", "/a", "--root", "/b"],
-            &["context", "/etc/passwd"],
         ] {
             assert!(parse(&words(wrong)).is_err(), "{wrong:?}");
         }
+    }
+
+    #[test]
+    fn a_context_path_is_kept_as_typed_until_the_root_is_known() {
+        let Ok(Command::Context { root, paths }) =
+            parse(&words(&["context", "../outside.rs", "/etc/passwd"]))
+        else {
+            panic!("not a context command");
+        };
+        assert_eq!(root, None);
+        let paths: Vec<&str> = paths.as_slice().iter().map(String::as_str).collect();
+        assert_eq!(paths, ["../outside.rs", "/etc/passwd"]);
     }
 
     #[test]
@@ -1015,14 +1005,13 @@ mod tests {
         ])) else {
             panic!("not a context command");
         };
-        assert_eq!(root, PathBuf::from("/repo"));
-        let paths: Vec<&str> = paths.as_slice().iter().map(|path| path.as_str()).collect();
+        assert_eq!(root, Some(PathBuf::from("/repo")));
+        let paths: Vec<&str> = paths.as_slice().iter().map(String::as_str).collect();
         assert_eq!(paths, ["--odd.rs", "--root", "b"]);
         assert_eq!(
             parse(&words(&["context", "--"])),
             Err("`context` needs at least one path".to_string())
         );
-        assert!(parse(&words(&["context", "--", "../out"])).is_err());
     }
 
     #[test]
@@ -1031,6 +1020,7 @@ mod tests {
             &["deploy"][..],
             &["check", "--root"],
             &["check", "--fast"],
+            &["check", "--root", "/a", "--root", "/b"],
             &["check", "extra"],
             &["intent", "--root", "/repo"],
             &["intent", "extra"],

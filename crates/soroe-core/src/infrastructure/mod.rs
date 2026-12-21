@@ -2,6 +2,7 @@ mod bounded_lock;
 mod checkouts;
 mod commit_message_file;
 mod environment_file;
+mod existing_path;
 pub mod frontmatter;
 mod git;
 mod git_hook_files;
