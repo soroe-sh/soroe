@@ -1,7 +1,7 @@
 ---
 id: T-0021
 title: Set up a repository with soroe init
-status: todo
+status: in-progress
 scope: cross-cutting
 date: 2026-12-21
 decisions: [D-0028, D-0016]
