@@ -1,6 +1,6 @@
 use std::fmt;
 
-const GITHUB_HOST: &str = "github.com";
+const GITHUB_HOSTS: [&str; 2] = ["github.com", "ssh.github.com"];
 const GITLAB_HOST: &str = "gitlab.com";
 const GITLAB_PREFIX: &str = "gitlab.";
 const SCHEME_SEPARATOR: &str = "://";
@@ -55,7 +55,7 @@ pub fn forge_of(url: &str) -> ForgeOfOrigin {
         return ForgeOfOrigin::NoHost(url.to_string());
     };
     let host = host.to_ascii_lowercase();
-    if host == GITHUB_HOST {
+    if GITHUB_HOSTS.contains(&host.as_str()) {
         ForgeOfOrigin::GitHub
     } else if host == GITLAB_HOST || host.starts_with(GITLAB_PREFIX) {
         ForgeOfOrigin::GitLab
@@ -103,6 +103,8 @@ mod tests {
             "ssh://git@github.com/acme/shop.git",
             "ssh://git@github.com:22/acme/shop.git",
             "github.com:acme/shop",
+            "ssh://git@ssh.github.com:443/acme/shop.git",
+            "git@ssh.github.com:acme/shop.git",
         ] {
             assert_eq!(forge_of(url), ForgeOfOrigin::GitHub, "{url}");
         }

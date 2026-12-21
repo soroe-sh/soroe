@@ -554,6 +554,12 @@ fn the_github_files_follow_the_forge_of_origin() {
         ("https", Some(GITHUB_HTTPS), None, None),
         ("ssh", Some(GITHUB_SSH), None, None),
         (
+            "ssh-over-443",
+            Some("ssh://git@ssh.github.com:443/acme/shop.git"),
+            None,
+            None,
+        ),
+        (
             "gitlab",
             Some(GITLAB),
             None,
