@@ -35,7 +35,7 @@ The owner of the cross-cutting scope asked for a command line inspired by git, p
 
 `bpaf` is the serious alternative, lighter by far for nearly the same features. It was not kept because it has one maintainer and no version 1 yet, and because its combinator style is known to few, which matters in a code base that agents write. It is the one to look at again if the weight of `clap` becomes a problem.
 
-`argh` has plainer help and no completions, and only a derive interface. `lexopt` and `pico-args` split the words and leave the help, the suggestions and the completions to write here, which is the wheel D-0020 says not to make again. The parser written here was about a thousand lines and had none of the three.
+`argh` has plainer help and no completions, and only a derive interface. `lexopt` and `pico-args` split the words and leave the help, the suggestions and the completions to write here, which is the wheel D-0020 says not to make again. A parser written here was tried first: it grew to about a thousand lines and had none of the three.
 
 The `string` feature, which adds no crate, lets the help name the ticket statuses that the domain lists, instead of a second list written in the grammar.
 
