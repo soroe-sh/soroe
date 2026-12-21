@@ -28,5 +28,7 @@ jobs:
         run: cargo test --locked --package soroe-core --test comments
       - name: latest-toolchain
         run: rustup toolchain install stable --profile minimal --no-self-update && test "$(rustc +stable --version)" = "$(rustc --version)"
+      - name: decided-crates
+        run: cargo test --locked --package soroe-core --test crates
       - name: agents-only
         run: test -z "$(git ls-files '*CLAUDE.md')"
