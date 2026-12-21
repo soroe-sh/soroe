@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 soroe-core = { path = "../soroe-core" }
+clap = { version = "4.6.10", features = ["string"] }
 
 [lints]
 workspace = true
