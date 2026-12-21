@@ -627,3 +627,25 @@ fn a_path_pattern_with_surrounding_whitespace_is_refused() {
         "starts or ends with whitespace",
     );
 }
+
+#[test]
+fn a_decision_keeps_the_text_of_its_three_sections() {
+    let repo = Repo::valid("decision-text");
+    repo.write(
+        CENTS,
+        "---\nid: D-0001\ntitle: Amounts in cents\nstatus: accepted\nscope: billing\norigin: stated\ndate: 2026-12-20\n---\n\n# D-0001: Amounts in cents\n\n## Decision\n\nAmounts are integers.\n\nThey count cents.\n\n## Why\n\n<!-- a note for reviewers -->\nFloats round.\n\n## Check\n\n```rust\n## not a heading\n```\n",
+    );
+    let report = repo.check();
+    assert!(report.is_clean(), "{:#?}", report.findings);
+    let decision = report
+        .knowledge
+        .decisions()
+        .find(|decision| decision.id.as_str() == "D-0001")
+        .unwrap();
+    assert_eq!(
+        decision.text.decision,
+        "Amounts are integers.\n\nThey count cents."
+    );
+    assert_eq!(decision.text.why, "Floats round.");
+    assert_eq!(decision.text.check, "```rust\n## not a heading\n```");
+}

@@ -288,7 +288,8 @@ fn a_ticket_comes_after_other_tickets(knowledge: &Knowledge) -> Vec<Violation> {
 mod tests {
     use super::*;
     use crate::domain::{
-        AtLeastOne, Day, Gate, GateId, Origin, Proof, Scope, Ticket, TicketId, TicketStatus,
+        AtLeastOne, Day, DecisionText, Gate, GateId, Origin, Proof, Scope, Ticket, TicketId,
+        TicketStatus,
     };
 
     fn scope(id: &str, inherits: Option<&str>) -> Scope {
@@ -314,6 +315,7 @@ mod tests {
                 .iter()
                 .map(|target| DecisionId::parse(target).unwrap())
                 .collect(),
+            text: DecisionText::default(),
         }
     }
 

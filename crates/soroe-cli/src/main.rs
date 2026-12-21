@@ -2,6 +2,7 @@ mod arguments;
 mod presentation;
 
 use std::env;
+use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -65,9 +66,23 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
                 application::change_ticket_status(&files, &files, ticket, *status, reason.clone());
             presentation::ticket_status(recorded)?
         }
+        Command::Mcp(root) => serve_over_mcp(root)?,
         Command::Version => presentation::version(soroe_core::VERSION),
         Command::Help => presentation::help(arguments::USAGE),
     })
+}
+
+fn serve_over_mcp(root: &Path) -> Result<Outcome, SourceUnavailable> {
+    let files = KnowledgeFiles::at(root);
+    let toolbox = soroe_mcp::Toolbox::reading(&files);
+    soroe_mcp::serve(
+        &toolbox,
+        io::stdin().lock(),
+        io::stdout().lock(),
+        io::stderr(),
+    )
+    .map_err(|error| SourceUnavailable(format!("mcp: cannot go on serving: {error}")))?;
+    Ok(presentation::served())
 }
 
 fn report_on(root: &Path) -> Result<Report, SourceUnavailable> {

@@ -1,0 +1,14 @@
+[package]
+name = "soroe-mcp"
+description = "Model Context Protocol server of soroe: serves the knowledge of a repository to agents."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1.0.157"
+soroe-core = { path = "../soroe-core" }
+
+[lints]
+workspace = true

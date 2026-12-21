@@ -27,6 +27,9 @@ Usage:
   soroe ticket status <ticket id> <status> [--reason <text>] [--root <dir>]
                                Change the status of a ticket. `abandoned` needs a
                                `--reason`, which is kept under `## Why abandoned`
+  soroe mcp [--root <dir>]     Serve the knowledge to agents over the Model Context
+                               Protocol, on standard input and output, until standard
+                               input ends. A harness starts it as a child process
   soroe --version
   soroe --help
 
@@ -35,7 +38,8 @@ Usage:
 Exit codes: 0 when everything holds, 1 when a problem was found or a rule refused the
 change, 2 when the command could not run: a usage error, such as a path outside the
 repository, an unreadable or unwritable repository or unreadable standard input.
-`context` exits with 0 when it could answer, also for a path that belongs to no scope.";
+`context` exits with 0 when it could answer, also for a path that belongs to no scope.
+`mcp` exits with 0 when standard input ends, and with 2 when it cannot write its answers.";
 
 const CURRENT_DIRECTORY: &str = ".";
 const NEW_TICKET_OPTIONS: [&str; 7] = [
@@ -56,6 +60,7 @@ pub enum Command {
     Check(PathBuf),
     Gates(PathBuf),
     Board(PathBuf),
+    Mcp(PathBuf),
     Context {
         root: PathBuf,
         paths: AtLeastOne<RepositoryPath>,
@@ -91,6 +96,7 @@ pub fn parse(words: &[String]) -> Result<Command, String> {
         "check" => Command::Check,
         "gates" => Command::Gates,
         "board" => Command::Board,
+        "mcp" => Command::Mcp,
         "--version" | "-V" => return Ok(Command::Version),
         "--help" | "-h" | "help" => return Ok(Command::Help),
         other => return Err(format!("unknown command `{other}`")),
@@ -293,6 +299,14 @@ mod tests {
             Ok(Command::Board(PathBuf::from(".")))
         );
         assert_eq!(parse(&words(&["intent"])), Ok(Command::Intent));
+        assert_eq!(
+            parse(&words(&["mcp", "--root", "/repo"])),
+            Ok(Command::Mcp(PathBuf::from("/repo")))
+        );
+        assert_eq!(
+            parse(&words(&["mcp", "--stdio"])),
+            Err("unexpected argument `--stdio` after `mcp`".to_string())
+        );
     }
 
     #[test]

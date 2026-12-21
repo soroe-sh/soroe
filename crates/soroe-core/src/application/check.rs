@@ -110,6 +110,26 @@ impl Report {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoAnswer {
+    KnowledgeHasProblems(Vec<Finding>),
+    Unavailable(SourceUnavailable),
+}
+
+impl From<SourceUnavailable> for NoAnswer {
+    fn from(error: SourceUnavailable) -> Self {
+        Self::Unavailable(error)
+    }
+}
+
+pub(super) fn sound_knowledge(source: &impl KnowledgeSource) -> Result<Knowledge, NoAnswer> {
+    let report = check(source)?;
+    if !report.is_clean() {
+        return Err(NoAnswer::KnowledgeHasProblems(report.findings));
+    }
+    Ok(report.knowledge)
+}
+
 pub fn check(source: &impl KnowledgeSource) -> Result<Report, SourceUnavailable> {
     let Reading {
         knowledge,
@@ -131,7 +151,7 @@ pub fn check(source: &impl KnowledgeSource) -> Result<Report, SourceUnavailable>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{Day, Decision, DecisionId, Origin, ScopeId, Status};
+    use crate::domain::{Day, Decision, DecisionId, DecisionText, Origin, ScopeId, Status};
 
     struct InMemory(Reading);
 
@@ -158,6 +178,7 @@ mod tests {
             origin: Origin::Stated,
             date: Day::parse("2026-12-20").unwrap(),
             replaces: Vec::new(),
+            text: DecisionText::default(),
         }
     }
 

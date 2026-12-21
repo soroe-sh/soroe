@@ -5,11 +5,13 @@ use std::path::{Path, PathBuf};
 
 struct Layer {
     directory: &'static str,
+    decisions: &'static str,
     must_not_name: &'static [&'static str],
 }
 
 const DOMAIN: Layer = Layer {
     directory: "crates/soroe-core/src/domain",
+    decisions: "D-0027",
     must_not_name: &[
         "application::",
         "crate::application",
@@ -27,6 +29,7 @@ const DOMAIN: Layer = Layer {
 
 const APPLICATION: Layer = Layer {
     directory: "crates/soroe-core/src/application",
+    decisions: "D-0027",
     must_not_name: &[
         "infrastructure::",
         "crate::infrastructure",
@@ -41,6 +44,7 @@ const APPLICATION: Layer = Layer {
 
 const SURFACE_OUTSIDE_ITS_COMPOSITION_ROOT: Layer = Layer {
     directory: "crates/soroe-cli/src",
+    decisions: "D-0009, D-0027",
     must_not_name: &[
         "infrastructure::",
         "soroe_core::infrastructure",
@@ -52,6 +56,24 @@ const SURFACE_OUTSIDE_ITS_COMPOSITION_ROOT: Layer = Layer {
 };
 
 const COMPOSITION_ROOT: &str = "crates/soroe-cli/src/main.rs";
+
+const SURFACE_WITHOUT_A_COMPOSITION_ROOT: Layer = Layer {
+    directory: "crates/soroe-mcp/src",
+    decisions: "D-0009, D-0027",
+    must_not_name: &[
+        "infrastructure::",
+        "soroe_core::infrastructure",
+        "soroe_core::{",
+        "std::{",
+        "std::fs",
+        "std::net",
+        "std::env",
+        "std::process",
+    ],
+};
+
+const CORE_MANIFEST: &str = "crates/soroe-core/Cargo.toml";
+const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
 
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -109,8 +131,9 @@ fn assert_respected(layer: &Layer, exempt: Option<&str>) {
     let breaches = breaches_of(layer, exempt);
     assert!(
         breaches.is_empty(),
-        "{} reaches outwards (D-0027):\n{}",
+        "{} reaches outwards ({}):\n{}",
         layer.directory,
+        layer.decisions,
         breaches.join("\n")
     );
 }
@@ -131,6 +154,46 @@ fn a_surface_reaches_the_infrastructure_only_where_it_wires_things_together() {
         &SURFACE_OUTSIDE_ITS_COMPOSITION_ROOT,
         Some(COMPOSITION_ROOT),
     );
+}
+
+#[test]
+fn the_mcp_server_reaches_knowledge_only_through_the_application() {
+    assert_respected(&SURFACE_WITHOUT_A_COMPOSITION_ROOT, None);
+}
+
+fn dependency_tables_in(manifest: &str) -> Vec<String> {
+    manifest
+        .lines()
+        .map(str::trim)
+        .filter_map(|line| line.strip_prefix('[')?.strip_suffix(']'))
+        .filter(|table| {
+            DEPENDENCY_TABLES
+                .iter()
+                .any(|kind| *table == *kind || table.ends_with(&format!(".{kind}")))
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn the_core_depends_on_the_standard_library_only() {
+    let manifest = fs::read_to_string(repository().join(CORE_MANIFEST)).unwrap();
+    let tables = dependency_tables_in(&manifest);
+    assert!(
+        tables.is_empty(),
+        "{CORE_MANIFEST} declares dependencies (D-0036): {}",
+        tables.join(", ")
+    );
+}
+
+#[test]
+fn a_dependency_table_is_found_in_a_manifest() {
+    let manifest = "[package]\nname = \"x\"\n[dependencies]\nserde_json = \"1\"\n[target.'cfg(unix)'.dev-dependencies]\n";
+    assert_eq!(
+        dependency_tables_in(manifest),
+        ["dependencies", "target.'cfg(unix)'.dev-dependencies"]
+    );
+    assert!(dependency_tables_in("[package]\n[lints]\n").is_empty());
 }
 
 #[test]
