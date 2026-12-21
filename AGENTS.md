@@ -7,7 +7,7 @@ This file is the entry point for every harness, and the only one: there is no `C
 ## Before you change anything
 
 1. Read the decisions in `docs/decisions/`. An `accepted` decision binds you. A `proposed` one applies until an owner of its scope rules on it.
-2. Find who has authority over the files you touch in `docs/scopes/`. `cargo run --package soroe-cli -- context <path>` lists the decisions in force for a file and the scopes it belongs to.
+2. Find who has authority over the files you touch in `docs/scopes/`. `cargo run --package soroe-cli -- context <path>` lists the decisions in force for a file and the scopes it belongs to. Like every command of soroe, it finds the repository from any directory inside it, and reads a path from the directory it runs in.
 3. When two sources disagree, `docs/README.md` says which one rules.
 
 ## Gates
@@ -52,7 +52,7 @@ The code carries no comments (D-0023): put what a comment would say into a name,
 | `crates/soroe-core/src/application` | The use cases and the ports they need |
 | `crates/soroe-core/src/infrastructure` | The adapters behind the ports, such as the knowledge files |
 | `crates/soroe-mcp` | The MCP server: JSON-RPC framing, the protocol, and the tools. It reaches knowledge through the application only |
-| `crates/soroe-cli` | The `soroe` command: arguments, presentation, and `main.rs` where the adapters are chosen, also for `soroe mcp` |
+| `crates/soroe-cli` | The `soroe` command: arguments (`clap`, D-0044), presentation, and `main.rs` where the adapters are chosen, also for `soroe mcp` |
 | `docs/decisions`, `docs/scopes`, `docs/gates` | The knowledge files that soroe reads. Their format is in `docs/README.md` |
 | `docs/tickets` | The work to do, one file per ticket. `cargo run --package soroe-cli -- board` lists it |
 | `docs/*.md` | Thesis, architecture, roadmap, positioning, glossary, open questions |
