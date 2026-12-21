@@ -92,6 +92,14 @@ pub fn not_possible(
         SetUpNotPossible::Refused(SetUpRefusal::NotAFile(path)) => format!(
             "{path} is in {root_shown} and is not a file, or a folder on its way is a file, so soroe neither keeps it nor writes it. Nothing was written. Move it away and run `soroe init` again"
         ),
+        SetUpNotPossible::Refused(SetUpRefusal::ThroughALink { path, link }) => format!(
+            "in {root_shown}, {}, and soroe init writes nothing through a symbolic link and keeps none in the place of what it writes, wherever the link points. Nothing was written. Put the folder or file itself in place of the link, or move the link away, and run `soroe init` again",
+            if link == path {
+                format!("{link} is a symbolic link where soroe init would write")
+            } else {
+                format!("{link} is a symbolic link on the way to {path}")
+            }
+        ),
         SetUpNotPossible::Knowledge(error) => format!("{error}. Nothing was written"),
         SetUpNotPossible::Git(error) => format!(
             "{error}. soroe init needs git to find where the hooks go and which forge `origin` is on. Nothing was written"

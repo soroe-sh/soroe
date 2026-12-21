@@ -21,9 +21,16 @@ impl<T: WorkingTree> HarnessHook for ProjectSettings<'_, T> {
     }
 
     fn survey(&self) -> Result<HarnessSurvey, TreeUnavailable> {
-        let in_use = self.tree.presence(PROJECT_FOLDER)? == Presence::Folder;
+        let in_use = matches!(
+            self.tree.presence(PROJECT_FOLDER)?,
+            Presence::Folder | Presence::Link(_)
+        );
         let settings = match self.tree.presence(SETTINGS_FILE)? {
             Presence::Absent => HarnessSettings::Absent,
+            Presence::Link(link) => HarnessSettings::ThroughALink {
+                path: SETTINGS_FILE,
+                link,
+            },
             Presence::File => match self.tree.read_text(SETTINGS_FILE) {
                 Ok(Some(text)) => match install(Some(&text)) {
                     Ok(installation) if installation.change == Change::Unchanged => {
@@ -36,7 +43,7 @@ impl<T: WorkingTree> HarnessHook for ProjectSettings<'_, T> {
                 Err(TreeUnavailable(error)) => HarnessSettings::Unusable(error),
             },
             Presence::Folder | Presence::Other | Presence::UnderAFile => {
-                HarnessSettings::Unusable("it is not a file".to_string())
+                HarnessSettings::NotAFile(SETTINGS_FILE)
             }
         };
         Ok(HarnessSurvey {

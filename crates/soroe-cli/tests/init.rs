@@ -823,3 +823,159 @@ fn this_repository_holds_what_init_gives_but_the_workflow_it_runs_through_cargo(
         ran.stdout()
     );
 }
+
+#[test]
+fn a_write_that_fails_half_way_leaves_nothing_that_a_second_run_would_keep() {
+    let lab = Lab::new("file-size");
+    let repository = lab.repository("repo", Some(GITHUB_HTTPS));
+    let soroe = env!("CARGO_BIN_EXE_soroe");
+    let stopped = lab.shell(
+        &repository,
+        &format!("trap '' XFSZ; ulimit -f 1; exec '{soroe}' init --owner ana"),
+        &[],
+    );
+    assert_eq!(stopped.code(), Some(2), "{}", stopped.stdout());
+    assert!(
+        stopped.stderr().contains(
+            "soroe init stopped at AGENTS.md: cannot write AGENTS.md: File too large (os error 27). Nothing of AGENTS.md was left in the repository."
+        ),
+        "{}",
+        stopped.stderr()
+    );
+    let names: Vec<String> = fs::read_dir(&repository)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    let mut names = names;
+    names.sort();
+    assert_eq!(names, [".git", "docs"]);
+    let again = lab.soroe(&repository, &["init"]);
+    again.success();
+    assert!(
+        line_of(&again.stdout(), "AGENTS.md").contains("written"),
+        "{}",
+        again.stdout()
+    );
+    assert_eq!(
+        fs::read_to_string(repository.join("AGENTS.md")).unwrap(),
+        fs::read_to_string(
+            this_repository().join("crates/soroe-core/src/domain/set_up/agents-file.md")
+        )
+        .unwrap()
+    );
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Kind {
+    File,
+    Folder,
+    LinkToAFile,
+    LinkToAFolder,
+    DanglingLink,
+}
+
+impl Kind {
+    const ALL: [Self; 5] = [
+        Self::File,
+        Self::Folder,
+        Self::LinkToAFile,
+        Self::LinkToAFolder,
+        Self::DanglingLink,
+    ];
+
+    fn put(self, lab: &Lab, path: &Path) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let outside = lab.root.join("outside");
+        fs::create_dir_all(outside.join("folder")).unwrap();
+        fs::write(outside.join("file"), "outside\n").unwrap();
+        match self {
+            Self::File => fs::write(path, "mine\n").unwrap(),
+            Self::Folder => fs::create_dir(path).unwrap(),
+            Self::LinkToAFile => symlink(outside.join("file"), path).unwrap(),
+            Self::LinkToAFolder => symlink(outside.join("folder"), path).unwrap(),
+            Self::DanglingLink => symlink(outside.join("nowhere"), path).unwrap(),
+        }
+    }
+}
+
+#[test]
+fn something_of_another_kind_or_a_symbolic_link_is_refused_before_anything_is_written() {
+    let lab = Lab::new("in-the-way");
+    let mut count = 0;
+    for (placed, written, a_folder_goes_there) in [
+        ("docs/decisions", "docs/decisions", true),
+        ("AGENTS.md", "AGENTS.md", false),
+        (".github", TEMPLATE, true),
+        ("docs", "docs/decisions", true),
+        (".claude", SETTINGS, true),
+        (SETTINGS, SETTINGS, false),
+    ] {
+        let at_the_last_component = placed == written;
+        for kind in Kind::ALL {
+            count += 1;
+            let case = format!("{placed} as {kind:?}");
+            let repository = lab.repository(&format!("case-{count}"), Some(GITHUB_HTTPS));
+            kind.put(&lab, &repository.join(placed));
+            let outside = snapshot(&lab.root.join("outside"));
+            let before = snapshot(&repository);
+            let mut words = vec!["init", "--owner", "ana"];
+            if written == SETTINGS {
+                words.extend(["--harness", "claude-code"]);
+            }
+            let dry = lab.soroe(&repository, &[words.as_slice(), &["--dry-run"]].concat());
+            let ran = lab.soroe(&repository, &words);
+            assert!(
+                snapshot(&lab.root.join("outside")) == outside,
+                "{case}: something was written outside"
+            );
+            let expected = match (kind, a_folder_goes_there) {
+                (Kind::Folder, true) | (Kind::File, false) => None,
+                (Kind::File, true) if at_the_last_component => Some(format!("{written} is in")),
+                (Kind::File, true) => Some(format!("{written} is in")),
+                (Kind::Folder, false) => Some(format!("{written} is in")),
+                (Kind::LinkToAFile | Kind::LinkToAFolder | Kind::DanglingLink, _)
+                    if at_the_last_component =>
+                {
+                    Some(format!(
+                        "{placed} is a symbolic link where soroe init would write"
+                    ))
+                }
+                (Kind::LinkToAFile | Kind::LinkToAFolder | Kind::DanglingLink, _) => Some(format!(
+                    "{placed} is a symbolic link on the way to {written}"
+                )),
+            };
+            let Some(expected) = expected else {
+                dry.success();
+                ran.success();
+                if at_the_last_component {
+                    let shown = if a_folder_goes_there {
+                        format!("{placed}/")
+                    } else {
+                        placed.to_string()
+                    };
+                    let line = line_of(&ran.stdout(), &shown);
+                    let expected = if placed == SETTINGS {
+                        "left out    .claude/settings.json: soroe cannot read it as settings of Claude Code"
+                    } else {
+                        "kept"
+                    };
+                    assert!(line.contains(expected), "{case}: {}", ran.stdout());
+                }
+                continue;
+            };
+            assert!(
+                snapshot(&repository) == before,
+                "{case}: something was written"
+            );
+            for answer in [&dry, &ran] {
+                assert_eq!(answer.code(), Some(2), "{case}: {}", answer.stdout());
+                assert!(answer.stdout().is_empty(), "{case}");
+                let said = answer.stderr();
+                assert!(
+                    said.contains(&expected) && said.contains("Nothing was written"),
+                    "{case}: {said}"
+                );
+            }
+        }
+    }
+}

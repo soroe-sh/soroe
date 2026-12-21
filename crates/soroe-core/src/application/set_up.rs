@@ -121,9 +121,6 @@ where
             .findings
             .into_iter()
             .partition(Finding::is_not_set_up);
-        if !problems.is_empty() {
-            return Err(SetUpNotPossible::KnowledgeHasProblems(problems));
-        }
         let hooks_directory = self.git.hooks_directory().map_err(SetUpNotPossible::Git)?;
         let slots = self.hook_files.slots(hooks_directory.as_path()).map_err(
             |HookFilesUnavailable(error)| SetUpNotPossible::HookFiles {
@@ -153,7 +150,15 @@ where
             git_hook: slots.plan(),
             harnesses,
         };
-        let plan = plan_set_up(request, &survey).map_err(SetUpNotPossible::Refused)?;
+        let plan = match plan_set_up(request, &survey) {
+            Err(refusal) if refusal.is_something_in_the_way() => {
+                return Err(SetUpNotPossible::Refused(refusal));
+            }
+            _ if !problems.is_empty() => {
+                return Err(SetUpNotPossible::KnowledgeHasProblems(problems));
+            }
+            planned => planned.map_err(SetUpNotPossible::Refused)?,
+        };
         Ok(PlannedSetUp {
             plan,
             hooks_directory,

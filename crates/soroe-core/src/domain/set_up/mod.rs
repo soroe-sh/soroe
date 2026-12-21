@@ -31,13 +31,14 @@ const FIRST_SCOPE_TITLE: &str = "Cross-cutting";
 const FIRST_SCOPE_PATTERN: &str = "**";
 const FIRST_SCOPE_BODY: &str = "What holds for the whole repository. Knowledge with no narrower scope lands here, and a narrower scope can inherit from this one.";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Presence {
     Absent,
     File,
     Folder,
     Other,
     UnderAFile,
+    Link(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -65,6 +66,8 @@ pub enum HarnessSettings {
     HoldTheHook,
     HoldOtherSettings,
     Unusable(String),
+    NotAFile(&'static str),
+    ThroughALink { path: &'static str, link: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +151,13 @@ pub enum SetUpRefusal {
     OwnerNeeded,
     NotAFolder(&'static str),
     NotAFile(&'static str),
+    ThroughALink { path: &'static str, link: String },
+}
+
+impl SetUpRefusal {
+    pub fn is_something_in_the_way(&self) -> bool {
+        !matches!(self, Self::OwnerNeeded)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,6 +197,7 @@ pub fn plan_set_up(request: &SetUpRequest, survey: &Survey) -> Result<SetUpPlan,
         let outcome = match presence {
             Presence::Absent => Outcome::Write,
             Presence::Folder => Outcome::Keep,
+            Presence::Link(link) => return Err(through_a_link(folder, link)),
             Presence::File | Presence::Other | Presence::UnderAFile => {
                 return Err(SetUpRefusal::NotAFolder(folder));
             }
@@ -196,9 +207,11 @@ pub fn plan_set_up(request: &SetUpRequest, survey: &Survey) -> Result<SetUpPlan,
             outcome,
         });
     }
-    let first_scope = match file_outcome(FIRST_SCOPE_FILE, survey.first_scope)? {
-        Outcome::Write if survey.holds_a_scope => Outcome::LeaveOut(LeftOut::AnotherScopeIsThere),
-        outcome => outcome,
+    let first_scope = match &survey.first_scope {
+        Presence::Absent | Presence::Link(_) if survey.holds_a_scope => {
+            Outcome::LeaveOut(LeftOut::AnotherScopeIsThere)
+        }
+        presence => file_outcome(FIRST_SCOPE_FILE, presence)?,
     };
     let scope_owners = if first_scope == Outcome::Write {
         Some(AtLeastOne::from_vec(request.owners.clone()).ok_or(SetUpRefusal::OwnerNeeded)?)
@@ -216,16 +229,18 @@ pub fn plan_set_up(request: &SetUpRequest, survey: &Survey) -> Result<SetUpPlan,
     });
     steps.push(Step {
         item: Item::AgentsFile,
-        outcome: file_outcome(AGENTS_FILE, survey.agents_file)?,
+        outcome: file_outcome(AGENTS_FILE, &survey.agents_file)?,
     });
     let on_github = on_github(request, survey);
     for (item, presence) in [
-        (Item::PullRequestTemplate, survey.pull_request_template),
-        (Item::Workflow, survey.workflow),
+        (Item::PullRequestTemplate, &survey.pull_request_template),
+        (Item::Workflow, &survey.workflow),
     ] {
         let path = item.path().unwrap_or_default();
         let outcome = match (presence, &on_github) {
-            (Presence::Absent, Err(left_out)) => Outcome::LeaveOut(left_out.clone()),
+            (Presence::Absent | Presence::Link(_), Err(left_out)) => {
+                Outcome::LeaveOut(left_out.clone())
+            }
             _ => file_outcome(path, presence)?,
         };
         steps.push(Step { item, outcome });
@@ -245,6 +260,10 @@ pub fn plan_set_up(request: &SetUpRequest, survey: &Survey) -> Result<SetUpPlan,
             HarnessSettings::HoldTheHook => Outcome::Keep,
             _ if !harness.in_use && !asked => Outcome::LeaveOut(LeftOut::HarnessNotFound),
             HarnessSettings::Absent => Outcome::Write,
+            HarnessSettings::ThroughALink { path, link } => {
+                return Err(through_a_link(path, link));
+            }
+            HarnessSettings::NotAFile(path) => return Err(SetUpRefusal::NotAFile(path)),
             HarnessSettings::HoldOtherSettings => {
                 Outcome::LeaveOut(LeftOut::SettingsHoldOtherSettings)
             }
@@ -264,10 +283,18 @@ pub fn plan_set_up(request: &SetUpRequest, survey: &Survey) -> Result<SetUpPlan,
     })
 }
 
-fn file_outcome(path: &'static str, presence: Presence) -> Result<Outcome, SetUpRefusal> {
+fn through_a_link(path: &'static str, link: &str) -> SetUpRefusal {
+    SetUpRefusal::ThroughALink {
+        path,
+        link: link.to_string(),
+    }
+}
+
+fn file_outcome(path: &'static str, presence: &Presence) -> Result<Outcome, SetUpRefusal> {
     match presence {
         Presence::Absent => Ok(Outcome::Write),
         Presence::File => Ok(Outcome::Keep),
+        Presence::Link(link) => Err(through_a_link(path, link)),
         Presence::Folder | Presence::Other | Presence::UnderAFile => {
             Err(SetUpRefusal::NotAFile(path))
         }
@@ -433,6 +460,66 @@ mod tests {
                 Err(SetUpRefusal::NotAFile(AGENTS_FILE))
             );
         }
+    }
+
+    #[test]
+    fn a_symbolic_link_where_it_would_write_is_refused_and_named() {
+        let link = |path: &str| Presence::Link(path.to_string());
+        let mut survey = empty();
+        survey.folders[0].1 = link("docs");
+        assert_eq!(
+            plan_set_up(&ana(), &survey),
+            Err(SetUpRefusal::ThroughALink {
+                path: DECISIONS_FOLDER,
+                link: "docs".to_string()
+            })
+        );
+        let survey = Survey {
+            workflow: link(".github"),
+            ..empty()
+        };
+        assert_eq!(
+            plan_set_up(&ana(), &survey),
+            Err(SetUpRefusal::ThroughALink {
+                path: WORKFLOW_FILE,
+                link: ".github".to_string()
+            })
+        );
+        let survey = Survey {
+            harnesses: vec![HarnessSurvey {
+                harness: Harness::ClaudeCode,
+                in_use: true,
+                settings: HarnessSettings::ThroughALink {
+                    path: ".claude/settings.json",
+                    link: ".claude".to_string(),
+                },
+            }],
+            ..empty()
+        };
+        let refusal = plan_set_up(&ana(), &survey).unwrap_err();
+        assert!(refusal.is_something_in_the_way());
+        assert!(!SetUpRefusal::OwnerNeeded.is_something_in_the_way());
+    }
+
+    #[test]
+    fn a_symbolic_link_where_nothing_would_be_written_is_left_out_as_an_absent_path() {
+        let survey = Survey {
+            origin: Some("https://gitlab.com/acme/shop.git".to_string()),
+            workflow: Presence::Link(".github".to_string()),
+            first_scope: Presence::Link("docs/scopes/cross-cutting.md".to_string()),
+            holds_a_scope: true,
+            folders: set_up().folders,
+            ..empty()
+        };
+        let plan = plan_set_up(&SetUpRequest::default(), &survey).unwrap();
+        assert_eq!(
+            outcome_of(&plan, Item::Workflow),
+            Outcome::LeaveOut(LeftOut::OriginNotOnGitHub(ForgeOfOrigin::GitLab))
+        );
+        assert_eq!(
+            outcome_of(&plan, Item::FirstScope),
+            Outcome::LeaveOut(LeftOut::AnotherScopeIsThere)
+        );
     }
 
     #[test]

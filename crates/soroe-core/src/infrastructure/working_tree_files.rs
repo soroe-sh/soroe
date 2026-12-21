@@ -1,7 +1,8 @@
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
+use super::replaced_file::created_beside;
 use crate::application::{Creation, TreeUnavailable, WorkingTree};
 use crate::domain::Presence;
 
@@ -9,6 +10,14 @@ const SEPARATOR: char = '/';
 
 pub struct WorkingTreeFiles {
     root: PathBuf,
+}
+
+enum Found {
+    Nothing,
+    Link,
+    Folder,
+    File,
+    Other,
 }
 
 impl WorkingTreeFiles {
@@ -23,12 +32,40 @@ impl WorkingTreeFiles {
             })
     }
 
-    fn parent_folder(&self, path: &str, absolute: &Path) -> Result<(), TreeUnavailable> {
-        match absolute.parent() {
-            Some(parent) => fs::create_dir_all(parent)
-                .map_err(|error| cannot("create the folders of", path, &error)),
-            None => Ok(()),
+    fn found(&self, relative: &str, path: &str) -> Result<Found, TreeUnavailable> {
+        match fs::symlink_metadata(self.absolute(relative)) {
+            Ok(metadata) if metadata.file_type().is_symlink() => Ok(Found::Link),
+            Ok(metadata) if metadata.is_dir() => Ok(Found::Folder),
+            Ok(metadata) if metadata.is_file() => Ok(Found::File),
+            Ok(_) => Ok(Found::Other),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Found::Nothing),
+            Err(error) => Err(cannot("look at", path, &error)),
         }
+    }
+
+    fn folders_on_the_way(&self, path: &str) -> Result<(), TreeUnavailable> {
+        let segments: Vec<&str> = path.split(SEPARATOR).collect();
+        for count in 1..segments.len() {
+            let relative = segments[..count].join("/");
+            if let Found::Nothing = self.found(&relative, path)? {
+                match fs::create_dir(self.absolute(&relative)) {
+                    Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+                        return Err(cannot("create the folders of", path, &error));
+                    }
+                    _ => {}
+                }
+            }
+            match self.found(&relative, path)? {
+                Found::Folder => {}
+                Found::Link => return Err(through_a_link(path, &relative)),
+                Found::Nothing | Found::File | Found::Other => {
+                    return Err(TreeUnavailable(format!(
+                        "cannot create {path}: {relative} is not a folder"
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -36,22 +73,35 @@ fn cannot(action: &str, path: &str, error: &io::Error) -> TreeUnavailable {
     TreeUnavailable(format!("cannot {action} {path}: {error}"))
 }
 
+fn through_a_link(path: &str, link: &str) -> TreeUnavailable {
+    TreeUnavailable(format!(
+        "cannot create {path}: {link} is a symbolic link, and soroe writes nothing through one"
+    ))
+}
+
+fn nothing_left(path: &str, error: &io::Error) -> TreeUnavailable {
+    TreeUnavailable(format!(
+        "cannot write {path}: {error}. Nothing of {path} was left in the repository"
+    ))
+}
+
 impl WorkingTree for WorkingTreeFiles {
     fn presence(&self, path: &str) -> Result<Presence, TreeUnavailable> {
-        let absolute = self.absolute(path);
-        match fs::symlink_metadata(&absolute) {
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Presence::Absent),
-            Err(error) if error.kind() == io::ErrorKind::NotADirectory => {
-                return Ok(Presence::UnderAFile);
+        let segments: Vec<&str> = path.split(SEPARATOR).collect();
+        for count in 1..=segments.len() {
+            let relative = segments[..count].join("/");
+            let last = count == segments.len();
+            match self.found(&relative, path)? {
+                Found::Nothing => return Ok(Presence::Absent),
+                Found::Link => return Ok(Presence::Link(relative)),
+                Found::Folder if last => return Ok(Presence::Folder),
+                Found::Folder => {}
+                Found::File if last => return Ok(Presence::File),
+                Found::Other if last => return Ok(Presence::Other),
+                Found::File | Found::Other => return Ok(Presence::UnderAFile),
             }
-            Err(error) => return Err(cannot("look at", path, &error)),
         }
-        Ok(match fs::metadata(&absolute) {
-            Ok(metadata) if metadata.is_file() => Presence::File,
-            Ok(metadata) if metadata.is_dir() => Presence::Folder,
-            Ok(_) | Err(_) => Presence::Other,
-        })
+        Ok(Presence::Absent)
     }
 
     fn read_text(&self, path: &str) -> Result<Option<String>, TreeUnavailable> {
@@ -63,40 +113,55 @@ impl WorkingTree for WorkingTreeFiles {
     }
 
     fn create_folder(&self, path: &str) -> Result<Creation, TreeUnavailable> {
-        let absolute = self.absolute(path);
-        self.parent_folder(path, &absolute)?;
-        match fs::create_dir(&absolute) {
-            Ok(()) => Ok(Creation::Created),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists && absolute.is_dir() => {
+        self.folders_on_the_way(path)?;
+        let created = fs::create_dir(self.absolute(path));
+        match (created, self.found(path, path)?) {
+            (Ok(()), _) => Ok(Creation::Created),
+            (Err(_), Found::Link) => Err(through_a_link(path, path)),
+            (Err(error), Found::Folder) if error.kind() == io::ErrorKind::AlreadyExists => {
                 Ok(Creation::AlreadyThere)
             }
-            Err(error) => Err(cannot("create", path, &error)),
+            (Err(error), _) => Err(cannot("create", path, &error)),
         }
     }
 
     fn create_file(&self, path: &str, text: &str) -> Result<Creation, TreeUnavailable> {
+        self.folders_on_the_way(path)?;
         let absolute = self.absolute(path);
-        self.parent_folder(path, &absolute)?;
-        let mut file = match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&absolute)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                return Ok(Creation::AlreadyThere);
-            }
-            Err(error) => return Err(cannot("create", path, &error)),
+        let (Some(folder), Some(name)) = (absolute.parent(), absolute.file_name()) else {
+            return Err(TreeUnavailable(format!(
+                "cannot create {path}: it names no file"
+            )));
         };
-        file.write_all(text.as_bytes())
-            .and_then(|()| file.flush())
-            .map_err(|error| cannot("write", path, &error))?;
-        Ok(Creation::Created)
+        let (temporary, file) = created_beside(folder, &name.to_string_lossy())
+            .map_err(|error| nothing_left(path, &error))?;
+        let linked = written(file, text).and_then(|()| fs::hard_link(&temporary, &absolute));
+        let removed = fs::remove_file(&temporary);
+        match linked {
+            Ok(()) => removed.map(|()| Creation::Created).map_err(|error| {
+                TreeUnavailable(format!(
+                    "wrote {path} whole, but cannot remove the temporary file {}: {error}",
+                    temporary.display()
+                ))
+            }),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                Ok(Creation::AlreadyThere)
+            }
+            Err(error) => Err(nothing_left(path, &error)),
+        }
     }
+}
+
+fn written(mut file: File, text: &str) -> io::Result<()> {
+    file.write_all(text.as_bytes())
+        .and_then(|()| file.flush())
+        .and_then(|()| file.sync_all())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     struct Scratch(PathBuf);
@@ -109,6 +174,15 @@ mod tests {
             let _ = fs::remove_dir_all(&root);
             fs::create_dir_all(&root).unwrap();
             Self(root)
+        }
+
+        fn names(&self, folder: &str) -> Vec<String> {
+            let mut names: Vec<String> = fs::read_dir(self.0.join(folder))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
         }
     }
 
@@ -142,6 +216,7 @@ mod tests {
             fs::read_to_string(scratch.0.join("a/b.md")).unwrap(),
             "one\n"
         );
+        assert_eq!(scratch.names("a"), ["b.md"]);
     }
 
     #[test]
@@ -150,20 +225,73 @@ mod tests {
         fs::write(scratch.0.join("docs"), "").unwrap();
         let tree = WorkingTreeFiles::at(&scratch.0);
         assert_eq!(tree.presence("docs/scopes"), Ok(Presence::UnderAFile));
+        assert_eq!(tree.presence("docs/scopes/x.md"), Ok(Presence::UnderAFile));
         assert!(tree.create_folder("docs/scopes").is_err());
+        assert!(tree.create_file("docs/scopes/x.md", "x").is_err());
+        assert_eq!(scratch.names(""), ["docs"]);
     }
 
-    #[cfg(unix)]
     #[test]
-    fn a_dangling_link_is_something_else_and_is_not_written_through() {
-        let scratch = Scratch::new("dangling");
-        std::os::unix::fs::symlink(scratch.0.join("nowhere"), scratch.0.join("AGENTS.md")).unwrap();
+    fn a_folder_where_the_file_goes_is_left_and_no_temporary_file_stays() {
+        let scratch = Scratch::new("unwritable");
+        fs::create_dir(scratch.0.join("AGENTS.md")).unwrap();
         let tree = WorkingTreeFiles::at(&scratch.0);
-        assert_eq!(tree.presence("AGENTS.md"), Ok(Presence::Other));
         assert_eq!(
             tree.create_file("AGENTS.md", "text"),
             Ok(Creation::AlreadyThere)
         );
-        assert!(!scratch.0.join("nowhere").exists());
+        assert_eq!(scratch.names(""), ["AGENTS.md"]);
+        assert!(scratch.0.join("AGENTS.md").is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symbolic_link_at_or_on_the_way_is_named_and_never_written_through() {
+        use std::os::unix::fs::symlink;
+
+        let scratch = Scratch::new("links");
+        let outside = scratch.0.join("outside");
+        let root = scratch.0.join("root");
+        fs::create_dir_all(&outside).unwrap();
+        fs::create_dir_all(&root).unwrap();
+        fs::write(outside.join("file"), "").unwrap();
+        symlink(&outside, root.join("docs")).unwrap();
+        symlink(outside.join("nowhere"), root.join(".github")).unwrap();
+        symlink(outside.join("file"), root.join("AGENTS.md")).unwrap();
+        fs::create_dir(root.join("inside")).unwrap();
+        symlink("inside", root.join(".claude")).unwrap();
+        let tree = WorkingTreeFiles::at(&root);
+        for (path, link) in [
+            ("docs", "docs"),
+            ("docs/scopes", "docs"),
+            ("docs/scopes/cross-cutting.md", "docs"),
+            (".github/workflows/soroe.yml", ".github"),
+            ("AGENTS.md", "AGENTS.md"),
+            (".claude/settings.json", ".claude"),
+        ] {
+            assert_eq!(tree.presence(path), Ok(Presence::Link(link.to_string())));
+        }
+        for (path, link) in [
+            ("docs/scopes/cross-cutting.md", "docs"),
+            (".github/workflows/soroe.yml", ".github"),
+            (".claude/settings.json", ".claude"),
+        ] {
+            assert_eq!(
+                tree.create_file(path, "text"),
+                Err(TreeUnavailable(format!(
+                    "cannot create {path}: {link} is a symbolic link, and soroe writes nothing through one"
+                )))
+            );
+        }
+        assert_eq!(
+            tree.create_folder("docs/decisions"),
+            Err(TreeUnavailable(
+                "cannot create docs/decisions: docs is a symbolic link, and soroe writes nothing through one".to_string()
+            ))
+        );
+        assert!(tree.create_folder("docs").is_err());
+        assert_eq!(scratch.names("outside"), ["file"]);
+        assert!(scratch.names("root/inside").is_empty());
+        assert_eq!(fs::read_to_string(outside.join("file")).unwrap(), "");
     }
 }
