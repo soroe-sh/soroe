@@ -57,7 +57,7 @@ The code carries no comments (D-0023): put what a comment would say into a name,
 | `crates/soroe-mcp` | The MCP server: JSON-RPC framing, the protocol, and the tools. It reaches knowledge through the application only |
 | `crates/soroe-ui` | The local page of `soroe ui`: HTTP, routing and views kept apart. It reaches knowledge through the application only and writes nothing |
 | `crates/soroe-hooks` | The hooks of harnesses, Claude Code first: the input, the output and the settings file of the hook, and the wording of a delivery. It reaches knowledge through the application only and names no input or output |
-| `crates/soroe-cli` | The `soroe` command: arguments, presentation, and `main.rs` where the adapters are chosen, also for `soroe mcp`, `soroe ui` and `soroe hook` |
+| `crates/soroe-cli` | The `soroe` command: arguments (`clap`, D-0044), presentation, and `main.rs` where the adapters are chosen, also for `soroe mcp`, `soroe ui` and `soroe hook` |
 | `docs/decisions`, `docs/scopes`, `docs/gates` | The knowledge files that soroe reads. Their format is in `docs/README.md` |
 | `docs/tickets` | The work to do, one file per ticket. `cargo run --package soroe-cli -- board` lists it |
 | `docs/*.md` | Thesis, architecture, roadmap, positioning, glossary, open questions |

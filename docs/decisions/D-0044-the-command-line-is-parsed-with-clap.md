@@ -41,4 +41,6 @@ The builder is used and not the derive for two reasons. The derive brings proced
 
 ## Check
 
+`crates/soroe-cli/src/grammar.rs` holds the command tree, and `arguments.rs` turns what `clap` matched into the `Command` value, and the value parsers of the tree call the constructors of the domain, so that the refusal of the domain reaches the user. Two unit tests run `debug_assert` on the tree and fail when a command has no `about` or an argument has no help, so that a command cannot ship without help. The tests in `crates/soroe-cli/tests/cli.rs` check that every command and subcommand answers `--help` with exit code 0 on standard output, that `soroe help ticket new` works, that a mistyped command exits with 2 and a suggestion, and that both hook commands exit with 0 on arguments `clap` would refuse.
+
 The gate `decided-crates` refuses any other crate that `soroe-cli` would depend on with no decision. The gate `layering` keeps `soroe-core` free of any crate. Nothing checks that the builder is used and not the derive, beyond the absence of the feature in `Cargo.toml`, which is a matter for review.
