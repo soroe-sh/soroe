@@ -3,12 +3,11 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use soroe_core::application::{
-    Created, Finding, GitHookInstalled, GitHookNotChanged, GitHookRemoved, HooksDirectory, Marked,
+    Created, Finding, GitHookInstalled, GitHookNotChanged, GitHookRemoved, KeptBy, Marked,
     NoAnswer, Report, SourceUnavailable, StatusRecorded, TicketNotWritten,
 };
 use soroe_core::domain::{
-    COMMIT_MESSAGE_HOOK, Context, HOOK_SCRIPT, HookPlan, HookRefusal, RemovalPlan, SET_ASIDE_HOOK,
-    Shortfall, Ticket, TicketStatus,
+    Context, HOOK_SCRIPT, HookPlan, HookRefusal, RemovalPlan, Shortfall, Ticket, TicketStatus,
 };
 
 pub struct Outcome {
@@ -40,27 +39,31 @@ pub fn hook_installed(report: String) -> Outcome {
 pub fn git_hook_installed(
     installed: Result<GitHookInstalled, GitHookNotChanged>,
 ) -> Result<Outcome, SourceUnavailable> {
-    let GitHookInstalled { directory, plan } = installed.map_err(git_hook_not_changed)?;
-    let hook = directory.path.join(COMMIT_MESSAGE_HOOK);
-    let set_aside = directory.path.join(SET_ASIDE_HOOK);
+    let GitHookInstalled {
+        directory,
+        plan,
+        kept_by,
+    } = installed.map_err(git_hook_not_changed)?;
+    let hook = directory.hook_shown();
+    let set_aside = directory.set_aside_shown();
     let mut text = match plan {
-        HookPlan::Unchanged => format!(
-            "soroe: {} already holds the git hook of soroe. Nothing was written.\n",
-            hook.display()
-        ),
-        HookPlan::Create => format!(
-            "soroe: wrote the git hook {}, executable.\n",
-            hook.display()
-        ),
+        HookPlan::Unchanged => {
+            format!("soroe: {hook} already holds the git hook of soroe. Nothing was written.\n")
+        }
+        HookPlan::Create => format!("soroe: wrote the git hook {hook}, executable.\n"),
         HookPlan::ReplaceEarlierVersion => format!(
-            "soroe: replaced the git hook of an earlier version of soroe at {}, executable.\n",
-            hook.display()
+            "soroe: replaced the git hook of an earlier version of soroe at {hook}, executable.\n"
         ),
         HookPlan::SetAsideThenCreate => format!(
-            "soroe: moved the hook that was at {} to {}, with its mode, and wrote the git hook of soroe in its place, executable. It runs {} first, with the same arguments, and stops the commit with its exit code when it fails, as it did before.\n",
-            hook.display(),
-            set_aside.display(),
-            set_aside.display()
+            "soroe: kept the hook that was at {hook} under the name {set_aside}, {}, and wrote the git hook of soroe in its place, executable. It runs {set_aside} first, with the same arguments, and stops the commit with its exit code when it fails, as it did before.\n",
+            match kept_by {
+                Some(KeptBy::Renaming) => "by renaming it, with its mode",
+                Some(KeptBy::SecondName) | None =>
+                    "as a second name of the same file, with its mode",
+            }
+        ),
+        HookPlan::FinishInterrupted => format!(
+            "soroe: {set_aside} holds the hook that was there, and {hook} is missing or is a second name of that same hook, as an install that stopped half-way leaves them. soroe finished that install: it wrote the git hook of soroe at {hook}, executable. It runs {set_aside} first, with the same arguments, and stops the commit with its exit code when it fails.\n"
         ),
     };
     let _ = writeln!(
@@ -72,7 +75,7 @@ pub fn git_hook_installed(
         let _ = writeln!(
             text,
             "{} is inside the working tree, as `core.hooksPath` sets it: the files written or moved there are now part of the repository. Commit them, so that everyone who clones it gets the hook.\n",
-            directory.path.display()
+            directory.shown()
         );
     }
     text.push_str(
@@ -85,34 +88,39 @@ pub fn git_hook_removed(
     removed: Result<GitHookRemoved, GitHookNotChanged>,
 ) -> Result<Outcome, SourceUnavailable> {
     let GitHookRemoved { directory, plan } = removed.map_err(git_hook_not_changed)?;
-    let hook = directory.path.join(COMMIT_MESSAGE_HOOK);
-    let set_aside = directory.path.join(SET_ASIDE_HOOK);
+    let hook = directory.hook_shown();
+    let set_aside = directory.set_aside_shown();
     let mut text = match plan {
         RemovalPlan::NothingInstalled => format!(
-            "soroe: {} does not exist, so there is no git hook of soroe to remove. Nothing was changed.\n",
-            hook.display()
+            "soroe: {hook} does not exist, so there is no git hook of soroe to remove. Nothing was changed.\n"
         ),
         RemovalPlan::NotSoroes => format!(
-            "soroe: {} is not the git hook of soroe, so it was left as it is. Nothing was changed.\n",
-            hook.display()
+            "soroe: {hook} is not the git hook of soroe, so it was left as it is. Nothing was changed.\n"
         ),
-        RemovalPlan::Remove => format!(
-            "soroe: removed the git hook of soroe, {}.\n",
-            hook.display()
+        RemovalPlan::Remove => format!("soroe: removed the git hook of soroe, {hook}.\n"),
+        RemovalPlan::RemoveAndRestore => {
+            format!("soroe: moved {set_aside} back to {hook}, in place of the git hook of soroe.\n")
+        }
+        RemovalPlan::RestoreSetAside => format!(
+            "soroe: {hook} did not exist and {set_aside} did, as an install that stopped half-way leaves them. soroe moved {set_aside} back to {hook}.\n"
         ),
-        RemovalPlan::RemoveAndRestore => format!(
-            "soroe: moved {} back to {}, in place of the git hook of soroe.\n",
-            set_aside.display(),
-            hook.display()
+        RemovalPlan::ForgetSecondName => format!(
+            "soroe: {set_aside} was a second name of {hook}, as an install that stopped half-way leaves it. soroe removed that second name, and {hook} is as it was.\n"
         ),
     };
     if directory.inside_working_tree
-        && matches!(plan, RemovalPlan::Remove | RemovalPlan::RemoveAndRestore)
+        && matches!(
+            plan,
+            RemovalPlan::Remove
+                | RemovalPlan::RemoveAndRestore
+                | RemovalPlan::RestoreSetAside
+                | RemovalPlan::ForgetSecondName
+        )
     {
         let _ = writeln!(
             text,
             "{} is inside the working tree: commit the change, so that everyone who clones the repository gets it.",
-            directory.path.display()
+            directory.shown()
         );
     }
     Ok(Outcome { text, ok: true })
@@ -127,13 +135,10 @@ fn git_hook_not_changed(not_changed: GitHookNotChanged) -> SourceUnavailable {
             directory,
             refusal: HookRefusal::SetAsideNameTaken,
         } => {
-            let HooksDirectory { path, .. } = directory;
+            let hook = directory.hook_shown();
+            let set_aside = directory.set_aside_shown();
             format!(
-                "{} already exists and {} is not the git hook of soroe, so soroe has nowhere to keep the hook that it would replace. Nothing was written. Look at {}: if it is a hook to keep, merge it into {} or move it out of the directory, otherwise delete it, then run the command again",
-                path.join(SET_ASIDE_HOOK).display(),
-                path.join(COMMIT_MESSAGE_HOOK).display(),
-                path.join(SET_ASIDE_HOOK).display(),
-                path.join(COMMIT_MESSAGE_HOOK).display()
+                "{set_aside} already exists and {hook} is not the git hook of soroe, so soroe has nowhere to keep the hook that it would replace. Nothing was written. Look at {set_aside}: if it is a hook to keep, merge it into {hook} or move it out of the directory, otherwise delete it, then run the command again"
             )
         }
         GitHookNotChanged::Refused {
@@ -141,8 +146,17 @@ fn git_hook_not_changed(not_changed: GitHookNotChanged) -> SourceUnavailable {
             refusal: HookRefusal::HookIsNotAFile,
         } => format!(
             "{} is not a file that soroe can read, such as a directory or a symbolic link that leads nowhere, so soroe leaves it. Nothing was written. Move it out of the directory and run the command again",
-            directory.path.join(COMMIT_MESSAGE_HOOK).display()
+            directory.hook_shown()
         ),
+        GitHookNotChanged::Refused {
+            directory,
+            refusal: HookRefusal::EditedSoroeHook,
+        } => {
+            let hook = directory.hook_shown();
+            format!(
+                "{hook} carries the line `soroe_managed_hook=prepare-commit-msg` of the git hook of soroe, but it is not a script that soroe wrote: someone edited it. soroe leaves it as it is, so that the edit is not lost. Nothing was changed. Compare it with the script that `soroe hook install git` prints, keep what was added somewhere else if it is needed, then delete {hook} and run the command again"
+            )
+        }
         GitHookNotChanged::Files { error, .. } => error,
     })
 }
@@ -157,6 +171,9 @@ pub fn git_hook_diagnostic(marked: &Marked) -> Option<String> {
         Marked::EmptyMessage => Some(
             "no trailer was added to an empty message, so that git can still refuse it".to_string(),
         ),
+        Marked::MoreThanTheTrailer(trailer) => Some(format!(
+            "no trailer was added: git was asked to add `{trailer}` and changed more than that line, for instance because a `trailer.<token>.command`, `trailer.<token>.cmd` or `trailer.<token>.key` in the configuration of git adds or renames a trailer, or because git writes the trailers already there in its own form. soroe changes a message by that one line or not at all, so the message was left as it was"
+        )),
         Marked::Failed(error) => Some(format!("no trailer was added: {error}")),
     }
 }

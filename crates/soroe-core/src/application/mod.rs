@@ -24,7 +24,7 @@ pub use delivery::{
 };
 pub use git_hook::{
     GitHookInstalled, GitHookNotChanged, GitHookRemoved, GitRepository, HookFiles,
-    HookFilesUnavailable, HooksDirectory, install_git_hook, uninstall_git_hook,
+    HookFilesUnavailable, HooksDirectory, KeptBy, install_git_hook, uninstall_git_hook,
 };
 pub use intent_record::{DescriptionSource, check_intent_record};
 pub use ticket_writing::{

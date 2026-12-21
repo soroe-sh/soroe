@@ -19,8 +19,9 @@ mod ticket_writing;
 
 pub use at_least_one::AtLeastOne;
 pub use commit_trailer::{
-    HarnessName, LONGEST_HARNESS_NAME, MessageSource, NotAHarnessName, NotASessionReference,
-    SESSION_VARIABLE, SessionReference, SessionTrailer, TRAILER_KEY, TrailerDecision, trailer_for,
+    GitAnswer, HarnessName, LONGEST_HARNESS_NAME, MessageSource, NotAHarnessName,
+    NotASessionReference, SESSION_VARIABLE, SessionReference, SessionTrailer, TRAILER_KEY,
+    TrailerDecision, holds_text, trailer_for,
 };
 pub use context::{Context, ContextScope};
 pub use day::Day;
@@ -31,8 +32,8 @@ pub use delivery::{
 };
 pub use gate::{Gate, Proof};
 pub use git_hook::{
-    COMMIT_MESSAGE_HOOK, HOOK_SCRIPT, HookFile, HookPlan, HookRefusal, HookSlots, RemovalPlan,
-    SET_ASIDE_HOOK, is_soroe_hook,
+    COMMIT_MESSAGE_HOOK, HOOK_SCRIPT, HOOK_SCRIPTS, HookFile, HookPlan, HookRefusal, HookSlots,
+    Ownership, RemovalPlan, SET_ASIDE_HOOK, ownership,
 };
 pub use identifier::{DecisionId, GateId, IdRefusal, Reference, ScopeId, TicketId};
 pub use intent_record::{Description, IntentSection, Shortfall, WrittenSection};

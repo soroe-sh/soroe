@@ -123,6 +123,67 @@ impl SessionTrailer {
     pub fn names(&self) -> &SessionReference {
         &self.0
     }
+
+    pub fn what_git_did(&self, given: &str, answered: &str) -> GitAnswer {
+        let line = self.to_string();
+        if answered == given {
+            return if lines_of(given).any(|written| content_of(written) == line) {
+                GitAnswer::AlreadyThere
+            } else {
+                GitAnswer::NothingAdded
+            };
+        }
+        let lines: Vec<&str> = lines_of(answered).collect();
+        let without = |skipped: std::ops::Range<usize>| -> String {
+            lines
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !skipped.contains(index))
+                .map(|(_, kept)| *kept)
+                .collect()
+        };
+        let only_the_trailer = lines.iter().enumerate().any(|(index, written)| {
+            if content_of(written) != line {
+                return false;
+            }
+            if without(index..index + 1) == given {
+                return true;
+            }
+            index > 0
+                && content_of(lines[index - 1]).is_empty()
+                && without(index - 1..index + 1) == given
+        });
+        if only_the_trailer {
+            GitAnswer::OnlyTheTrailerAdded
+        } else if lines.iter().any(|written| content_of(written) == line) {
+            GitAnswer::MoreThanTheTrailer
+        } else {
+            GitAnswer::NothingAdded
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitAnswer {
+    OnlyTheTrailerAdded,
+    AlreadyThere,
+    NothingAdded,
+    MoreThanTheTrailer,
+}
+
+fn lines_of(text: &str) -> impl Iterator<Item = &str> {
+    text.split_inclusive('\n')
+}
+
+fn content_of(line: &str) -> &str {
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    line.strip_suffix('\r').unwrap_or(line)
+}
+
+pub fn holds_text(message: &str) -> bool {
+    message
+        .chars()
+        .any(|c| !matches!(c, ' ' | '\t' | '\n' | '\r'))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -222,9 +283,8 @@ impl fmt::Display for NotAHarnessName {
             Self::DoesNotStartWithALetter => {
                 f.write_str("the harness name does not start with a lowercase ASCII letter")
             }
-            Self::ForbiddenCharacter(c) => write!(
-                f,
-                "the harness name holds {c:?}, and soroe keeps only lowercase ASCII letters, digits and `-`"
+            Self::ForbiddenCharacter(_) => f.write_str(
+                "the harness name holds a character other than the lowercase ASCII letters, digits and `-` that soroe keeps",
             ),
         }
     }
@@ -239,6 +299,10 @@ impl fmt::Display for NotASessionReference {
                 "{SESSION_VARIABLE} does not name a harness before `{SEPARATOR}`, as in `claude-code{SEPARATOR}<session id>`"
             ),
             Self::Harness(refusal) => write!(f, "{SESSION_VARIABLE} is refused: {refusal}"),
+            Self::Session(NotAHarnessId::ForbiddenCharacter(_, _)) => write!(
+                f,
+                "{SESSION_VARIABLE} is refused: the session id holds a character other than the ASCII letters, digits, `-` and `_` that soroe keeps"
+            ),
             Self::Session(refusal) => write!(f, "{SESSION_VARIABLE} is refused: {refusal}"),
         }
     }
@@ -336,6 +400,98 @@ mod tests {
         let message = SessionReference::parse(hostile).unwrap_err().to_string();
         assert!(!message.contains("Mallory"), "{message}");
         assert!(message.starts_with("SOROE_SESSION is refused"), "{message}");
+        for (hostile, shown) in [
+            ("claude-code:abc\nX", "\\n"),
+            ("claude-code:s\u{e9}ance", "\u{e9}"),
+            ("claude-code:a b", "' '"),
+            ("claude code:abc", "' '"),
+            ("claud\u{e9}:abc", "\u{e9}"),
+            ("claude-code:a:b", "':'"),
+        ] {
+            let message = SessionReference::parse(hostile).unwrap_err().to_string();
+            assert!(!message.contains(shown), "{hostile:?}: {message}");
+            assert!(message.contains("a character other than"), "{message}");
+        }
+    }
+
+    #[test]
+    fn a_message_holds_text_unless_it_is_only_what_git_calls_whitespace() {
+        for empty in ["", "\n", " \t\r\n\n  "] {
+            assert!(!holds_text(empty), "{empty:?}");
+        }
+        for text in [
+            "#42 fix the parser",
+            "# only a comment line\n",
+            "x",
+            "\u{b}",
+            "\u{a0}",
+        ] {
+            assert!(holds_text(text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn git_may_add_the_trailer_and_nothing_else() {
+        let trailer = reference("claude-code:s1").trailer();
+        for (given, answered, judged) in [
+            (
+                "Fix\n",
+                "Fix\n\nSoroe-Session: claude-code:s1\n",
+                GitAnswer::OnlyTheTrailerAdded,
+            ),
+            (
+                "Fix\n\nCo-Authored-By: A <a@example.com>\n",
+                "Fix\n\nCo-Authored-By: A <a@example.com>\nSoroe-Session: claude-code:s1\n",
+                GitAnswer::OnlyTheTrailerAdded,
+            ),
+            (
+                "Fix\r\n\r\nbody\r\n",
+                "Fix\r\n\r\nbody\r\n\nSoroe-Session: claude-code:s1\n",
+                GitAnswer::OnlyTheTrailerAdded,
+            ),
+            (
+                "Fix\n\n# a comment\n",
+                "Fix\n\nSoroe-Session: claude-code:s1\n\n# a comment\n",
+                GitAnswer::OnlyTheTrailerAdded,
+            ),
+            (
+                "Fix\n\nSoroe-Session: claude-code:s1\n",
+                "Fix\n\nSoroe-Session: claude-code:s1\n",
+                GitAnswer::AlreadyThere,
+            ),
+            ("Fix\n", "Fix\n", GitAnswer::NothingAdded),
+            (
+                "Fix\n",
+                "Fix\n\nOther: claude-code:s1\n",
+                GitAnswer::NothingAdded,
+            ),
+            (
+                "Fix\n",
+                "Fix\n\nfoo: injected\nSoroe-Session: claude-code:s1\n",
+                GitAnswer::MoreThanTheTrailer,
+            ),
+            (
+                "Fix\n\nB:c\n",
+                "Fix\n\nB: c\nSoroe-Session: claude-code:s1\n",
+                GitAnswer::MoreThanTheTrailer,
+            ),
+            (
+                "Fix\n",
+                "Fix\n\n\nSoroe-Session: claude-code:s1\n",
+                GitAnswer::MoreThanTheTrailer,
+            ),
+            (
+                "Fix\n",
+                "Fix\n\nSoroe-Session: claude-code:s1\nSoroe-Session: claude-code:s1\n",
+                GitAnswer::MoreThanTheTrailer,
+            ),
+        ] {
+            assert_eq!(
+                trailer.what_git_did(given, answered),
+                judged,
+                "{answered:?}"
+            );
+        }
     }
 
     #[test]

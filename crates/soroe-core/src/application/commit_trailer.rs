@@ -1,8 +1,8 @@
 use std::fmt;
 
 use crate::domain::{
-    MessageSource, NotASessionReference, SessionReference, SessionTrailer, TrailerDecision,
-    trailer_for,
+    GitAnswer, MessageSource, NotASessionReference, SessionReference, SessionTrailer,
+    TrailerDecision, holds_text, trailer_for,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,7 +17,6 @@ pub trait CommitMessage {
 }
 
 pub trait Trailers {
-    fn holds_text(&self, message: &str) -> Result<bool, GitUnavailable>;
     fn with_trailer(
         &self,
         message: &str,
@@ -33,6 +32,7 @@ pub enum Marked {
     NotASession(NotASessionReference),
     WrittenAfterTheHook(MessageSource),
     EmptyMessage,
+    MoreThanTheTrailer(SessionTrailer),
     Failed(String),
 }
 
@@ -56,10 +56,8 @@ pub fn mark_commit_message(
             return Marked::Failed(format!("cannot read the commit message: {error}"));
         }
     };
-    match git.holds_text(&text) {
-        Ok(true) => {}
-        Ok(false) => return Marked::EmptyMessage,
-        Err(GitUnavailable(error)) => return Marked::Failed(error),
+    if !holds_text(&text) {
+        return Marked::EmptyMessage;
     }
     let ended = if text.ends_with('\n') {
         text.clone()
@@ -70,14 +68,15 @@ pub fn mark_commit_message(
         Ok(marked) => marked,
         Err(GitUnavailable(error)) => return Marked::Failed(error),
     };
-    let line = trailer.to_string();
-    if !marked.lines().any(|written| written == line) {
-        return Marked::Failed(format!(
-            "git did not write the line `{line}`, so the message was left as it was"
-        ));
-    }
-    if marked == text || marked == ended {
-        return Marked::AlreadyThere(trailer);
+    match trailer.what_git_did(&ended, &marked) {
+        GitAnswer::OnlyTheTrailerAdded => {}
+        GitAnswer::AlreadyThere => return Marked::AlreadyThere(trailer),
+        GitAnswer::MoreThanTheTrailer => return Marked::MoreThanTheTrailer(trailer),
+        GitAnswer::NothingAdded => {
+            return Marked::Failed(format!(
+                "git did not write the line `{trailer}`, so the message was left as it was"
+            ));
+        }
     }
     match message.replace(&marked) {
         Ok(()) => Marked::Added(trailer),
@@ -170,6 +169,7 @@ mod tests {
 
     struct Git {
         available: bool,
+        adds_more: bool,
         calls: RefCell<Vec<String>>,
     }
 
@@ -177,22 +177,13 @@ mod tests {
         fn working() -> Self {
             Self {
                 available: true,
+                adds_more: false,
                 calls: RefCell::new(Vec::new()),
             }
         }
     }
 
     impl Trailers for Git {
-        fn holds_text(&self, message: &str) -> Result<bool, GitUnavailable> {
-            self.calls.borrow_mut().push("holds_text".to_string());
-            if !self.available {
-                return Err(GitUnavailable("git is not on the PATH".to_string()));
-            }
-            Ok(message
-                .lines()
-                .any(|line| !line.trim().is_empty() && !line.starts_with('#')))
-        }
-
         fn with_trailer(
             &self,
             message: &str,
@@ -201,7 +192,13 @@ mod tests {
             self.calls
                 .borrow_mut()
                 .push(format!("with_trailer {message:?}"));
+            if !self.available {
+                return Err(GitUnavailable("git is not on the PATH".to_string()));
+            }
             let line = trailer.to_string();
+            if self.adds_more {
+                return Ok(format!("{message}\nfoo: injected\n{line}\n"));
+            }
             if message.lines().any(|existing| existing == line) {
                 return Ok(message.to_string());
             }
@@ -280,11 +277,44 @@ mod tests {
                 Marked::WrittenAfterTheHook(source.clone())
             );
         }
-        assert_eq!(
-            mark(&empty, &git, Some("claude-code:s1")),
-            Marked::EmptyMessage
-        );
+        for blank in ["", "\n", " \t\r\n\n"] {
+            let message = Message::holding(blank);
+            assert_eq!(
+                mark(&message, &git, Some("claude-code:s1")),
+                Marked::EmptyMessage
+            );
+            assert_eq!(message.text(), blank);
+        }
         assert_eq!(empty.text(), "\n# Please enter the commit message\n");
+        assert!(git.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_message_of_comment_lines_is_text_since_git_keeps_them_without_an_editor() {
+        let message = Message::holding("#42 fix the parser\n");
+        let git = Git::working();
+        assert!(matches!(
+            mark(&message, &git, Some("claude-code:s1")),
+            Marked::Added(_)
+        ));
+        assert_eq!(
+            message.text(),
+            "#42 fix the parser\n\nSoroe-Session: claude-code:s1\n"
+        );
+    }
+
+    #[test]
+    fn an_answer_of_git_that_changes_more_than_the_trailer_is_not_written() {
+        let message = Message::holding("Fix\n");
+        let git = Git {
+            adds_more: true,
+            ..Git::working()
+        };
+        assert!(matches!(
+            mark(&message, &git, Some("claude-code:s1")),
+            Marked::MoreThanTheTrailer(_)
+        ));
+        assert_eq!(message.text(), "Fix\n");
     }
 
     #[test]
@@ -305,6 +335,7 @@ mod tests {
     fn every_failure_is_reported_and_leaves_the_message() {
         let git = Git {
             available: false,
+            adds_more: false,
             calls: RefCell::new(Vec::new()),
         };
         let message = Message::holding("Fix\n");

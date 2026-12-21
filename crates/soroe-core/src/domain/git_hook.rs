@@ -18,6 +18,8 @@ fi
 exit 0
 ";
 
+pub const HOOK_SCRIPTS: &[&str] = &[HOOK_SCRIPT];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HookFile {
     Absent,
@@ -25,20 +27,47 @@ pub enum HookFile {
     NotAFile,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ownership {
+    Current,
+    Earlier,
+    Edited,
+    Foreign,
+}
+
 impl HookFile {
     pub fn is_present(&self) -> bool {
         !matches!(self, Self::Absent)
     }
 
-    pub fn is_soroes(&self) -> bool {
+    fn ownership(&self, versions: &[&str]) -> Option<Ownership> {
         match self {
-            Self::File(bytes) => is_soroe_hook(bytes),
-            Self::Absent | Self::NotAFile => false,
+            Self::File(bytes) => Some(ownership_among(bytes, versions)),
+            Self::Absent | Self::NotAFile => None,
         }
     }
 }
 
-pub fn is_soroe_hook(bytes: &[u8]) -> bool {
+pub fn ownership(bytes: &[u8]) -> Ownership {
+    ownership_among(bytes, HOOK_SCRIPTS)
+}
+
+fn ownership_among(bytes: &[u8], versions: &[&str]) -> Ownership {
+    if versions
+        .last()
+        .is_some_and(|current| current.as_bytes() == bytes)
+    {
+        Ownership::Current
+    } else if versions.iter().any(|version| version.as_bytes() == bytes) {
+        Ownership::Earlier
+    } else if carries_the_marker(bytes) {
+        Ownership::Edited
+    } else {
+        Ownership::Foreign
+    }
+}
+
+fn carries_the_marker(bytes: &[u8]) -> bool {
     bytes
         .split(|byte| *byte == b'\n')
         .any(|line| line.strip_suffix(b"\r").unwrap_or(line) == MARKER.as_bytes())
@@ -48,6 +77,7 @@ pub fn is_soroe_hook(bytes: &[u8]) -> bool {
 pub struct HookSlots {
     pub hook: HookFile,
     pub set_aside: HookFile,
+    pub one_file_under_both_names: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,12 +86,14 @@ pub enum HookPlan {
     Create,
     ReplaceEarlierVersion,
     SetAsideThenCreate,
+    FinishInterrupted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HookRefusal {
     SetAsideNameTaken,
     HookIsNotAFile,
+    EditedSoroeHook,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,31 +102,53 @@ pub enum RemovalPlan {
     NotSoroes,
     Remove,
     RemoveAndRestore,
+    RestoreSetAside,
+    ForgetSecondName,
 }
 
 impl HookSlots {
     pub fn plan(&self) -> Result<HookPlan, HookRefusal> {
-        match &self.hook {
-            HookFile::File(bytes) if is_soroe_hook(bytes) => {
-                if bytes.as_slice() == HOOK_SCRIPT.as_bytes() {
-                    Ok(HookPlan::Unchanged)
-                } else {
-                    Ok(HookPlan::ReplaceEarlierVersion)
-                }
-            }
-            HookFile::NotAFile => Err(HookRefusal::HookIsNotAFile),
+        self.plan_among(HOOK_SCRIPTS)
+    }
+
+    pub fn removal(&self) -> Result<RemovalPlan, HookRefusal> {
+        self.removal_among(HOOK_SCRIPTS)
+    }
+
+    fn interrupted(&self) -> bool {
+        self.set_aside.is_present()
+            && (self.hook == HookFile::Absent || self.one_file_under_both_names)
+    }
+
+    fn plan_among(&self, versions: &[&str]) -> Result<HookPlan, HookRefusal> {
+        match (&self.hook, self.hook.ownership(versions)) {
+            (HookFile::NotAFile, _) => Err(HookRefusal::HookIsNotAFile),
+            (_, Some(Ownership::Current)) => Ok(HookPlan::Unchanged),
+            (_, Some(Ownership::Earlier)) => Ok(HookPlan::ReplaceEarlierVersion),
+            (_, Some(Ownership::Edited)) => Err(HookRefusal::EditedSoroeHook),
+            _ if self.interrupted() => Ok(HookPlan::FinishInterrupted),
             _ if self.set_aside.is_present() => Err(HookRefusal::SetAsideNameTaken),
-            HookFile::Absent => Ok(HookPlan::Create),
-            HookFile::File(_) => Ok(HookPlan::SetAsideThenCreate),
+            (HookFile::Absent, _) => Ok(HookPlan::Create),
+            _ => Ok(HookPlan::SetAsideThenCreate),
         }
     }
 
-    pub fn removal(&self) -> RemovalPlan {
-        match (&self.hook, &self.set_aside) {
-            (HookFile::Absent, _) => RemovalPlan::NothingInstalled,
-            (hook, _) if !hook.is_soroes() => RemovalPlan::NotSoroes,
-            (_, HookFile::Absent) => RemovalPlan::Remove,
-            _ => RemovalPlan::RemoveAndRestore,
+    fn removal_among(&self, versions: &[&str]) -> Result<RemovalPlan, HookRefusal> {
+        match (&self.hook, self.hook.ownership(versions)) {
+            (_, Some(Ownership::Current | Ownership::Earlier)) => {
+                Ok(if self.set_aside.is_present() {
+                    RemovalPlan::RemoveAndRestore
+                } else {
+                    RemovalPlan::Remove
+                })
+            }
+            (_, Some(Ownership::Edited)) => Err(HookRefusal::EditedSoroeHook),
+            (HookFile::Absent, _) if self.set_aside.is_present() => {
+                Ok(RemovalPlan::RestoreSetAside)
+            }
+            (HookFile::Absent, _) => Ok(RemovalPlan::NothingInstalled),
+            (HookFile::File(_), _) if self.interrupted() => Ok(RemovalPlan::ForgetSecondName),
+            _ => Ok(RemovalPlan::NotSoroes),
         }
     }
 }
@@ -103,8 +157,22 @@ impl HookSlots {
 mod tests {
     use super::*;
 
+    const EARLIER: &str = "#!/bin/sh\nsoroe_managed_hook=prepare-commit-msg\nexit 0\n";
+    const VERSIONS: &[&str] = &[EARLIER, HOOK_SCRIPT];
+
     fn slots(hook: HookFile, set_aside: HookFile) -> HookSlots {
-        HookSlots { hook, set_aside }
+        HookSlots {
+            hook,
+            set_aside,
+            one_file_under_both_names: false,
+        }
+    }
+
+    fn linked(hook: HookFile, set_aside: HookFile) -> HookSlots {
+        HookSlots {
+            one_file_under_both_names: true,
+            ..slots(hook, set_aside)
+        }
     }
 
     fn foreign() -> HookFile {
@@ -116,21 +184,38 @@ mod tests {
     }
 
     fn earlier() -> HookFile {
-        HookFile::File(b"#!/bin/sh\nsoroe_managed_hook=prepare-commit-msg\nexit 0\n".to_vec())
+        HookFile::File(EARLIER.as_bytes().to_vec())
+    }
+
+    fn edited() -> HookFile {
+        HookFile::File(format!("{HOOK_SCRIPT}echo mine\n").into_bytes())
     }
 
     #[test]
-    fn the_script_carries_no_comment_and_is_recognised_by_its_marker() {
+    fn the_script_carries_no_comment_and_only_its_exact_bytes_are_soroes() {
         let mut lines = HOOK_SCRIPT.lines();
         assert_eq!(lines.next(), Some("#!/bin/sh"));
         assert!(lines.all(|line| !line.trim_start().starts_with('#')));
-        assert!(is_soroe_hook(HOOK_SCRIPT.as_bytes()));
-        assert!(!is_soroe_hook(
-            b"#!/bin/sh\necho soroe_managed_hook=prepare-commit-msg\n"
-        ));
-        assert!(is_soroe_hook(
-            b"#!/bin/sh\r\nsoroe_managed_hook=prepare-commit-msg\r\n"
-        ));
+        assert!(HOOK_SCRIPT.contains(MARKER));
+        assert_eq!(HOOK_SCRIPTS.last(), Some(&HOOK_SCRIPT));
+        assert_eq!(ownership(HOOK_SCRIPT.as_bytes()), Ownership::Current);
+        assert_eq!(
+            ownership(format!("{HOOK_SCRIPT}echo mine\n").as_bytes()),
+            Ownership::Edited
+        );
+        assert_eq!(
+            ownership(HOOK_SCRIPT.replace('\n', "\r\n").as_bytes()),
+            Ownership::Edited
+        );
+        assert_eq!(
+            ownership(b"#!/bin/sh\necho soroe_managed_hook=prepare-commit-msg\n"),
+            Ownership::Foreign
+        );
+        assert_eq!(
+            ownership_among(EARLIER.as_bytes(), VERSIONS),
+            Ownership::Earlier
+        );
+        assert_eq!(ownership(EARLIER.as_bytes()), Ownership::Edited);
         assert!(HOOK_SCRIPT.contains(SET_ASIDE_HOOK));
         assert!(HOOK_SCRIPT.ends_with("exit 0\n"));
     }
@@ -138,38 +223,82 @@ mod tests {
     #[test]
     fn the_plan_keeps_what_is_there() {
         use HookFile::{Absent, NotAFile};
-        for (hook, set_aside, plan) in [
-            (Absent, Absent, Ok(HookPlan::Create)),
-            (ours(), Absent, Ok(HookPlan::Unchanged)),
-            (ours(), foreign(), Ok(HookPlan::Unchanged)),
-            (earlier(), Absent, Ok(HookPlan::ReplaceEarlierVersion)),
-            (earlier(), foreign(), Ok(HookPlan::ReplaceEarlierVersion)),
-            (foreign(), Absent, Ok(HookPlan::SetAsideThenCreate)),
-            (foreign(), foreign(), Err(HookRefusal::SetAsideNameTaken)),
-            (foreign(), NotAFile, Err(HookRefusal::SetAsideNameTaken)),
-            (Absent, foreign(), Err(HookRefusal::SetAsideNameTaken)),
-            (NotAFile, Absent, Err(HookRefusal::HookIsNotAFile)),
+        for (slots, plan) in [
+            (slots(Absent, Absent), Ok(HookPlan::Create)),
+            (slots(ours(), Absent), Ok(HookPlan::Unchanged)),
+            (slots(ours(), foreign()), Ok(HookPlan::Unchanged)),
+            (
+                slots(earlier(), Absent),
+                Ok(HookPlan::ReplaceEarlierVersion),
+            ),
+            (
+                slots(earlier(), foreign()),
+                Ok(HookPlan::ReplaceEarlierVersion),
+            ),
+            (slots(foreign(), Absent), Ok(HookPlan::SetAsideThenCreate)),
+            (
+                slots(foreign(), foreign()),
+                Err(HookRefusal::SetAsideNameTaken),
+            ),
+            (
+                slots(foreign(), NotAFile),
+                Err(HookRefusal::SetAsideNameTaken),
+            ),
+            (slots(NotAFile, Absent), Err(HookRefusal::HookIsNotAFile)),
+            (slots(edited(), Absent), Err(HookRefusal::EditedSoroeHook)),
+            (
+                slots(edited(), foreign()),
+                Err(HookRefusal::EditedSoroeHook),
+            ),
         ] {
-            assert_eq!(
-                slots(hook.clone(), set_aside.clone()).plan(),
-                plan,
-                "{hook:?} {set_aside:?}"
-            );
+            assert_eq!(slots.plan_among(VERSIONS), plan, "{slots:?}");
         }
     }
 
     #[test]
+    fn an_install_that_stopped_half_way_is_finished_by_the_next_one() {
+        use HookFile::{Absent, NotAFile};
+        assert_eq!(
+            slots(Absent, foreign()).plan(),
+            Ok(HookPlan::FinishInterrupted)
+        );
+        assert_eq!(
+            slots(Absent, NotAFile).plan(),
+            Ok(HookPlan::FinishInterrupted)
+        );
+        assert_eq!(
+            linked(foreign(), foreign()).plan(),
+            Ok(HookPlan::FinishInterrupted)
+        );
+        assert_eq!(linked(ours(), foreign()).plan(), Ok(HookPlan::Unchanged));
+    }
+
+    #[test]
     fn removal_puts_back_what_was_set_aside_and_never_touches_another_hook() {
-        use HookFile::Absent;
-        assert_eq!(
-            slots(Absent, Absent).removal(),
-            RemovalPlan::NothingInstalled
-        );
-        assert_eq!(slots(foreign(), Absent).removal(), RemovalPlan::NotSoroes);
-        assert_eq!(slots(ours(), Absent).removal(), RemovalPlan::Remove);
-        assert_eq!(
-            slots(earlier(), foreign()).removal(),
-            RemovalPlan::RemoveAndRestore
-        );
+        use HookFile::{Absent, NotAFile};
+        for (slots, removal) in [
+            (slots(Absent, Absent), Ok(RemovalPlan::NothingInstalled)),
+            (slots(foreign(), Absent), Ok(RemovalPlan::NotSoroes)),
+            (slots(foreign(), foreign()), Ok(RemovalPlan::NotSoroes)),
+            (slots(NotAFile, foreign()), Ok(RemovalPlan::NotSoroes)),
+            (slots(ours(), Absent), Ok(RemovalPlan::Remove)),
+            (
+                slots(earlier(), foreign()),
+                Ok(RemovalPlan::RemoveAndRestore),
+            ),
+            (slots(ours(), foreign()), Ok(RemovalPlan::RemoveAndRestore)),
+            (slots(Absent, foreign()), Ok(RemovalPlan::RestoreSetAside)),
+            (
+                linked(foreign(), foreign()),
+                Ok(RemovalPlan::ForgetSecondName),
+            ),
+            (slots(edited(), Absent), Err(HookRefusal::EditedSoroeHook)),
+            (
+                slots(edited(), foreign()),
+                Err(HookRefusal::EditedSoroeHook),
+            ),
+        ] {
+            assert_eq!(slots.removal_among(VERSIONS), removal, "{slots:?}");
+        }
     }
 }

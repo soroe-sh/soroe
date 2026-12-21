@@ -131,6 +131,39 @@ impl Lab {
         self.repository().join(".git/hooks")
     }
 
+    fn hook_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(self.hooks())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| !name.ends_with(".sample"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn mark(&self, message: &str, session: &str) -> (String, String) {
+        let file = self.root.join("message");
+        fs::write(&file, message).unwrap();
+        let mut command = self.command(
+            Path::new(env!("CARGO_BIN_EXE_soroe")),
+            &self.repository(),
+            self.path_with("both"),
+        );
+        let ran = Ran(command
+            .args([
+                "hook",
+                "git",
+                "prepare-commit-msg",
+                file.to_str().unwrap(),
+                "message",
+            ])
+            .env("SOROE_SESSION", session)
+            .output()
+            .unwrap());
+        ran.success();
+        (fs::read_to_string(&file).unwrap(), ran.stderr())
+    }
+
     fn write_hook(&self, text: &str, mode: u32) {
         let hook = self.hooks().join("prepare-commit-msg");
         fs::write(&hook, text).unwrap();
@@ -334,16 +367,9 @@ fn a_name_that_is_taken_is_refused_and_nothing_is_written() {
 }
 
 #[test]
-fn an_earlier_soroe_hook_is_replaced_in_place_and_installing_twice_changes_nothing() {
+fn installing_twice_changes_nothing_and_leaves_nothing_else() {
     let lab = Lab::new("twice");
-    lab.write_hook(
-        "#!/bin/sh\nsoroe_managed_hook=prepare-commit-msg\nexit 0\n",
-        0o755,
-    );
-    let replaced = lab.soroe(&["hook", "install", "git"]);
-    replaced.success();
-    assert!(replaced.stdout().contains("earlier version of soroe"));
-    assert!(!lab.hooks().join("prepare-commit-msg.before-soroe").exists());
+    lab.soroe(&["hook", "install", "git"]).success();
     let first = fs::read(lab.hooks().join("prepare-commit-msg")).unwrap();
     let again = lab.soroe(&["hook", "install", "git"]);
     again.success();
@@ -356,13 +382,181 @@ fn an_earlier_soroe_hook_is_replaced_in_place_and_installing_twice_changes_nothi
         fs::read(lab.hooks().join("prepare-commit-msg")).unwrap(),
         first
     );
-    let mut names: Vec<String> = fs::read_dir(lab.hooks())
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| !name.ends_with(".sample"))
-        .collect();
-    names.sort();
-    assert_eq!(names, ["prepare-commit-msg"]);
+    assert_eq!(lab.hook_names(), ["prepare-commit-msg"]);
+}
+
+#[test]
+fn a_soroe_hook_that_someone_edited_is_left_alone_by_install_and_uninstall() {
+    let lab = Lab::new("edited");
+    lab.soroe(&["hook", "install", "git"]).success();
+    let hook = lab.hooks().join("prepare-commit-msg");
+    let mut edited = fs::read_to_string(&hook).unwrap();
+    edited.push_str("echo mine\n");
+    fs::write(&hook, &edited).unwrap();
+    for words in [["hook", "install", "git"], ["hook", "uninstall", "git"]] {
+        let refused = lab.soroe(&words);
+        assert_eq!(refused.code(), Some(2), "{words:?} {}", refused.stderr());
+        assert!(
+            refused.stderr().contains("someone edited it"),
+            "{}",
+            refused.stderr()
+        );
+        assert!(refused.stderr().contains("Nothing was changed"));
+        assert_eq!(fs::read_to_string(&hook).unwrap(), edited);
+    }
+    lab.write_hook("#!/bin/sh\nexit 0\n", 0o755);
+    lab.soroe(&["hook", "install", "git"]).success();
+    let mut edited = fs::read_to_string(&hook).unwrap();
+    edited.push_str("echo mine\n");
+    fs::write(&hook, &edited).unwrap();
+    for words in [["hook", "install", "git"], ["hook", "uninstall", "git"]] {
+        assert_eq!(lab.soroe(&words).code(), Some(2), "{words:?}");
+    }
+    assert_eq!(fs::read_to_string(&hook).unwrap(), edited);
+    assert_eq!(
+        fs::read_to_string(lab.hooks().join("prepare-commit-msg.before-soroe")).unwrap(),
+        "#!/bin/sh\nexit 0\n"
+    );
+}
+
+#[test]
+fn an_existing_hook_is_kept_under_a_second_name_so_there_is_always_a_hook() {
+    use std::os::unix::fs::MetadataExt;
+
+    let lab = Lab::new("second-name");
+    lab.write_hook("#!/bin/sh\nexit 0\n", 0o700);
+    let before = fs::metadata(lab.hooks().join("prepare-commit-msg")).unwrap();
+    lab.soroe(&["hook", "install", "git"]).success();
+    let kept = fs::metadata(lab.hooks().join("prepare-commit-msg.before-soroe")).unwrap();
+    assert_eq!((kept.dev(), kept.ino()), (before.dev(), before.ino()));
+    assert_eq!(kept.nlink(), 1);
+    assert_eq!(kept.permissions().mode() & 0o777, 0o700);
+    assert_eq!(
+        lab.hook_names(),
+        ["prepare-commit-msg", "prepare-commit-msg.before-soroe"]
+    );
+}
+
+#[test]
+fn an_install_that_stopped_half_way_is_finished_by_install_and_undone_by_uninstall() {
+    let lab = Lab::new("interrupted");
+    let hook = lab.hooks().join("prepare-commit-msg");
+    let set_aside = lab.hooks().join("prepare-commit-msg.before-soroe");
+    let theirs = "#!/bin/sh\nexit 0\n";
+
+    lab.write_hook(theirs, 0o755);
+    fs::rename(&hook, &set_aside).unwrap();
+    let finished = lab.soroe(&["hook", "install", "git"]);
+    finished.success();
+    assert!(
+        finished.stdout().contains("stopped half-way"),
+        "{}",
+        finished.stdout()
+    );
+    assert_eq!(
+        fs::read_to_string(&hook).unwrap(),
+        lab.soroe(&["hook", "install", "git"])
+            .stdout()
+            .lines()
+            .filter_map(|line| line.strip_prefix("    "))
+            .map(|line| format!("{line}\n"))
+            .collect::<String>()
+    );
+    assert_eq!(fs::read_to_string(&set_aside).unwrap(), theirs);
+    fs::remove_file(&hook).unwrap();
+    let undone = lab.soroe(&["hook", "uninstall", "git"]);
+    undone.success();
+    assert!(undone.stdout().contains("stopped half-way"));
+    assert_eq!(fs::read_to_string(&hook).unwrap(), theirs);
+    assert!(!set_aside.exists());
+
+    fs::hard_link(&hook, &set_aside).unwrap();
+    lab.soroe(&["hook", "install", "git"]).success();
+    assert!(
+        fs::read_to_string(&hook)
+            .unwrap()
+            .contains("soroe_managed_hook")
+    );
+    assert_eq!(fs::read_to_string(&set_aside).unwrap(), theirs);
+    lab.soroe(&["hook", "uninstall", "git"]).success();
+    assert_eq!(fs::read_to_string(&hook).unwrap(), theirs);
+    assert!(!set_aside.exists());
+
+    fs::hard_link(&hook, &set_aside).unwrap();
+    let forgotten = lab.soroe(&["hook", "uninstall", "git"]);
+    forgotten.success();
+    assert!(forgotten.stdout().contains("second name"));
+    assert_eq!(fs::read_to_string(&hook).unwrap(), theirs);
+    assert!(!set_aside.exists());
+    assert_eq!(lab.hook_names(), ["prepare-commit-msg"]);
+}
+
+#[test]
+fn a_hook_that_is_a_symbolic_link_stays_a_link_and_still_runs() {
+    let lab = Lab::new("link");
+    let log = lab.root.join("log");
+    fs::create_dir_all(lab.repository().join("tools")).unwrap();
+    let target = lab.repository().join("tools/prepare-commit-msg");
+    fs::write(
+        &target,
+        format!("#!/bin/sh\necho ran >> {}\n", log.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+    symlink(
+        "../../tools/prepare-commit-msg",
+        lab.hooks().join("prepare-commit-msg"),
+    )
+    .unwrap();
+    lab.soroe(&["hook", "install", "git"]).success();
+    let set_aside = lab.hooks().join("prepare-commit-msg.before-soroe");
+    assert!(
+        fs::symlink_metadata(&set_aside)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        fs::read_link(&set_aside).unwrap(),
+        PathBuf::from("../../tools/prepare-commit-msg")
+    );
+    lab.commit("Through the link", Some("claude-code:s1"))
+        .success();
+    assert_eq!(fs::read_to_string(&log).unwrap(), "ran\n");
+    assert_eq!(
+        trailers_in(&lab.last_message()),
+        ["Soroe-Session: claude-code:s1"]
+    );
+    lab.soroe(&["hook", "uninstall", "git"]).success();
+    assert_eq!(
+        fs::read_link(lab.hooks().join("prepare-commit-msg")).unwrap(),
+        PathBuf::from("../../tools/prepare-commit-msg")
+    );
+    assert!(fs::symlink_metadata(&set_aside).is_err());
+}
+
+#[test]
+fn install_and_uninstall_ask_git_about_the_root_and_not_about_git_dir() {
+    let lab = Lab::new("git-dir");
+    lab.git_in(&lab.root, &["init", "-q", "-b", "main", "other"])
+        .success();
+    let other = lab.root.join("other/.git");
+    let mut command = lab.command(
+        Path::new(env!("CARGO_BIN_EXE_soroe")),
+        &lab.root,
+        lab.path_with("both"),
+    );
+    let ran = Ran(command
+        .args(["hook", "install", "git", "--root", "repo"])
+        .env("GIT_DIR", &other)
+        .env("GIT_WORK_TREE", lab.root.join("other"))
+        .env("GIT_INDEX_FILE", other.join("index"))
+        .env("GIT_COMMON_DIR", &other)
+        .output()
+        .unwrap());
+    ran.success();
+    assert!(lab.hooks().join("prepare-commit-msg").is_file());
+    assert!(!other.join("hooks/prepare-commit-msg").exists());
 }
 
 #[test]
@@ -512,6 +706,13 @@ fn a_hostile_session_adds_nothing_to_the_message() {
         let ran = lab.commit(&message, Some(hostile));
         ran.success();
         assert_eq!(lab.last_message(), format!("{message}\n\n"), "{hostile:?}");
+        for shown in ["Mallory", "\\n", "\u{e9}", "Injected"] {
+            assert!(
+                !ran.stderr().contains(shown),
+                "{hostile:?}: {}",
+                ran.stderr()
+            );
+        }
     }
 }
 
@@ -641,4 +842,173 @@ fn a_session_started_in_claude_code_reaches_the_commit_through_the_environment_f
         .stdout(),
         "claude-code:abc-123\n\n"
     );
+}
+
+#[test]
+fn a_line_of_three_dashes_does_not_hide_the_trailer_from_git() {
+    let lab = Lab::new("divider");
+    lab.soroe(&["hook", "install", "git"]).success();
+    let message = lab.root.join("divided");
+    fs::write(&message, "Add parser\n\nbody\n\n---\n\nmore text\n").unwrap();
+    lab.git_with(
+        &lab.repository(),
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-F",
+            message.to_str().unwrap(),
+        ],
+        Some("claude-code:s1"),
+        "both",
+    )
+    .success();
+    assert_eq!(
+        lab.last_message(),
+        "Add parser\n\nbody\n\n---\n\nmore text\n\nSoroe-Session: claude-code:s1\n\n"
+    );
+    assert_eq!(
+        lab.git(&[
+            "log",
+            "-1",
+            "--format=%(trailers:key=Soroe-Session,valueonly)"
+        ])
+        .stdout(),
+        "claude-code:s1\n\n"
+    );
+}
+
+#[test]
+fn a_configuration_that_makes_git_change_more_than_the_trailer_leaves_the_message() {
+    let lab = Lab::new("configured");
+    for (key, value) in [
+        ("trailer.foo.command", "echo injected"),
+        ("trailer.soroe-session.key", "Other-Key"),
+        ("trailer.soroe-session.command", "echo replaced"),
+    ] {
+        lab.git(&["config", key, value]).success();
+        let (message, said) = lab.mark("Fix the parser\n", "claude-code:s1");
+        assert_eq!(message, "Fix the parser\n", "{key}");
+        assert!(said.contains("no trailer was added"), "{key}: {said}");
+        lab.git(&["config", "--unset", key]).success();
+    }
+    let (_, said) = {
+        lab.git(&["config", "trailer.foo.command", "echo injected"])
+            .success();
+        lab.mark("Fix the parser\n", "claude-code:s1")
+    };
+    assert!(said.contains("changed more than that line"), "{said}");
+}
+
+#[test]
+fn git_places_the_trailer_and_soroe_accepts_only_that_line() {
+    let lab = Lab::new("placed");
+    for (given, written) in [
+        (
+            "Fix\n\n# Please enter the commit message\n# Lines starting with '#' will be ignored\n",
+            "Fix\n\nSoroe-Session: claude-code:s1\n\n# Please enter the commit message\n# Lines starting with '#' will be ignored\n",
+        ),
+        (
+            "Fix\n\nbody\n# ------------------------ >8 ------------------------\n# Do not modify or remove the line above.\ndiff --git a/x b/x\n",
+            "Fix\n\nbody\n\nSoroe-Session: claude-code:s1\n# ------------------------ >8 ------------------------\n# Do not modify or remove the line above.\ndiff --git a/x b/x\n",
+        ),
+        (
+            "Fix\r\n\r\nbody\r\n",
+            "Fix\r\n\r\nbody\r\n\nSoroe-Session: claude-code:s1\n",
+        ),
+        ("Fix", "Fix\n\nSoroe-Session: claude-code:s1\n"),
+        (
+            "Fix\n\nCo-Authored-By: A <a@example.com>\n",
+            "Fix\n\nCo-Authored-By: A <a@example.com>\nSoroe-Session: claude-code:s1\n",
+        ),
+        (
+            "Fix\n\nSoroe-Session: claude-code:s1\n",
+            "Fix\n\nSoroe-Session: claude-code:s1\n",
+        ),
+        ("Fix\n\nB:c\n", "Fix\n\nB:c\n"),
+    ] {
+        let (message, said) = lab.mark(given, "claude-code:s1");
+        assert_eq!(message, written, "{given:?}: {said}");
+    }
+}
+
+#[test]
+fn a_message_that_starts_with_a_comment_character_gets_the_trailer_and_an_empty_one_does_not() {
+    let lab = Lab::new("comment-character");
+    lab.soroe(&["hook", "install", "git"]).success();
+    lab.commit("#42 fix the parser", Some("claude-code:s1"))
+        .success();
+    assert_eq!(
+        lab.last_message(),
+        "#42 fix the parser\n\nSoroe-Session: claude-code:s1\n\n"
+    );
+    let refused = lab.git_with(
+        &lab.repository(),
+        &["commit", "-q", "--allow-empty", "-m", ""],
+        Some("claude-code:s1"),
+        "both",
+    );
+    assert_eq!(refused.code(), Some(1), "{}", refused.stderr());
+    assert!(refused.stderr().contains("empty commit message"));
+    assert!(
+        refused
+            .stderr()
+            .contains("no trailer was added to an empty message")
+    );
+}
+
+#[test]
+fn a_process_that_git_leaves_behind_holding_its_output_does_not_hold_the_commit() {
+    let lab = Lab::new("left-behind");
+    let fake = lab.root.join("bin/fake");
+    fs::create_dir_all(&fake).unwrap();
+    let pids = lab.root.join("pids");
+    fs::write(
+        fake.join("git"),
+        format!(
+            "#!/bin/sh\nsleep 30 &\necho $! >> {}\nexit 0\n",
+            pids.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(fake.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    symlink(env!("CARGO_BIN_EXE_soroe"), fake.join("soroe")).unwrap();
+    let message = lab.root.join("message");
+    fs::write(&message, "Fix\n").unwrap();
+    let mut path = fake.into_os_string();
+    path.push(":");
+    path.push(SYSTEM_DIRECTORIES);
+    let mut command = lab.command(
+        Path::new(env!("CARGO_BIN_EXE_soroe")),
+        &lab.repository(),
+        path,
+    );
+    let started = std::time::Instant::now();
+    let ran = Ran(command
+        .args([
+            "hook",
+            "git",
+            "prepare-commit-msg",
+            message.to_str().unwrap(),
+            "message",
+        ])
+        .env("SOROE_SESSION", "claude-code:s1")
+        .output()
+        .unwrap());
+    let took = started.elapsed();
+    for pid in fs::read_to_string(&pids).unwrap_or_default().lines() {
+        let _ = Command::new("kill").arg(pid).status();
+    }
+    ran.success();
+    assert!(
+        took < std::time::Duration::from_secs(8),
+        "{took:?} {}",
+        ran.stderr()
+    );
+    assert!(
+        ran.stderr().contains("still held its output"),
+        "{}",
+        ran.stderr()
+    );
+    assert_eq!(fs::read_to_string(&message).unwrap(), "Fix\n");
 }

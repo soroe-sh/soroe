@@ -37,6 +37,7 @@ One meaning per term, used the same way in the code and in the documents.
 | Trailer | A `Key: value` line at the end of a commit message, such as `Co-Authored-By:`. soroe adds `Soroe-Session:` to name the session that made a commit |
 | Session reference | The harness and the id of a session, such as `claude-code:abc123`. `SOROE_SESSION` holds it for the commands of a session, and the trailer `Soroe-Session` carries it into a commit |
 | Git hook | A program that git runs at a point of a command, such as `prepare-commit-msg` before the message of a commit is edited. `soroe hook install git` installs one |
+| Set-aside hook | The `prepare-commit-msg` that was in place before soroe installed its own, kept as `prepare-commit-msg.before-soroe` in the same directory and run first by soroe's hook |
 | Violation | An integrity rule broken by an item of knowledge, before anyone knows where that item is written |
 | Finding | One problem reported by `soroe check`, with its file and line |
 | Local page | The read-only page that `soroe ui` serves on `127.0.0.1`, which shows the knowledge of a repository in a browser |
