@@ -27,6 +27,7 @@ printf '%s' "$PULL_REQUEST_DESCRIPTION" | cargo run --quiet --locked --package s
 test -z "$(git ls-files '*CLAUDE.md')"
 rustup toolchain install stable --profile minimal --no-self-update && test "$(rustc +stable --version)" = "$(rustc --version)"
 grep -qx 'license = "MIT"' Cargo.toml && test -s LICENSE && test -z "$(grep -L -x 'license.workspace = true' crates/*/Cargo.toml)"
+test -z "$(git diff --cached --numstat "$(git hash-object -t tree /dev/null)" | grep '^-')$(git grep -I -l -E 'data:[a-z]+/[a-z0-9.+-]+;base64')"
 ```
 
 `docs/gates/` registers each gate with the decisions it enforces and the day it was last seen failing. A new gate is not trusted until you have injected a violation and watched it fail (D-0005).
@@ -47,6 +48,8 @@ The code carries no comments (D-0023): put what a comment would say into a name,
 - Before you pin or add a tool, a CI action or a dependency, look up its latest stable release. Do not trust the version you remember or the one already installed (D-0025).
 - Do not write again what a well-kept library does better. Before you add a crate, compare the alternatives, writing the code here being one of them, and record the choice in a decision that names the crate. The gate `decided-crates` refuses a crate that no decision names (D-0020).
 - Whether two decisions cover the same subject is a matter for review (D-0042).
+- Do not write by hand a document that describes the present: the code and its tests are the present, and such a document is generated from them. Write a decision for the why, and date what is history: a discussion, a brainstorm, a drawing (D-0048).
+- Keep an artefact as text made with an existing tool, such as Markdown, Mermaid, HTML or the JSON of Excalidraw. The gate `text-only` refuses a binary file and embedded base64 data (D-0049).
 
 ## Layout
 
