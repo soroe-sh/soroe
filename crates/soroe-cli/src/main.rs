@@ -2,12 +2,17 @@ mod arguments;
 mod presentation;
 
 use std::env;
-use std::io::{self, Write};
-use std::path::Path;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::panic::{self, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use soroe_core::application::{self, Report, SourceUnavailable};
-use soroe_core::infrastructure::{KnowledgeFiles, StandardInput, SystemClock};
+use soroe_core::infrastructure::{
+    Checkouts, KnowledgeFiles, SessionFiles, StandardInput, SystemClock,
+};
+use soroe_hooks::claude_code;
 
 use arguments::Command;
 use presentation::Outcome;
@@ -24,6 +29,10 @@ fn main() -> ExitCode {
             return ExitCode::from(EXIT_COULD_NOT_RUN);
         }
     };
+    if let Command::ClaudeCodeHook { unexpected } = &command {
+        answer_the_claude_code_hook(unexpected);
+        return ExitCode::SUCCESS;
+    }
     match run(&command) {
         Ok(outcome) => {
             print!("{}", outcome.text);
@@ -68,6 +77,8 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
         }
         Command::Mcp(root) => serve_over_mcp(root)?,
         Command::Ui { root, port } => serve_the_page(root, *port)?,
+        Command::InstallHook(root) => install_the_claude_code_hook(root)?,
+        Command::ClaudeCodeHook { .. } => presentation::served(),
         Command::Version => presentation::version(soroe_core::VERSION),
         Command::Help => presentation::help(arguments::USAGE),
     })
@@ -98,6 +109,83 @@ fn serve_the_page(root: &Path, port: u16) -> Result<Outcome, SourceUnavailable> 
         .map_err(|error| SourceUnavailable(format!("ui: cannot print the address: {error}")))?;
     drop(output);
     server.serve(&KnowledgeFiles::at(root))
+}
+
+const SESSION_MEMORY: &str = "SOROE_SESSION_MEMORY";
+const RUNTIME_DIRECTORY: &str = "XDG_RUNTIME_DIR";
+
+fn answer_the_claude_code_hook(unexpected: &[String]) {
+    let answered = panic::catch_unwind(AssertUnwindSafe(|| {
+        let mut bytes = Vec::new();
+        if let Err(error) = io::stdin().lock().read_to_end(&mut bytes) {
+            return claude_code::HookAnswer {
+                stdout: String::new(),
+                diagnostics: vec![format!("cannot read standard input: {error}")],
+            };
+        }
+        let Ok(input) = String::from_utf8(bytes) else {
+            return claude_code::HookAnswer {
+                stdout: String::new(),
+                diagnostics: vec!["standard input is not UTF-8".to_string()],
+            };
+        };
+        claude_code::answer(&input, &Checkouts, &session_memory())
+    }));
+    let answer = answered.unwrap_or_else(|_| claude_code::HookAnswer {
+        stdout: String::new(),
+        diagnostics: vec!["the hook stopped on an internal error".to_string()],
+    });
+    let mut output = io::stdout().lock();
+    let _ = output
+        .write_all(answer.stdout.as_bytes())
+        .and_then(|()| output.flush());
+    let mut errors = io::stderr().lock();
+    for word in unexpected {
+        let _ = writeln!(errors, "soroe hook: ignored the argument `{word}`");
+    }
+    for diagnostic in &answer.diagnostics {
+        let _ = writeln!(errors, "soroe hook: {diagnostic}");
+    }
+}
+
+fn session_memory() -> SessionFiles {
+    match env::var_os(SESSION_MEMORY).filter(|directory| !directory.is_empty()) {
+        Some(directory) => SessionFiles::at(directory),
+        None => {
+            SessionFiles::in_system_directory(env::var_os(RUNTIME_DIRECTORY).map(PathBuf::from))
+        }
+    }
+}
+
+fn install_the_claude_code_hook(root: &Path) -> Result<Outcome, SourceUnavailable> {
+    let settings = root.join(claude_code::SETTINGS_FILE);
+    let shown = settings.display().to_string();
+    let existing = match fs::read_to_string(&settings) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(SourceUnavailable(format!(
+                "cannot read {shown}: {error}. Nothing was written"
+            )));
+        }
+    };
+    let installation = claude_code::install(existing.as_deref()).map_err(|refusal| {
+        SourceUnavailable(format!(
+            "{shown} was left as it is, because {refusal}. Correct the file and run the command again"
+        ))
+    })?;
+    if installation.change != claude_code::Change::Unchanged {
+        if let Some(directory) = settings.parent() {
+            fs::create_dir_all(directory).map_err(|error| {
+                SourceUnavailable(format!("cannot create {}: {error}", directory.display()))
+            })?;
+        }
+        fs::write(&settings, &installation.text)
+            .map_err(|error| SourceUnavailable(format!("cannot write {shown}: {error}")))?;
+    }
+    Ok(presentation::hook_installed(
+        claude_code::installation_report(&shown, &installation),
+    ))
 }
 
 fn report_on(root: &Path) -> Result<Report, SourceUnavailable> {

@@ -35,6 +35,14 @@ Usage:
                                127.0.0.1 only, until it is stopped. It prints its
                                address. The port defaults to 7313, and 0 asks the
                                system for a free one
+  soroe hook install claude-code [--root <dir>]
+                               Add the hook of soroe to .claude/settings.json, the
+                               project settings of Claude Code, and say what it wrote.
+                               The hook runs `soroe` from the PATH
+  soroe hook claude-code       What Claude Code runs: reads the input of a hook on
+                               standard input and prints the decisions in force for
+                               the edited file that this session was not given yet.
+                               It always exits with 0
   soroe --version
   soroe --help
 
@@ -45,7 +53,8 @@ change, 2 when the command could not run: a usage error, such as a path outside 
 repository, an unreadable or unwritable repository or unreadable standard input.
 `context` exits with 0 when it could answer, also for a path that belongs to no scope.
 `mcp` exits with 0 when standard input ends, and with 2 when it cannot write its answers.
-`ui` runs until it is stopped, and exits with 2 when it cannot listen on its port.";
+`ui` runs until it is stopped, and exits with 2 when it cannot listen on its port.
+`hook claude-code` exits with 0 whatever happens, so that it never blocks the agent.";
 
 const CURRENT_DIRECTORY: &str = ".";
 const NEW_TICKET_OPTIONS: [&str; 7] = [
@@ -63,6 +72,8 @@ const ID_SEPARATOR: char = ',';
 const SPACE: char = ' ';
 const CONTEXT_OPTIONS: [&str; 1] = ["--root"];
 const UI_OPTIONS: [&str; 2] = ["--root", "--port"];
+const HOOK_INSTALL_OPTIONS: [&str; 1] = ["--root"];
+const HARNESS: &str = "claude-code";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
@@ -89,6 +100,10 @@ pub enum Command {
         status: TicketStatus,
         reason: Option<TextLine>,
     },
+    InstallHook(PathBuf),
+    ClaudeCodeHook {
+        unexpected: Vec<String>,
+    },
     Version,
     Help,
 }
@@ -107,6 +122,7 @@ pub fn parse(words: &[String]) -> Result<Command, String> {
         "ticket" => return ticket(&mut words),
         "context" => return context(&mut words),
         "ui" => return ui(&mut words),
+        "hook" => return hook(&mut words),
         "check" => Command::Check,
         "gates" => Command::Gates,
         "board" => Command::Board,
@@ -143,6 +159,34 @@ fn ui<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, String> 
         root: root.unwrap_or_else(|| PathBuf::from(CURRENT_DIRECTORY)),
         port: port.unwrap_or(soroe_ui::DEFAULT_PORT),
     })
+}
+
+fn hook<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<Command, String> {
+    match words.next() {
+        Some(HARNESS) => Ok(Command::ClaudeCodeHook {
+            unexpected: words.map(str::to_string).collect(),
+        }),
+        Some("install") => match words.next() {
+            Some(HARNESS) => {
+                let mut root = None;
+                while let Some(option) = words.next() {
+                    let value = value_of(option, words, &HOOK_INSTALL_OPTIONS, "hook install")?;
+                    once(&mut root, option, PathBuf::from(value))?;
+                }
+                Ok(Command::InstallHook(
+                    root.unwrap_or_else(|| PathBuf::from(CURRENT_DIRECTORY)),
+                ))
+            }
+            Some(other) => Err(format!(
+                "soroe has no hook for `{other}`: the only harness is `{HARNESS}`"
+            )),
+            None => Err(format!("`hook install` needs a harness: `{HARNESS}`")),
+        },
+        Some(other) => Err(format!(
+            "unknown command `hook {other}`: use `hook install {HARNESS}` or `hook {HARNESS}`"
+        )),
+        None => Err(format!("`hook` needs `install {HARNESS}` or `{HARNESS}`")),
+    }
 }
 
 fn port_number(text: &str) -> Result<u16, String> {
@@ -362,6 +406,48 @@ mod tests {
         assert_eq!(
             parse(&words(&["mcp", "--stdio"])),
             Err("unexpected argument `--stdio` after `mcp`".to_string())
+        );
+    }
+
+    #[test]
+    fn parses_the_hook_commands() {
+        assert_eq!(
+            parse(&words(&["hook", "install", "claude-code"])),
+            Ok(Command::InstallHook(PathBuf::from(".")))
+        );
+        assert_eq!(
+            parse(&words(&[
+                "hook",
+                "install",
+                "claude-code",
+                "--root",
+                "/repo"
+            ])),
+            Ok(Command::InstallHook(PathBuf::from("/repo")))
+        );
+        assert_eq!(
+            parse(&words(&["hook", "claude-code"])),
+            Ok(Command::ClaudeCodeHook {
+                unexpected: Vec::new()
+            })
+        );
+        assert_eq!(
+            parse(&words(&["hook", "claude-code", "--later"])),
+            Ok(Command::ClaudeCodeHook {
+                unexpected: words(&["--later"])
+            })
+        );
+        assert_eq!(
+            parse(&words(&["hook", "install", "codex"])),
+            Err("soroe has no hook for `codex`: the only harness is `claude-code`".to_string())
+        );
+        assert_eq!(
+            parse(&words(&["hook", "install", "claude-code", "--port", "1"])),
+            Err("unknown option `--port` for `hook install`".to_string())
+        );
+        assert_eq!(
+            parse(&words(&["hook"])),
+            Err("`hook` needs `install claude-code` or `claude-code`".to_string())
         );
     }
 

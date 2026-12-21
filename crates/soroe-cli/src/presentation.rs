@@ -26,6 +26,13 @@ pub fn served() -> Outcome {
     }
 }
 
+pub fn hook_installed(report: String) -> Outcome {
+    Outcome {
+        text: report,
+        ok: true,
+    }
+}
+
 pub fn help(usage: &str) -> Outcome {
     Outcome {
         text: format!("{usage}\n"),

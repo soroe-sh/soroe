@@ -121,6 +121,31 @@ const LOCAL_PAGE: Layer = Layer {
     ],
 };
 
+const HARNESS_HOOKS: Layer = Layer {
+    directory: "crates/soroe-hooks/src",
+    decisions: "D-0009, D-0027, D-0040",
+    must_not_name: &[
+        "infrastructure::",
+        "soroe_core::infrastructure",
+        "soroe_core::{",
+        "std::{",
+        "std as ",
+        "extern crate",
+        "std::fs",
+        "std::path",
+        "std::net",
+        "std::env",
+        "std::process",
+        "File::",
+        "std::os",
+        "::r#",
+        "r#std",
+        "r#soroe_core",
+        "include!",
+        "#[path",
+    ],
+};
+
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -213,6 +238,11 @@ fn the_local_page_reaches_knowledge_only_through_the_application() {
 }
 
 #[test]
+fn the_harness_hooks_reach_knowledge_only_through_the_application_and_do_no_input_or_output() {
+    assert_respected(&HARNESS_HOOKS, None);
+}
+
+#[test]
 fn the_core_depends_on_the_standard_library_only() {
     let output = Command::new(env!("CARGO"))
         .current_dir(repository())
@@ -278,6 +308,7 @@ fn a_renamed_standard_library_cannot_hide_a_forbidden_name() {
         &SURFACE_OUTSIDE_ITS_COMPOSITION_ROOT,
         &SURFACE_WITHOUT_A_COMPOSITION_ROOT,
         &LOCAL_PAGE,
+        &HARNESS_HOOKS,
     ] {
         assert_eq!(
             names_it_must_not(
@@ -307,6 +338,7 @@ fn the_operating_system_extensions_of_the_standard_library_are_refused() {
         &SURFACE_OUTSIDE_ITS_COMPOSITION_ROOT,
         &SURFACE_WITHOUT_A_COMPOSITION_ROOT,
         &LOCAL_PAGE,
+        &HARNESS_HOOKS,
     ] {
         assert_eq!(
             names_it_must_not(
@@ -335,13 +367,17 @@ fn a_raw_identifier_cannot_hide_a_forbidden_name() {
             layer.directory
         );
     }
-    assert_eq!(
-        names_it_must_not(
-            "fn f() { std::r#fs::read(\"x\"); r#std::io::stdin(); }\n",
-            &SURFACE_WITHOUT_A_COMPOSITION_ROOT
-        ),
-        ["line 1: ::r#", "line 1: r#std"]
-    );
+    for layer in [&SURFACE_WITHOUT_A_COMPOSITION_ROOT, &HARNESS_HOOKS] {
+        assert_eq!(
+            names_it_must_not(
+                "fn f() { std::r#fs::read(\"x\"); r#std::io::stdin(); }\n",
+                layer
+            ),
+            ["line 1: ::r#", "line 1: r#std"],
+            "{}",
+            layer.directory
+        );
+    }
 }
 
 #[test]
@@ -352,6 +388,7 @@ fn an_included_file_cannot_hide_a_forbidden_name() {
         &SURFACE_OUTSIDE_ITS_COMPOSITION_ROOT,
         &SURFACE_WITHOUT_A_COMPOSITION_ROOT,
         &LOCAL_PAGE,
+        &HARNESS_HOOKS,
     ] {
         assert_eq!(
             names_it_must_not("include!(\"hidden.rs\");\n", layer),
@@ -370,6 +407,7 @@ fn a_module_loaded_from_another_path_is_refused() {
         &SURFACE_OUTSIDE_ITS_COMPOSITION_ROOT,
         &SURFACE_WITHOUT_A_COMPOSITION_ROOT,
         &LOCAL_PAGE,
+        &HARNESS_HOOKS,
     ] {
         assert_eq!(
             names_it_must_not("#[path = \"hidden.rs\"]\nmod hidden;\n", layer),

@@ -188,9 +188,11 @@ cargo run --package soroe-cli -- ticket new --title <text> --scope <id> --goal <
 cargo run --package soroe-cli -- ticket status <ticket id> <status> [--reason <text>]
 cargo run --package soroe-cli -- mcp   # serves the knowledge to agents, see below
 cargo run --package soroe-cli -- ui    # shows the knowledge in a local page, see below
+cargo run --package soroe-cli -- hook install claude-code [--root <dir>]   # adds the hook of soroe to Claude Code, see below
+cargo run --package soroe-cli -- hook claude-code   # what Claude Code runs, see below
 ```
 
-`check` exits with 0 when the knowledge holds together, 1 when it found problems, and 2 when it could not run, for instance because the repository cannot be read. `gates` and `board` exit with 0 when they list what they read, 1 when the knowledge has problems, which they print instead of the list, and 2 when they could not run. `context` takes paths relative to the repository root, such as `crates/soroe-core/src/lib.rs`. A path does not have to exist, so an agent can ask before it creates a file. `./` and empty segments are dropped and `..` is resolved without looking at the disk. For each path, it prints the scopes it belongs to and, under each scope, the decisions in force with their id, status and title, or says that the path belongs to no scope. It exits with 0 when it could answer, also for a path that belongs to no scope, 1 when the knowledge has problems, which it prints instead of an answer, and 2 when it could not run: a usage error, a path that is not a path in the repository because it is absolute, holds `\`, names nothing or leaves the repository through `..`, or a repository that cannot be read. `intent` reads a pull request description on standard input and checks that it carries the five sections of the intent record. It exits with 0 when the record is complete, 1 when a section is missing or empty, and 2 when it could not run: a usage error, or standard input that cannot be read, such as text that is not valid UTF-8. `ticket new` and `ticket status` exit with 0 when the ticket is written, or already had the status asked for, 1 when a rule refused the change or the knowledge has problems, with nothing written, and 2 when they could not run: a usage error, such as an unknown status, or a repository that cannot be read or written. Every command exits with 2 on a usage error.
+`check` exits with 0 when the knowledge holds together, 1 when it found problems, and 2 when it could not run, for instance because the repository cannot be read. `gates` and `board` exit with 0 when they list what they read, 1 when the knowledge has problems, which they print instead of the list, and 2 when they could not run. `context` takes paths relative to the repository root, such as `crates/soroe-core/src/lib.rs`. A path does not have to exist, so an agent can ask before it creates a file. `./` and empty segments are dropped and `..` is resolved without looking at the disk. For each path, it prints the scopes it belongs to and, under each scope, the decisions in force with their id, status and title, or says that the path belongs to no scope. It exits with 0 when it could answer, also for a path that belongs to no scope, 1 when the knowledge has problems, which it prints instead of an answer, and 2 when it could not run: a usage error, a path that is not a path in the repository because it is absolute, holds `\`, names nothing or leaves the repository through `..`, or a repository that cannot be read. `intent` reads a pull request description on standard input and checks that it carries the five sections of the intent record. It exits with 0 when the record is complete, 1 when a section is missing or empty, and 2 when it could not run: a usage error, or standard input that cannot be read, such as text that is not valid UTF-8. `ticket new` and `ticket status` exit with 0 when the ticket is written, or already had the status asked for, 1 when a rule refused the change or the knowledge has problems, with nothing written, and 2 when they could not run: a usage error, such as an unknown status, or a repository that cannot be read or written. `hook install claude-code` exits with 0 when the settings hold the hook, also when they held it already, and 2 when it could not run: a settings file that cannot be read or written, or one that it refuses. `hook claude-code` always exits with 0. Every other command exits with 2 on a usage error.
 
 ## Serving agents over MCP
 
@@ -237,6 +239,62 @@ A client has 5 seconds from the moment its connection is accepted to send its re
 
 It uses no script and fetches nothing from elsewhere. The navigation sits on the left and collapses with the button at its top. On a narrow screen it becomes a bar at the top, which opens with a button in the same place. Without a script the page does not remember the choice: every page starts with the navigation open on a wide screen and closed on a narrow one. Light and dark follow the setting of the system.
 
+## Pushing decisions into Claude Code
+
+`soroe hook install claude-code [--root <dir>]` adds the hook of soroe to `.claude/settings.json`, the project settings of Claude Code that a team commits. From then on, when the agent edits or writes a file in a session, Claude Code runs `soroe hook claude-code`, and soroe hands the agent the decisions in force for that file that the session has not been given yet ([D-0040](decisions/D-0040-claude-code-hooks-push-the-decisions-in-force-once-per-session.md), proposed). The facts about Claude Code it relies on were read on 2026-12-21 in its documentation of hooks, `https://code.claude.com/docs/en/hooks.md`, and the decision cites each one.
+
+The install writes two entries and prints them with the file:
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "args": [
+              "hook",
+              "claude-code"
+            ],
+            "command": "soroe",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "Edit|Write"
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "args": [
+              "hook",
+              "claude-code"
+            ],
+            "command": "soroe",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "compact|clear"
+      }
+    ]
+  }
+}
+```
+
+- Claude Code starts `soroe` from the `PATH`, with no shell. Everyone who works in the repository with Claude Code needs `soroe` on their `PATH`: without it, each edit shows a hook error, and the edit still goes ahead.
+- The file is created when it is absent. Otherwise every other key and every other hook is kept, an older entry of soroe is replaced, and when the two entries are already there nothing is written and the command says so. A file that is not valid JSON, or whose `hooks` is not an object of lists of matcher groups, is left as it is: the command says why and exits with 2. A file that is written again has its keys in alphabetical order and an indentation of two spaces, because soroe does not keep the order of keys of a JSON object, and the command says so.
+- After an edit or a write, the hook lists for each new decision its id, status, scope and title, and quotes its `## Decision` section, narrowest scope first. Each decision comes once per session: a later file in another scope brings only the decisions not listed yet, and an edit that brings nothing new prints nothing. The text stays under 9,000 characters, below the 10,000 that Claude Code accepts. When the full texts do not fit, the last decisions are listed with their title only, with where to read them, and count as given.
+- After a compaction or `/clear`, the session forgets what it was given, so the next edit brings the decisions again. Resuming a session does not, because Claude Code replays the text it was given.
+- When the knowledge has problems or cannot be read, the agent is told so once per session, with the first problems, instead of hearing nothing.
+- The hook never blocks the agent: it runs after the edit, and it exits with 0 whatever happens. What went wrong goes to standard error, which Claude Code shows in its debug log only.
+- What a session was given is kept outside the repository, in `<session id>.delivered` under the directory that `SOROE_SESSION_MEMORY` names, or else in `soroe-sessions` under `XDG_RUNTIME_DIR`, or else under the temporary directory of the system. That directory is private on Unix. A session id other than 1 to 128 ASCII letters, digits, `-` and `_` is not kept, and its decisions are delivered on every edit. Losing these files only means that decisions are delivered again.
+- The hook does not see edits made through `Bash`, and it does not know notebooks edited with `NotebookEdit`, whose path field the documentation does not describe. The other known limits are in D-0040.
+
+This repository does not install the hook yet, because `soroe` is not on anyone's `PATH` until the binary can be installed. Installing it here is the next step once it can.
+
 ## What is not built yet
 
-The journal, threads, candidates and their promotion queue, delivery to harnesses beyond the MCP server, the delivery canary and the desktop application are described in [architecture.md](architecture.md) and do not exist yet. Until they do, a pull request plays the part of the promotion queue and its description carries the intent record ([D-0021](decisions/D-0021-every-pull-request-carries-an-intent-record.md)), which the gate `intent-record` checks.
+The journal, threads, candidates and their promotion queue, delivery to harnesses beyond the MCP server and the hook of Claude Code, the delivery canary and the desktop application are described in [architecture.md](architecture.md) and do not exist yet. Until they do, a pull request plays the part of the promotion queue and its description carries the intent record ([D-0021](decisions/D-0021-every-pull-request-carries-an-intent-record.md)), which the gate `intent-record` checks.
