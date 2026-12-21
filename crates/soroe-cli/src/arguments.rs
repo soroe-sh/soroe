@@ -22,10 +22,12 @@ Usage:
                                input, carries the intent record
   soroe amendments --base <revision> --main <revision> [--root <dir>]
                                Check that each decision of the main branch whose
-                               `## Decision` section differs between the base revision
-                               and the working tree is dated in its `amended` key and
-                               named under `## Decisions amended` in the pull request
-                               description, read on standard input
+                               `## Decision` section the working tree changes, from
+                               the base revision and from the main branch, is dated
+                               in its `amended` key, named under `## Decisions amended`
+                               in the pull request description, read on standard
+                               input, and that its gates are proven again; and that no
+                               decision of the main branch is gone
   soroe ticket new --title <text> --scope <scope id> --goal <text>
                    --done-when <text> [--done-when <text> ...]
                    [--decisions <ids>] [--after <ids>] [--root <dir>]

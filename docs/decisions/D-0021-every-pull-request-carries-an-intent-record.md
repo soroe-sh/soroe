@@ -11,7 +11,7 @@ date: 2026-12-20
 
 ## Decision
 
-Each pull request states its intent: the problem, the decisions applied, the options discarded and why, the choices the author made alone that an owner should confirm, and the gates run. The template is `.github/pull_request_template.md`. The record is attached to the pull request, not to its commits, so it survives a squash.
+Each pull request states its intent: the problem, the decisions applied, the decisions of the main branch it amends, the options discarded and why, the choices the author made alone that an owner should confirm, and the gates run. The template is `.github/pull_request_template.md`. The record is attached to the pull request, not to its commits, so it survives a squash.
 
 ## Why
 
