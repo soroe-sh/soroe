@@ -1128,3 +1128,39 @@ fn every_command_that_reads_the_knowledge_names_soroe_init_where_nothing_is_set_
         }
     }
 }
+
+#[test]
+fn in_the_git_directory_it_names_the_working_tree_instead_of_asking_for_git_init() {
+    let lab = Lab::new("git-directory");
+    let repository = lab.repository("repo", Some(GITHUB_HTTPS));
+    let before = snapshot(&repository);
+    for (directory, words) in [
+        (
+            &repository,
+            vec!["init", "--owner", "ana", "--root", ".git"],
+        ),
+        (
+            &repository,
+            vec!["init", "--owner", "ana", "--root", ".git/hooks"],
+        ),
+        (
+            &repository.join(".git/hooks"),
+            vec!["init", "--owner", "ana"],
+        ),
+    ] {
+        let ran = lab.soroe(directory, &words);
+        assert_eq!(ran.code(), Some(2), "{words:?}");
+        let said = ran.stderr();
+        assert!(!said.contains("git init"), "{words:?}: {said}");
+        assert!(
+            said.contains(&format!(
+                "inside {}, the directory where git keeps the repository, not its working tree. soroe init sets up the top of the working tree: run it in {}, or name it with `--root {}`. Nothing was written",
+                repository.join(".git").display(),
+                repository.display(),
+                repository.display()
+            )),
+            "{words:?}: {said}"
+        );
+    }
+    assert!(snapshot(&repository) == before);
+}

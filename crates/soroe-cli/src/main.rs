@@ -187,6 +187,14 @@ fn working_tree_top(named: &NamedRoot) -> Result<PathBuf, SourceUnavailable> {
         return match application::find_root(&layout, RootRequest::FromHere(here)) {
             Ok(found) => Ok(found.directory),
             Err(NoRoot::Outside { start, .. }) => Err(set_up_report::not_a_working_tree(&start)),
+            Err(NoRoot::InGitDirectory {
+                start,
+                git_directory,
+            }) => Err(set_up_report::in_the_git_directory(
+                &start,
+                false,
+                &git_directory,
+            )),
             Err(no_root) => Err(SourceUnavailable(no_root.to_string())),
         };
     };
@@ -197,9 +205,12 @@ fn working_tree_top(named: &NamedRoot) -> Result<PathBuf, SourceUnavailable> {
             Ok(found.directory)
         }
         Surroundings::Checkout { top, .. } => Err(set_up_report::below_the_top(directory, &top)),
-        Surroundings::GitDirectory(_) | Surroundings::NoCheckout { .. } => {
-            Err(set_up_report::not_a_working_tree(directory))
-        }
+        Surroundings::GitDirectory(git_directory) => Err(set_up_report::in_the_git_directory(
+            directory,
+            true,
+            &git_directory,
+        )),
+        Surroundings::NoCheckout { .. } => Err(set_up_report::not_a_working_tree(directory)),
     }
 }
 

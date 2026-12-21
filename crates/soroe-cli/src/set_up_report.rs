@@ -13,6 +13,7 @@ use soroe_hooks::claude_code::{CLAUDE_CODE_HOOK_WITHOUT_SOROE, PROJECT_FOLDER, S
 use crate::presentation::{Outcome, problems_in};
 
 const NAME: &str = "soroe init";
+const GIT_DIRECTORY: &str = ".git";
 const WRITTEN: &str = "written";
 const WOULD_WRITE: &str = "would write";
 const KEPT: &str = "kept";
@@ -114,6 +115,30 @@ pub fn not_a_working_tree(directory: &Path) -> SourceUnavailable {
         "{} is not in the working tree of a git repository. soroe init sets up a git repository and never runs git for you: run `git init` first, then `soroe init` again. Nothing was written",
         directory.display()
     ))
+}
+
+pub fn in_the_git_directory(start: &Path, named: bool, git_directory: &Path) -> SourceUnavailable {
+    let start = if named {
+        format!("`--root` names {}", start.display())
+    } else {
+        format!("soroe init runs in {}", start.display())
+    };
+    let working_tree = git_directory
+        .file_name()
+        .filter(|name| *name == GIT_DIRECTORY)
+        .and(git_directory.parent());
+    SourceUnavailable(match working_tree {
+        Some(top) => format!(
+            "{start}, inside {}, the directory where git keeps the repository, not its working tree. soroe init sets up the top of the working tree: run it in {}, or name it with `--root {}`. Nothing was written",
+            git_directory.display(),
+            top.display(),
+            top.display()
+        ),
+        None => format!(
+            "{start}, inside {}, the directory where git keeps a repository, with no working tree beside it. soroe init sets up the top of a working tree: run it in one, or name one with `--root`. Nothing was written",
+            git_directory.display()
+        ),
+    })
 }
 
 pub fn below_the_top(named: &Path, top: &Path) -> SourceUnavailable {
