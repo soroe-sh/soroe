@@ -23,4 +23,4 @@ D-0020 asks for a decision before any third-party crate. JSON has escapes, Unico
 
 ## Check
 
-The gate `layering` refuses a `[dependencies]`, `[dev-dependencies]` or `[build-dependencies]` table in `crates/soroe-core/Cargo.toml`. Nothing checks yet that a surface crate uses no other third-party crate.
+The gate `layering` refuses a `[dependencies]`, `[dev-dependencies]` or `[build-dependencies]` table in `crates/soroe-core/Cargo.toml`. The gate `decided-crates` refuses a crate that a member of the workspace depends on and that no decision names.
