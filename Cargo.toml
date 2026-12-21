@@ -6,6 +6,7 @@ members = ["crates/soroe-core", "crates/soroe-cli"]
 version = "0.0.0"
 edition = "2024"
 repository = "https://github.com/soroe-sh/soroe"
+license = "MIT"
 publish = false
 
 [workspace.lints.rust]
