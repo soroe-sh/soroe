@@ -36,7 +36,7 @@ jobs:
       - name: decided-crates
         run: cargo test --locked --package soroe-core --test crates
       - name: text-only
-        run: test -z "$(git diff --cached --numstat "$(git hash-object -t tree /dev/null)" | grep '^-')$(git grep -I -l -E 'data:[a-z]+/[a-z0-9.+-]+;base64')"
+        run: test -z "$(git diff --cached --numstat "$(git hash-object -t tree /dev/null)" | grep '^-')$(git grep -I -l -i -E 'data:[a-z0-9.+/;=-]*;base64')"
       - name: agents-only
         run: test -z "$(git ls-files '*CLAUDE.md')"
       - name: intent-record
