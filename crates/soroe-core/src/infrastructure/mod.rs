@@ -10,8 +10,10 @@ mod knowledge_files;
 mod markdown_sections;
 mod pull_request_description;
 mod replaced_file;
+mod search_path;
 mod session_files;
 mod system_clock;
+mod working_tree_files;
 
 pub use checkouts::Checkouts;
 pub use commit_message_file::CommitMessageFile;
@@ -21,5 +23,7 @@ pub use git_hook_files::GitHookFiles;
 pub use knowledge_files::{GitHistory, KnowledgeFiles};
 pub use pull_request_description::{StandardInput, TextDescription};
 pub use replaced_file::replace_whole_file;
+pub use search_path::SearchPath;
 pub use session_files::{HeldFile, MemoryPlaces, SessionFiles};
 pub use system_clock::SystemClock;
+pub use working_tree_files::WorkingTreeFiles;

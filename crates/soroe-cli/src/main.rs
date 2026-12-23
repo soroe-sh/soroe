@@ -1,6 +1,7 @@
 mod arguments;
 mod grammar;
 mod presentation;
+mod set_up_report;
 
 use std::env;
 use std::ffi::OsString;
@@ -10,11 +11,15 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::{self, Path, PathBuf};
 use std::process::ExitCode;
 
-use soroe_core::application::{self, FoundRoot, Report, RootRequest, SourceUnavailable};
-use soroe_core::domain::{MessageSource, SESSION_VARIABLE};
+use soroe_core::application::{
+    self, FoundRoot, HarnessHook, NoRoot, Report, RepositoryLayout, RepositoryToSetUp, RootRequest,
+    SourceUnavailable, Surroundings,
+};
+use soroe_core::domain::{MessageSource, SESSION_VARIABLE, SetUpRequest};
 use soroe_core::infrastructure::{
     Checkouts, CommitMessageFile, EnvironmentFile, Git, GitHistory, GitHookFiles, KnowledgeFiles,
-    MemoryPlaces, SessionFiles, StandardInput, SystemClock, replace_whole_file,
+    MemoryPlaces, SearchPath, SessionFiles, StandardInput, SystemClock, WorkingTreeFiles,
+    replace_whole_file,
 };
 use soroe_hooks::claude_code;
 
@@ -64,6 +69,11 @@ fn main() -> ExitCode {
 
 fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
     Ok(match command {
+        Command::Init {
+            root,
+            request,
+            dry_run,
+        } => set_up(root, request, *dry_run)?,
         Command::Check(root) => presentation::check(&report_on(root)?),
         Command::Gates(root) => presentation::gates(&report_on(root)?),
         Command::Board(root) => presentation::board(&report_on(root)?),
@@ -132,6 +142,78 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
             presentation::served()
         }
     })
+}
+
+const PATH: &str = "PATH";
+const COMMIT_OF_SOROE: Option<&str> = option_env!("SOROE_COMMIT");
+
+fn set_up(
+    named: &NamedRoot,
+    request: &SetUpRequest,
+    dry_run: bool,
+) -> Result<Outcome, SourceUnavailable> {
+    let root = absolute(working_tree_top(named)?);
+    let tree = WorkingTreeFiles::at(&root);
+    let knowledge = KnowledgeFiles::at(&root);
+    let git = Git::in_directory(&root);
+    let claude_code = claude_code::ProjectSettings::in_tree(&tree);
+    let harnesses: [&dyn HarnessHook; 1] = [&claude_code];
+    let programs = SearchPath::from(env::var_os(PATH));
+    let repository = RepositoryToSetUp {
+        tree: &tree,
+        knowledge: &knowledge,
+        git: &git,
+        hook_files: &GitHookFiles,
+        harnesses: &harnesses,
+        programs: &programs,
+        soroe_commit: COMMIT_OF_SOROE,
+    };
+    let planned = match repository.plan(request) {
+        Ok(planned) => planned,
+        Err(not_possible) => return set_up_report::not_possible(&root, not_possible),
+    };
+    if dry_run {
+        return Ok(set_up_report::planned(&root, &planned));
+    }
+    set_up_report::done(&root, repository.carry_out(planned))
+}
+
+fn working_tree_top(named: &NamedRoot) -> Result<PathBuf, SourceUnavailable> {
+    let layout = checkouts();
+    let Some(directory) = named else {
+        let here = env::current_dir().map_err(|error| {
+            SourceUnavailable(format!(
+                "cannot tell which directory soroe runs in: {error}. Name the root with `--root <dir>`"
+            ))
+        })?;
+        return match application::find_root(&layout, RootRequest::FromHere(here)) {
+            Ok(found) => Ok(found.directory),
+            Err(NoRoot::Outside { start, .. }) => Err(set_up_report::not_a_working_tree(&start)),
+            Err(NoRoot::InGitDirectory {
+                start,
+                git_directory,
+            }) => Err(set_up_report::in_the_git_directory(
+                &start,
+                false,
+                &git_directory,
+            )),
+            Err(no_root) => Err(SourceUnavailable(no_root.to_string())),
+        };
+    };
+    let found = application::find_root(&layout, RootRequest::Named(directory.clone()))
+        .map_err(|no_root| SourceUnavailable(no_root.to_string()))?;
+    match layout.surroundings(&found.directory) {
+        Surroundings::Checkout { standpoint, .. } if standpoint.is_the_root() => {
+            Ok(found.directory)
+        }
+        Surroundings::Checkout { top, .. } => Err(set_up_report::below_the_top(directory, &top)),
+        Surroundings::GitDirectory(git_directory) => Err(set_up_report::in_the_git_directory(
+            directory,
+            true,
+            &git_directory,
+        )),
+        Surroundings::NoCheckout { .. } => Err(set_up_report::not_a_working_tree(directory)),
+    }
 }
 
 fn serve_over_mcp(root: &Path) -> Result<Outcome, SourceUnavailable> {

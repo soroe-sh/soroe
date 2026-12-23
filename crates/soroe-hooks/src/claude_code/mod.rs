@@ -1,6 +1,7 @@
 mod input;
 mod numbers;
 mod output;
+mod project;
 mod settings;
 
 use std::fmt::Write as _;
@@ -13,11 +14,13 @@ use soroe_core::domain::{HarnessName, Recipient, SessionReference, Shown};
 use crate::wording;
 use input::HookCall;
 
+pub use project::{PROJECT_FOLDER, ProjectSettings};
 pub use settings::{
     Change, Installation, SETTINGS_FILE, SettingsRefusal, TIMEOUT_SECONDS, install,
 };
 
 pub const HARNESS: &str = "claude-code";
+pub const CLAUDE_CODE_HOOK_WITHOUT_SOROE: &str = "When `soroe` is not on the PATH, the hook of Claude Code cannot start, on each edit and each start of a session, and Claude Code reports a hook error that blocks neither the edit nor the session.";
 
 pub struct HookAnswer<H> {
     pub stdout: String,
@@ -204,7 +207,7 @@ pub fn installation_report(
         );
     }
     text.push_str(
-        "\nClaude Code starts `soroe` from the PATH. Everyone who works in this repository with Claude Code needs `soroe` on their PATH: without it, each edit shows a hook error that does not block the edit.\n",
+        &format!("\nClaude Code starts `soroe` from the PATH, so everyone who works in this repository with Claude Code needs `soroe` on their PATH. {CLAUDE_CODE_HOOK_WITHOUT_SOROE}\n"),
     );
     text
 }
@@ -241,7 +244,10 @@ mod tests {
                 .add_scope(Scope {
                     id: ScopeId::parse("cross-cutting").unwrap(),
                     title: "Everything".to_string(),
-                    owners: AtLeastOne::from_vec(vec!["ana".to_string()]).unwrap(),
+                    owners: AtLeastOne::from_vec(vec![
+                        soroe_core::domain::Owner::parse("ana").unwrap(),
+                    ])
+                    .unwrap(),
                     paths: AtLeastOne::from_vec(vec![PathPattern::parse("**").unwrap()]).unwrap(),
                     inherits: None,
                 })

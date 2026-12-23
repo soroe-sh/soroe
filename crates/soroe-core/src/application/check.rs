@@ -3,7 +3,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::domain::integrity::{self, Violation};
-use crate::domain::{Knowledge, Reference};
+use crate::domain::{Knowledge, Reference, SCOPES_FOLDER};
+
+const NOT_SET_UP: &str = "no scope is written here, so this repository is not set up for soroe: run `soroe init --owner <login>`";
 
 pub trait KnowledgeSource {
     fn read(&self) -> Result<Reading, SourceUnavailable>;
@@ -90,6 +92,20 @@ pub struct Finding {
     pub path: PathBuf,
     pub line: usize,
     pub message: String,
+}
+
+impl Finding {
+    pub fn not_set_up() -> Self {
+        Self {
+            path: PathBuf::from(SCOPES_FOLDER),
+            line: Location::FIRST_LINE,
+            message: NOT_SET_UP.to_string(),
+        }
+    }
+
+    pub fn is_not_set_up(&self) -> bool {
+        *self == Self::not_set_up()
+    }
 }
 
 impl fmt::Display for Finding {

@@ -76,7 +76,8 @@ mod tests {
         Scope {
             id: ScopeId::parse(id).unwrap(),
             title: id.to_string(),
-            owners: AtLeastOne::from_vec(vec!["ana".to_string()]).unwrap(),
+            owners: AtLeastOne::from_vec(vec![crate::domain::Owner::parse("ana").unwrap()])
+                .unwrap(),
             paths: AtLeastOne::from_vec(paths).unwrap(),
             inherits: inherits.map(|parent| ScopeId::parse(parent).unwrap()),
         }

@@ -37,7 +37,14 @@ impl TicketsLock {
     fn shared_within(tickets: &Path, patience: Duration) -> io::Result<Option<Self>> {
         let handle = match handle_for(tickets) {
             Ok(handle) => handle,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Ok(None);
+            }
             Err(error) => return Err(error),
         };
         held(

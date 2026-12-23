@@ -7,7 +7,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::existing_path::resolved;
-use crate::application::{GitRepository, GitUnavailable, HooksDirectory, Trailers};
+use crate::application::{
+    GitRepository, GitUnavailable, HooksDirectory, Remotes, SparseCheckout, Trailers,
+};
 use crate::domain::SessionTrailer;
 
 const PROGRAM: &str = "git";
@@ -175,7 +177,7 @@ impl Trailers for Git {
 impl GitRepository for Git {
     fn hooks_directory(&self) -> Result<HooksDirectory, GitUnavailable> {
         let hooks = self.run(
-            &["rev-parse", "--path-format=absolute", "--git-path", "hooks"],
+            &["rev-parse", "--path-format=absolute", "--git-path", HOOKS],
             "",
         )?;
         let path = PathBuf::from(hooks.trim_end_matches(['\n', '\r']));
@@ -184,8 +186,50 @@ impl GitRepository for Git {
             .ok()
             .map(|top| PathBuf::from(top.trim_end_matches(['\n', '\r'])))
             .is_some_and(|top| is_inside(&path, &top));
-        Ok(HooksDirectory::at(path, inside_working_tree))
+        let own = self
+            .run(
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                "",
+            )
+            .map(|common| PathBuf::from(common.trim_end_matches(['\n', '\r'])).join(HOOKS))?;
+        let directory = HooksDirectory::at(path.clone(), inside_working_tree);
+        Ok(if resolved(&own) == resolved(&path) {
+            directory
+        } else {
+            directory.set_by_the_configuration()
+        })
     }
+}
+
+const ORIGIN: &str = "origin";
+const HOOKS: &str = "hooks";
+const FETCH: &str = " (fetch)";
+const LEFT_OUT_OF_THE_CHECKOUT: &str = "S ";
+
+impl Remotes for Git {
+    fn origin_url(&self) -> Result<Option<String>, GitUnavailable> {
+        let listed = self.run(&["remote", "--verbose"], "")?;
+        Ok(origin_in(&listed))
+    }
+}
+
+impl SparseCheckout for Git {
+    fn files_not_checked_out(&self) -> Result<Vec<String>, GitUnavailable> {
+        let listed = self.run(&["ls-files", "-t", "-z"], "")?;
+        Ok(listed
+            .split('\0')
+            .filter_map(|entry| entry.strip_prefix(LEFT_OUT_OF_THE_CHECKOUT))
+            .map(str::to_string)
+            .collect())
+    }
+}
+
+fn origin_in(listed: &str) -> Option<String> {
+    listed.lines().find_map(|line| {
+        let (name, rest) = line.split_once('\t')?;
+        let (url, _filter) = rest.rsplit_once(FETCH)?;
+        (name == ORIGIN).then(|| url.to_string())
+    })
 }
 
 fn is_inside(path: &Path, top: &Path) -> bool {
@@ -197,6 +241,25 @@ fn is_inside(path: &Path, top: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_url_of_origin_is_read_from_the_list_of_remotes() {
+        let listed = "github\thttps://github.com/acme/other.git (fetch)\ngithub\thttps://github.com/acme/other.git (push)\norigin\tgit@github.com:acme/shop.git (fetch)\norigin\tgit@github.com:acme/push.git (push)\n";
+        assert_eq!(
+            origin_in(listed),
+            Some("git@github.com:acme/shop.git".to_string())
+        );
+        assert_eq!(origin_in("upstream\t/srv/shop (fetch)\n"), None);
+        assert_eq!(
+            origin_in("origin\t/srv/my shop (fetch)\n"),
+            Some("/srv/my shop".to_string())
+        );
+        assert_eq!(
+            origin_in("origin\t/srv/shop (fetch) [blob:none]\norigin\t/srv/shop (push)\n"),
+            Some("/srv/shop".to_string())
+        );
+        assert_eq!(origin_in(""), None);
+    }
 
     #[test]
     fn a_program_that_is_not_there_is_reported_as_such() {
