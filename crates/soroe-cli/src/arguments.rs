@@ -9,6 +9,7 @@ use soroe_core::domain::{
 
 use crate::grammar::{self, *};
 
+const PREPARE_COMMIT_MESSAGE: &str = "prepare-commit-msg";
 const END_OF_OPTIONS: &str = "--";
 const LONG_OPTION: &str = "--";
 const ROOT_OPTION: &str = "--root";
@@ -44,6 +45,9 @@ pub enum Command {
         reason: Option<TextLine>,
     },
     InstallClaudeCodeHook(NamedRoot),
+    InstallGitHook(NamedRoot),
+    UninstallGitHook(NamedRoot),
+    GitHook(Vec<String>),
     ClaudeCodeHook {
         unexpected: Vec<String>,
     },
@@ -88,6 +92,9 @@ pub fn parse(words: &[String]) -> Parsed {
             Parsed::Run(Command::ClaudeCodeHook {
                 unexpected: rest.to_vec(),
             })
+        }
+        [hook, name, rest @ ..] if hook == HOOK && name == GIT => {
+            Parsed::Run(Command::GitHook(rest.to_vec()))
         }
         _ => match parse_command(words) {
             Ok(command) => Parsed::Run(command),
@@ -212,13 +219,25 @@ fn hook(found: &ArgMatches) -> Result<Command, Error> {
     match found.subcommand() {
         Some((INSTALL, found)) => match found.subcommand() {
             Some((CLAUDE_CODE, found)) => Ok(Command::InstallClaudeCodeHook(root(found)?)),
+            Some((GIT, found)) => Ok(Command::InstallGitHook(root(found)?)),
             _ => Err(defect(
                 "`hook install` is required to have a subcommand and has none",
+            )),
+        },
+        Some((UNINSTALL, found)) => match found.subcommand() {
+            Some((GIT, found)) => Ok(Command::UninstallGitHook(root(found)?)),
+            Some((CLAUDE_CODE, _)) => Err(Error::raw(
+                ErrorKind::InvalidSubcommand,
+                format!("{UNINSTALL_CLAUDE_CODE_REFUSAL}\n"),
+            )),
+            _ => Err(defect(
+                "`hook uninstall` is required to have a subcommand and has none",
             )),
         },
         Some((CLAUDE_CODE, _)) => Ok(Command::ClaudeCodeHook {
             unexpected: Vec::new(),
         }),
+        Some((GIT, _)) => Ok(Command::GitHook(Vec::new())),
         _ => Err(defect(
             "`hook` is required to have a subcommand and has none",
         )),
@@ -259,6 +278,41 @@ fn many<T: Any + Clone + Send + Sync + 'static>(
                 .unwrap_or_default()
         })
         .map_err(|error| Error::raw(ErrorKind::InvalidValue, error.to_string()))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct PrepareCommitMessage {
+    pub message_file: PathBuf,
+    pub source: Option<String>,
+    pub unexpected: Vec<String>,
+}
+
+pub fn git_hook_call(words: &[String]) -> Result<PrepareCommitMessage, String> {
+    let mut words = words.iter();
+    match words.next().map(String::as_str) {
+        Some(PREPARE_COMMIT_MESSAGE) => {}
+        Some(other) => {
+            return Err(format!(
+                "soroe does nothing on the git hook `{other}`, only on `{PREPARE_COMMIT_MESSAGE}`"
+            ));
+        }
+        None => {
+            return Err(format!(
+                "no git hook was named: use `{PREPARE_COMMIT_MESSAGE}`"
+            ));
+        }
+    }
+    let message_file = words
+        .next()
+        .map(PathBuf::from)
+        .ok_or_else(|| "git named no file for the commit message".to_string())?;
+    let source = words.next().cloned();
+    let _object = words.next();
+    Ok(PrepareCommitMessage {
+        message_file,
+        source,
+        unexpected: words.cloned().collect(),
+    })
 }
 
 #[cfg(test)]
@@ -331,17 +385,60 @@ mod tests {
             Ok(Command::InstallClaudeCodeHook(Some(PathBuf::from("/repo"))))
         );
         assert_eq!(
+            parse(&words(&["hook", "install", "git", "--root", "/repo"])),
+            Ok(Command::InstallGitHook(Some(PathBuf::from("/repo"))))
+        );
+        assert_eq!(
+            parse(&words(&["hook", "uninstall", "git"])),
+            Ok(Command::UninstallGitHook(None))
+        );
+        assert_eq!(
             run(&["hook", "claude-code"]),
             Command::ClaudeCodeHook {
                 unexpected: Vec::new()
             }
         );
+        assert_eq!(run(&["hook", "git"]), Command::GitHook(Vec::new()));
         refused_naming(&["hook", "install", "codex"], "codex");
+        refused_naming(
+            &["hook", "uninstall", "claude-code"],
+            "the hook of `claude-code` is removed from .claude/settings.json by hand",
+        );
+        refused_naming(&["hook", "uninstall", "codex"], "<git>");
         refused_naming(&["hook", "install", "claude-code", "--port", "1"], "--port");
-        refused_naming(&["hook", "install"], "<claude-code>");
-        refused_naming(&["hook"], "<install|claude-code>");
-        refused_naming(&["hook", "bogus"], "<install|claude-code>");
+        refused_naming(&["hook", "install"], "<claude-code|git>");
+        refused_naming(&["hook"], "<install|uninstall|claude-code|git>");
+        refused_naming(&["hook", "bogus"], "<install|uninstall|claude-code|git>");
         refused_naming(&["hook", "bogus"], "bogus");
+    }
+
+    #[test]
+    fn reads_what_git_hands_to_its_hook() {
+        assert_eq!(
+            git_hook_call(&words(&["prepare-commit-msg", ".git/COMMIT_EDITMSG"])),
+            Ok(PrepareCommitMessage {
+                message_file: PathBuf::from(".git/COMMIT_EDITMSG"),
+                source: None,
+                unexpected: Vec::new()
+            })
+        );
+        assert_eq!(
+            git_hook_call(&words(&[
+                "prepare-commit-msg",
+                ".git/COMMIT_EDITMSG",
+                "commit",
+                "HEAD",
+                "extra"
+            ])),
+            Ok(PrepareCommitMessage {
+                message_file: PathBuf::from(".git/COMMIT_EDITMSG"),
+                source: Some("commit".to_string()),
+                unexpected: words(&["extra"])
+            })
+        );
+        assert!(git_hook_call(&words(&["prepare-commit-msg"])).is_err());
+        assert!(git_hook_call(&words(&["commit-msg", "x"])).is_err());
+        assert!(git_hook_call(&[]).is_err());
     }
 
     #[test]
@@ -785,6 +882,7 @@ mod tests {
             &["-V"],
             &["-x"],
             &["--root", "/repo", "--"],
+            &["--", "prepare-commit-msg", "file", "message"],
             &["a", "b"],
             &[],
         ] {
@@ -797,6 +895,9 @@ mod tests {
                 },
                 "{line:?}"
             );
+            let mut line = vec!["hook", "git"];
+            line.extend(rest);
+            assert_eq!(run(&line), Command::GitHook(words(rest)), "{line:?}");
         }
     }
 
@@ -805,6 +906,10 @@ mod tests {
         assert!(matches!(
             super::parse(&words(&["hook", "install"])),
             Parsed::Print(_)
+        ));
+        assert!(matches!(
+            super::parse(&words(&["hook", "help", "git"])),
+            Parsed::Print(Printed::Clap(error)) if !error.use_stderr()
         ));
         assert!(matches!(
             super::parse(&words(&["help", "hook", "claude-code"])),

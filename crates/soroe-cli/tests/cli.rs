@@ -94,7 +94,7 @@ fn exits_with_2_on_a_usage_error() {
     );
 }
 
-const EVERY_COMMAND: [&[&str]; 14] = [
+const EVERY_COMMAND: [&[&str]; 16] = [
     &[],
     &["check"],
     &["gates"],
@@ -108,19 +108,25 @@ const EVERY_COMMAND: [&[&str]; 14] = [
     &["ui"],
     &["hook"],
     &["hook", "install"],
+    &["hook", "uninstall"],
     &["hook", "claude-code"],
+    &["hook", "git"],
 ];
 
-const THE_ENTRY_POINTS: [&[&str]; 1] = [&["hook", "claude-code"]];
+const THE_TWO_ENTRY_POINTS: [&[&str]; 2] = [&["hook", "claude-code"], &["hook", "git"]];
 
-const EVERY_LEAF_OF_HOOK: [&[&str]; 1] = [&["hook", "install", "claude-code"]];
+const EVERY_LEAF_OF_HOOK: [&[&str]; 3] = [
+    &["hook", "install", "claude-code"],
+    &["hook", "install", "git"],
+    &["hook", "uninstall", "git"],
+];
 
 #[test]
 fn every_command_answers_help_on_standard_output() {
     for command in EVERY_COMMAND
         .iter()
         .chain(EVERY_LEAF_OF_HOOK.iter())
-        .filter(|command| !THE_ENTRY_POINTS.contains(command))
+        .filter(|command| !THE_TWO_ENTRY_POINTS.contains(command))
     {
         for flag in ["--help", "-h"] {
             let mut arguments = command.to_vec();
@@ -145,7 +151,7 @@ fn the_word_help_shows_the_help_of_a_command() {
         let output = soroe(&arguments);
         assert_eq!(output.status.code(), Some(0), "{arguments:?}");
         assert!(stdout(&output).contains("Usage:"), "{arguments:?}");
-        if !THE_ENTRY_POINTS.contains(command) {
+        if !THE_TWO_ENTRY_POINTS.contains(command) {
             let mut long = command.to_vec();
             long.push("--help");
             assert_eq!(stdout(&output), stdout(&soroe(&long)), "{arguments:?}");
@@ -156,20 +162,24 @@ fn the_word_help_shows_the_help_of_a_command() {
 #[test]
 fn the_help_of_the_two_hook_entry_points_is_found_through_help_and_says_where() {
     let listing = stdout(&soroe(&["hook", "--help"]));
-    assert!(
-        listing
-            .lines()
-            .any(|line| line.trim_start().starts_with("claude-code")),
-        "{listing}"
-    );
-    let by_help = soroe(&["help", "hook", "claude-code"]);
-    let by_word = soroe(&["hook", "help", "claude-code"]);
-    assert_eq!(by_help.status.code(), Some(0));
-    assert_eq!(stdout(&by_help), stdout(&by_word));
-    let text = stdout(&by_help);
-    assert!(text.contains("reads no option"), "{text}");
-    assert!(text.contains("they are not help"), "{text}");
-    assert!(text.contains("soroe help hook claude-code"), "{text}");
+    for name in ["claude-code", "git"] {
+        assert!(
+            listing
+                .lines()
+                .any(|line| line.trim_start().starts_with(name)),
+            "{name}: {listing}"
+        );
+    }
+    for name in ["claude-code", "git"] {
+        let by_help = soroe(&["help", "hook", name]);
+        let by_word = soroe(&["hook", "help", name]);
+        assert_eq!(by_help.status.code(), Some(0), "{name}");
+        assert_eq!(stdout(&by_help), stdout(&by_word), "{name}");
+        let text = stdout(&by_help);
+        assert!(text.contains("reads no option"), "{text}");
+        assert!(text.contains("they are not help"), "{text}");
+        assert!(text.contains(&format!("soroe help hook {name}")), "{text}");
+    }
 }
 
 #[test]
@@ -256,6 +266,10 @@ fn both_hook_commands_exit_with_0_on_arguments_the_parser_would_refuse() {
         &["hook", "claude-code", "--no-such-option"][..],
         &["hook", "claude-code", "--root", "/repo", "-x", "--"],
         &["hook", "claude-code", "-V"],
+        &["hook", "git"],
+        &["hook", "git", "commit-msg", "file"],
+        &["hook", "git", "--no-such-option", "-x"],
+        &["hook", "git", "prepare-commit-msg"],
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_soroe"))
             .args(arguments)
@@ -1033,8 +1047,9 @@ fn context_exits_with_2_when_the_repository_cannot_be_read() {
 fn an_unknown_subcommand_shows_the_valid_ones_and_exits_with_2() {
     for (line, shown) in [
         (&["ticket", "close"][..], "<new|status>"),
-        (&["hook", "bogus"], "<install|claude-code>"),
-        (&["hook", "install", "bogus"], "<claude-code>"),
+        (&["hook", "bogus"], "<install|uninstall|claude-code|git>"),
+        (&["hook", "install", "bogus"], "<claude-code|git>"),
+        (&["hook", "uninstall", "bogus"], "<git>"),
         (
             &["deploy"],
             "<check|gates|board|context|intent|ticket|mcp|ui|hook>",
@@ -1046,6 +1061,22 @@ fn an_unknown_subcommand_shows_the_valid_ones_and_exits_with_2() {
         let errors = String::from_utf8_lossy(&output.stderr);
         assert!(errors.contains(shown), "{line:?}: {errors}");
     }
+}
+
+#[test]
+fn uninstalling_the_hook_of_claude_code_says_it_is_removed_by_hand_and_exits_with_2() {
+    let output = soroe(&["hook", "uninstall", "claude-code"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        errors.contains("the hook of `claude-code` is removed from .claude/settings.json by hand"),
+        "{errors}"
+    );
+    assert!(
+        !stdout(&soroe(&["hook", "uninstall", "--help"])).contains("  claude-code  "),
+        "the refusal is not listed as a command"
+    );
 }
 
 #[test]
@@ -1070,6 +1101,9 @@ fn the_hook_entry_points_exit_with_0_on_help_and_a_leading_double_dash() {
         &["hook", "claude-code", "-h"],
         &["hook", "claude-code", "help"],
         &["hook", "claude-code", "--"],
+        &["hook", "git", "--help"],
+        &["hook", "git", "-h"],
+        &["hook", "git", "--", "prepare-commit-msg", "file", "message"],
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_soroe"))
             .args(arguments)

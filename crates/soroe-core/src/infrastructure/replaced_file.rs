@@ -7,14 +7,34 @@ const MOST_ATTEMPTS: u32 = 100;
 
 pub fn replace_whole_file(path: &Path, text: &str) -> io::Result<PathBuf> {
     let target = resolved(path)?;
-    let directory = match target.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
-        _ => PathBuf::from("."),
-    };
     let permissions = match fs::metadata(&target) {
         Ok(metadata) => Some(metadata.permissions()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
+    };
+    written_over(&target, text, permissions)?;
+    Ok(target)
+}
+
+pub fn replace_whole_executable(path: &Path, text: &str) -> io::Result<()> {
+    written_over(path, text, executable())
+}
+
+#[cfg(unix)]
+fn executable() -> Option<fs::Permissions> {
+    use std::os::unix::fs::PermissionsExt;
+    Some(fs::Permissions::from_mode(0o755))
+}
+
+#[cfg(not(unix))]
+fn executable() -> Option<fs::Permissions> {
+    None
+}
+
+fn written_over(target: &Path, text: &str, permissions: Option<fs::Permissions>) -> io::Result<()> {
+    let directory = match target.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => PathBuf::from("."),
     };
     let name = target
         .file_name()
@@ -28,7 +48,7 @@ pub fn replace_whole_file(path: &Path, text: &str) -> io::Result<PathBuf> {
             Some(permissions) => fs::set_permissions(&temporary, permissions.clone()),
             None => Ok(()),
         })
-        .and_then(|()| fs::rename(&temporary, &target));
+        .and_then(|()| fs::rename(&temporary, target));
     drop(file);
     if let Err(error) = written {
         let _ = fs::remove_file(&temporary);
@@ -37,7 +57,7 @@ pub fn replace_whole_file(path: &Path, text: &str) -> io::Result<PathBuf> {
     if let Ok(directory) = File::open(&directory) {
         let _ = directory.sync_all();
     }
-    Ok(target)
+    Ok(())
 }
 
 fn resolved(path: &Path) -> io::Result<PathBuf> {
@@ -177,5 +197,31 @@ mod tests {
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o640
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_executable_replaces_a_symbolic_link_itself_and_can_be_run() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = Scratch::new("executable");
+        let target = scratch.0.join("elsewhere");
+        fs::write(&target, "kept").unwrap();
+        let link = scratch.0.join("hook");
+        std::os::unix::fs::symlink("elsewhere", &link).unwrap();
+        replace_whole_executable(&link, "#!/bin/sh\nexit 0\n").unwrap();
+        assert!(
+            !fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_to_string(&link).unwrap(), "#!/bin/sh\nexit 0\n");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "kept");
+        assert_eq!(
+            fs::metadata(&link).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        assert_eq!(scratch.names(), ["elsewhere", "hook"]);
     }
 }

@@ -18,7 +18,9 @@ pub const MCP: &str = "mcp";
 pub const UI: &str = "ui";
 pub const HOOK: &str = "hook";
 pub const INSTALL: &str = "install";
+pub const UNINSTALL: &str = "uninstall";
 pub const CLAUDE_CODE: &str = "claude-code";
+pub const GIT: &str = "git";
 
 pub const ROOT: &str = "root";
 pub const PATHS: &str = "paths";
@@ -48,8 +50,9 @@ nearest one above it that holds an entry named `.git`, which soroe does not chec
 Exit codes: 0 when everything holds, 1 when a problem was found or a rule refused the
 change, 2 when the command could not run: a usage error, a directory in no repository,
 a path outside the repository, an unreadable or unwritable repository or unreadable
-standard input. `hook claude-code` exits with 0 whatever happens, so that it never
-blocks the agent. Each command says its own exit codes in its `--help`.
+standard input. `hook claude-code` and `hook git` exit with 0 whatever happens, so that
+they never block the agent or the commit. Each command says its own exit codes in its
+`--help`.
 
 Run `soroe help <command>` or `soroe <command> --help` for what a command does.";
 
@@ -136,18 +139,29 @@ port.",
     )
 }
 
-const HOOK_ABOUT: &str = "Install or run the hooks of harnesses";
+const HOOK_ABOUT: &str = "Install, remove or run the hooks of harnesses and of git";
 const HOOK_LONG: &str = "\
-Install or run the hooks of harnesses. `hook install` changes files of the repository.
-`hook claude-code` is what Claude Code runs, and it always exits with 0.
+Install, remove or run the hooks of harnesses and of git. `hook install` and
+`hook uninstall` change files of the repository. `hook claude-code` and `hook git` are
+what Claude Code and git run, and they always exit with 0.
 
 Exit codes: those of the command under it.";
 
 const INSTALL_ABOUT: &str = "Install a hook";
-const INSTALL_LONG: &str = "\
-Install a hook of Claude Code.
+const UNINSTALL_ABOUT: &str = "Remove a hook";
+const UNINSTALL_LONG: &str = "\
+Remove a hook. Only the hook of git can be removed. The hook of Claude Code is removed
+from .claude/settings.json by hand.
 
-Exit codes: see `soroe hook install claude-code --help`.";
+Exit codes: see `soroe hook uninstall git --help`. `soroe hook uninstall claude-code`
+changes nothing, says how to remove that hook and exits with 2.";
+const UNINSTALL_CLAUDE_CODE_ABOUT: &str = "The hook of Claude Code is removed by hand";
+pub const UNINSTALL_CLAUDE_CODE_REFUSAL: &str = "soroe cannot uninstall a hook for `claude-code`: only `git`, and the hook of `claude-code` is removed from .claude/settings.json by hand";
+const INSTALL_LONG: &str = "\
+Install a hook of Claude Code or of git.
+
+Exit codes: see `soroe hook install claude-code --help` and
+`soroe hook install git --help`.";
 
 const INSTALL_CLAUDE_CODE_ABOUT: &str = "Add the hook of soroe to .claude/settings.json";
 const INSTALL_CLAUDE_CODE_LONG: &str = "\
@@ -159,16 +173,49 @@ file: a root that is not a directory, a file that cannot be read or written, or 
 that soroe cannot rewrite without changing it. No rule of soroe refuses anything there,
 so it never exits with 1.";
 
+const INSTALL_GIT_ABOUT: &str = "Install the git hook prepare-commit-msg";
+const INSTALL_GIT_LONG: &str = "\
+Install the git hook `prepare-commit-msg` that adds `Soroe-Session: <SOROE_SESSION>` to
+the commit message when SOROE_SESSION is set. A hook already there is kept and runs
+first. Say what was written and moved.
+
+Exit codes: 0 when the hooks directory holds what was asked, also when it held it
+already, 2 when it could not run: a root that is not in a git repository, git missing
+from the PATH, a file that cannot be read or written, or a name that soroe would need
+and that something else holds.";
+
+const UNINSTALL_GIT_ABOUT: &str = "Remove the git hook and put back the one it kept";
+const UNINSTALL_GIT_LONG: &str = "\
+Remove the git hook that `hook install git` wrote, and put back the one it kept.
+
+Exit codes: 0 when the hooks directory holds what was asked, also when it held it
+already, 2 when it could not run: a root that is not in a git repository, git missing
+from the PATH, a file that cannot be read or written, or a name that soroe would need
+and that something else holds.";
+
 const CLAUDE_CODE_HOOK_ABOUT: &str = "What Claude Code runs: the decisions in force for an edit";
 const CLAUDE_CODE_HOOK_LONG: &str = "\
 What Claude Code runs: reads the input of a hook on standard input and prints the
-decisions in force for the edited file that this session was not given yet.
+decisions in force for the edited file that this session was not given yet. At the
+start of a session it names the session in SOROE_SESSION for the git hook.
 
 This command reads no option. Every word after `hook claude-code` is ignored and named
 on standard error, `--help` and `-h` included: after it, they are not help. Its help is
 found with `soroe help hook claude-code` or `soroe hook help claude-code`.
 
 Exit codes: always 0, whatever happens, so that it never blocks the agent.";
+
+const GIT_HOOK_ABOUT: &str = "What the git hook runs";
+const GIT_HOOK_LONG: &str = "\
+What the git hook runs: `soroe hook git prepare-commit-msg <message file> [<source>
+[<object>]]`. It adds the session trailer to the commit message.
+
+This command reads no option. Every word after `hook git` is handed to the hook as git
+gave it, and a word it does not use is ignored and named on standard error, `--help`
+and `-h` included: after it, they are not help. Its help is found with
+`soroe help hook git` or `soroe hook help git`.
+
+Exit codes: always 0, whatever happens, so that it never blocks the commit.";
 
 pub fn command() -> Node {
     choosing(
@@ -365,12 +412,31 @@ fn hook() -> Node {
                         CLAUDE_CODE,
                         INSTALL_CLAUDE_CODE_ABOUT,
                         INSTALL_CLAUDE_CODE_LONG,
-                    )),
+                    ))
+                    .subcommand(rooted(GIT, INSTALL_GIT_ABOUT, INSTALL_GIT_LONG)),
+            ))
+            .subcommand(choosing(
+                Node::new(UNINSTALL)
+                    .about(UNINSTALL_ABOUT)
+                    .long_about(UNINSTALL_LONG)
+                    .subcommand_required(true)
+                    .arg_required_else_help(true)
+                    .subcommand(rooted(GIT, UNINSTALL_GIT_ABOUT, UNINSTALL_GIT_LONG))
+                    .subcommand(
+                        Node::new(CLAUDE_CODE)
+                            .about(UNINSTALL_CLAUDE_CODE_ABOUT)
+                            .hide(true),
+                    ),
             ))
             .subcommand(
                 Node::new(CLAUDE_CODE)
                     .about(CLAUDE_CODE_HOOK_ABOUT)
                     .long_about(CLAUDE_CODE_HOOK_LONG),
+            )
+            .subcommand(
+                Node::new(GIT)
+                    .about(GIT_HOOK_ABOUT)
+                    .long_about(GIT_HOOK_LONG),
             ),
     )
 }
@@ -622,7 +688,7 @@ mod tests {
             path.iter()
                 .try_fold(&tree, |node, name| node.find_subcommand(name))
         };
-        for path in [&[INTENT][..], &[HOOK, CLAUDE_CODE]] {
+        for path in [&[INTENT][..], &[HOOK, CLAUDE_CODE], &[HOOK, GIT]] {
             let node = find(path);
             assert!(node.is_some_and(|node| !takes_a_root(node)), "{path:?}");
         }
@@ -636,6 +702,8 @@ mod tests {
             &[MCP],
             &[UI],
             &[HOOK, INSTALL, CLAUDE_CODE],
+            &[HOOK, INSTALL, GIT],
+            &[HOOK, UNINSTALL, GIT],
         ] {
             let node = find(path);
             assert!(node.is_some_and(takes_a_root), "{path:?}");
