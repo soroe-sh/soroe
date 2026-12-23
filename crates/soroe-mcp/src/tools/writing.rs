@@ -1,6 +1,6 @@
 use std::fmt::Display;
 
-use serde_json::json;
+use serde_json::{Value, json};
 use soroe_core::application::SourceUnavailable;
 use soroe_core::application::TicketNotWritten;
 use soroe_core::domain::TextLine;
@@ -38,6 +38,10 @@ pub const ONE_LINE_NOT_A_HEADING: &str = concat!(
     "]*$"
 );
 
+pub const A_CODE_FENCE_AT_THE_START: &str = concat!("^[", spaces!(), "]*(`{3,}[^`]*$|~{3})");
+
+pub const A_COMMENT_OPENING: &str = "<!--";
+
 pub const AN_ASCII_LETTER_OR_DIGIT: &str = "[A-Za-z0-9]";
 
 pub const WRITTEN_IN_DOUBLE_QUOTES: &str = concat!(
@@ -55,6 +59,14 @@ pub const DECISION_ID: &str = "^D-[0-9]{4}$";
 pub const TICKET_ID: &str = "^T-[0-9]{4}$";
 
 pub const SCOPE_ID: &str = "^[a-z]([a-z0-9-]*[a-z0-9])?$";
+
+pub fn a_line_of_ticket_text() -> Value {
+    json!([
+        { "pattern": ONE_LINE_NOT_A_HEADING },
+        { "not": { "pattern": A_CODE_FENCE_AT_THE_START } },
+        { "not": { "pattern": A_COMMENT_OPENING } }
+    ])
+}
 
 pub fn not_written(reason: TicketNotWritten) -> ToolResult {
     match &reason {
