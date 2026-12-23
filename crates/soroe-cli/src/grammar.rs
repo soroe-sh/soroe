@@ -16,6 +16,9 @@ pub const NEW: &str = "new";
 pub const STATUS: &str = "status";
 pub const MCP: &str = "mcp";
 pub const UI: &str = "ui";
+pub const HOOK: &str = "hook";
+pub const INSTALL: &str = "install";
+pub const CLAUDE_CODE: &str = "claude-code";
 
 pub const ROOT: &str = "root";
 pub const PATHS: &str = "paths";
@@ -45,7 +48,8 @@ nearest one above it that holds an entry named `.git`, which soroe does not chec
 Exit codes: 0 when everything holds, 1 when a problem was found or a rule refused the
 change, 2 when the command could not run: a usage error, a directory in no repository,
 a path outside the repository, an unreadable or unwritable repository or unreadable
-standard input. Each command says its own exit codes in its `--help`.
+standard input. `hook claude-code` exits with 0 whatever happens, so that it never
+blocks the agent. Each command says its own exit codes in its `--help`.
 
 Run `soroe help <command>` or `soroe <command> --help` for what a command does.";
 
@@ -132,6 +136,40 @@ port.",
     )
 }
 
+const HOOK_ABOUT: &str = "Install or run the hooks of harnesses";
+const HOOK_LONG: &str = "\
+Install or run the hooks of harnesses. `hook install` changes files of the repository.
+`hook claude-code` is what Claude Code runs, and it always exits with 0.
+
+Exit codes: those of the command under it.";
+
+const INSTALL_ABOUT: &str = "Install a hook";
+const INSTALL_LONG: &str = "\
+Install a hook of Claude Code.
+
+Exit codes: see `soroe hook install claude-code --help`.";
+
+const INSTALL_CLAUDE_CODE_ABOUT: &str = "Add the hook of soroe to .claude/settings.json";
+const INSTALL_CLAUDE_CODE_LONG: &str = "\
+Add the hook of soroe to .claude/settings.json, the project settings of Claude Code,
+and say what it wrote. The hook runs `soroe` from the PATH.
+
+Exit codes: 0 when the settings hold the hook, 2 when it could not run on the settings
+file: a root that is not a directory, a file that cannot be read or written, or one
+that soroe cannot rewrite without changing it. No rule of soroe refuses anything there,
+so it never exits with 1.";
+
+const CLAUDE_CODE_HOOK_ABOUT: &str = "What Claude Code runs: the decisions in force for an edit";
+const CLAUDE_CODE_HOOK_LONG: &str = "\
+What Claude Code runs: reads the input of a hook on standard input and prints the
+decisions in force for the edited file that this session was not given yet.
+
+This command reads no option. Every word after `hook claude-code` is ignored and named
+on standard error, `--help` and `-h` included: after it, they are not help. Its help is
+found with `soroe help hook claude-code` or `soroe hook help claude-code`.
+
+Exit codes: always 0, whatever happens, so that it never blocks the agent.";
+
 pub fn command() -> Node {
     choosing(
         Node::new(NAME)
@@ -147,7 +185,8 @@ pub fn command() -> Node {
             .subcommand(intent())
             .subcommand(ticket())
             .subcommand(rooted(MCP, MCP_ABOUT, MCP_LONG))
-            .subcommand(ui()),
+            .subcommand(ui())
+            .subcommand(hook()),
     )
 }
 
@@ -307,6 +346,33 @@ fn ui() -> Node {
                 )),
         )
         .arg(root())
+}
+
+fn hook() -> Node {
+    choosing(
+        Node::new(HOOK)
+            .about(HOOK_ABOUT)
+            .long_about(HOOK_LONG)
+            .subcommand_required(true)
+            .arg_required_else_help(true)
+            .subcommand(choosing(
+                Node::new(INSTALL)
+                    .about(INSTALL_ABOUT)
+                    .long_about(INSTALL_LONG)
+                    .subcommand_required(true)
+                    .arg_required_else_help(true)
+                    .subcommand(rooted(
+                        CLAUDE_CODE,
+                        INSTALL_CLAUDE_CODE_ABOUT,
+                        INSTALL_CLAUDE_CODE_LONG,
+                    )),
+            ))
+            .subcommand(
+                Node::new(CLAUDE_CODE)
+                    .about(CLAUDE_CODE_HOOK_ABOUT)
+                    .long_about(CLAUDE_CODE_HOOK_LONG),
+            ),
+    )
 }
 
 #[derive(Clone)]
@@ -556,8 +622,10 @@ mod tests {
             path.iter()
                 .try_fold(&tree, |node, name| node.find_subcommand(name))
         };
-        let node = find(&[INTENT]);
-        assert!(node.is_some_and(|node| !takes_a_root(node)), "{INTENT}");
+        for path in [&[INTENT][..], &[HOOK, CLAUDE_CODE]] {
+            let node = find(path);
+            assert!(node.is_some_and(|node| !takes_a_root(node)), "{path:?}");
+        }
         for path in [
             &[CHECK][..],
             &[GATES],
@@ -567,6 +635,7 @@ mod tests {
             &[TICKET, STATUS],
             &[MCP],
             &[UI],
+            &[HOOK, INSTALL, CLAUDE_CODE],
         ] {
             let node = find(path);
             assert!(node.is_some_and(takes_a_root), "{path:?}");

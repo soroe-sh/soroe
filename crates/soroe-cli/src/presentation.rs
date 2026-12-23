@@ -19,6 +19,13 @@ pub fn served() -> Outcome {
     }
 }
 
+pub fn hook_installed(report: String) -> Outcome {
+    Outcome {
+        text: report,
+        ok: true,
+    }
+}
+
 pub fn check(report: &Report) -> Outcome {
     if let Some(outcome) = problems(report) {
         return outcome;

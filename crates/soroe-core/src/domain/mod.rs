@@ -2,6 +2,7 @@ mod at_least_one;
 mod context;
 mod day;
 mod decision;
+mod delivery;
 mod gate;
 mod identifier;
 pub mod integrity;
@@ -18,6 +19,10 @@ pub use at_least_one::AtLeastOne;
 pub use context::{Context, ContextScope};
 pub use day::Day;
 pub use decision::{Decision, DecisionText, Origin, Status};
+pub use delivery::{
+    AgentId, DeliveredDecision, Delivery, DeliveryRecord, Form, GivenDecision, HarnessIdKind,
+    LONGEST_HARNESS_ID, NotAHarnessId, Recipient, SessionId, Shown,
+};
 pub use gate::{Gate, Proof};
 pub use identifier::{DecisionId, GateId, IdRefusal, Reference, ScopeId, TicketId};
 pub use intent_record::{Description, IntentSection, Shortfall, WrittenSection};

@@ -43,6 +43,10 @@ pub enum Command {
         status: TicketStatus,
         reason: Option<TextLine>,
     },
+    InstallClaudeCodeHook(NamedRoot),
+    ClaudeCodeHook {
+        unexpected: Vec<String>,
+    },
 }
 
 #[derive(Debug)]
@@ -80,6 +84,11 @@ pub fn parse(words: &[String]) -> Parsed {
         [] => Parsed::Print(Printed::Help(
             grammar::command().render_long_help().to_string(),
         )),
+        [hook, name, rest @ ..] if hook == HOOK && name == CLAUDE_CODE => {
+            Parsed::Run(Command::ClaudeCodeHook {
+                unexpected: rest.to_vec(),
+            })
+        }
         _ => match parse_command(words) {
             Ok(command) => Parsed::Run(command),
             Err(error) => Parsed::Print(Printed::Clap(error)),
@@ -133,6 +142,7 @@ fn parse_command(words: &[String]) -> Result<Command, Error> {
         Some((CONTEXT, found)) => context(found),
         Some((INTENT, _)) => Ok(Command::Intent),
         Some((TICKET, found)) => ticket(found),
+        Some((HOOK, found)) => hook(found),
         _ => Err(defect("a command is required and none was matched")),
     }
 }
@@ -198,6 +208,23 @@ fn new_ticket(found: &ArgMatches) -> Result<Command, Error> {
     })
 }
 
+fn hook(found: &ArgMatches) -> Result<Command, Error> {
+    match found.subcommand() {
+        Some((INSTALL, found)) => match found.subcommand() {
+            Some((CLAUDE_CODE, found)) => Ok(Command::InstallClaudeCodeHook(root(found)?)),
+            _ => Err(defect(
+                "`hook install` is required to have a subcommand and has none",
+            )),
+        },
+        Some((CLAUDE_CODE, _)) => Ok(Command::ClaudeCodeHook {
+            unexpected: Vec::new(),
+        }),
+        _ => Err(defect(
+            "`hook` is required to have a subcommand and has none",
+        )),
+    }
+}
+
 fn root(found: &ArgMatches) -> Result<NamedRoot, Error> {
     optional::<PathBuf>(found, ROOT)
 }
@@ -253,6 +280,13 @@ mod tests {
         }
     }
 
+    fn run(line: &[&str]) -> Command {
+        match super::parse(&words(line)) {
+            Parsed::Run(command) => command,
+            Parsed::Print(printed) => panic!("{line:?} printed {printed:?}"),
+        }
+    }
+
     fn paths_of(line: &[&str]) -> (NamedRoot, Vec<String>) {
         let Ok(Command::Context { root, paths }) = parse(&words(line)) else {
             panic!("{line:?} is not a context command");
@@ -278,6 +312,36 @@ mod tests {
             Ok(Command::Mcp(Some(PathBuf::from("/repo"))))
         );
         refused_naming(&["mcp", "--stdio"], "--stdio");
+    }
+
+    #[test]
+    fn parses_the_hook_commands() {
+        assert_eq!(
+            parse(&words(&["hook", "install", "claude-code"])),
+            Ok(Command::InstallClaudeCodeHook(None))
+        );
+        assert_eq!(
+            parse(&words(&[
+                "hook",
+                "install",
+                "claude-code",
+                "--root",
+                "/repo"
+            ])),
+            Ok(Command::InstallClaudeCodeHook(Some(PathBuf::from("/repo"))))
+        );
+        assert_eq!(
+            run(&["hook", "claude-code"]),
+            Command::ClaudeCodeHook {
+                unexpected: Vec::new()
+            }
+        );
+        refused_naming(&["hook", "install", "codex"], "codex");
+        refused_naming(&["hook", "install", "claude-code", "--port", "1"], "--port");
+        refused_naming(&["hook", "install"], "<claude-code>");
+        refused_naming(&["hook"], "<install|claude-code>");
+        refused_naming(&["hook", "bogus"], "<install|claude-code>");
+        refused_naming(&["hook", "bogus"], "bogus");
     }
 
     #[test]
@@ -708,5 +772,43 @@ mod tests {
             };
             assert_eq!(printed.exit_code(), code, "{line:?}");
         }
+    }
+
+    #[test]
+    fn a_hook_for_an_agent_or_git_gets_every_word_that_follows_it() {
+        for rest in [
+            &["--help"][..],
+            &["-h"],
+            &["help"],
+            &["--"],
+            &["--version"],
+            &["-V"],
+            &["-x"],
+            &["--root", "/repo", "--"],
+            &["a", "b"],
+            &[],
+        ] {
+            let mut line = vec!["hook", "claude-code"];
+            line.extend(rest);
+            assert_eq!(
+                run(&line),
+                Command::ClaudeCodeHook {
+                    unexpected: words(rest)
+                },
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_other_hook_commands_are_still_parsed_by_the_grammar() {
+        assert!(matches!(
+            super::parse(&words(&["hook", "install"])),
+            Parsed::Print(_)
+        ));
+        assert!(matches!(
+            super::parse(&words(&["help", "hook", "claude-code"])),
+            Parsed::Print(Printed::Clap(error)) if !error.use_stderr()
+        ));
     }
 }

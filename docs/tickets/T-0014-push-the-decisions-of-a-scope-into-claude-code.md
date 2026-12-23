@@ -1,7 +1,7 @@
 ---
 id: T-0014
 title: Push the decisions of a scope into Claude Code
-status: todo
+status: done
 scope: cross-cutting
 date: 2026-12-21
 decisions: [D-0028, D-0022]

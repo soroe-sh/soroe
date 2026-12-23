@@ -1,6 +1,7 @@
 mod check;
 mod context;
 mod decision;
+mod delivery;
 mod intent_record;
 mod root_finding;
 mod ticket_writing;
@@ -12,6 +13,10 @@ pub use check::{
 };
 pub use context::contexts_of;
 pub use decision::decision_of;
+pub use delivery::{
+    Briefing, HeldRecord, Located, MemoryUnavailable, News, RepositoryRoot, SessionMemory,
+    Workspace, brief_on_edit, forget_deliveries,
+};
 pub use intent_record::{DescriptionSource, check_intent_record};
 pub use root_finding::{
     FoundRoot, NoRoot, PathKind, PathNotInRepository, RepositoryLayout, RootRequest, Surroundings,
