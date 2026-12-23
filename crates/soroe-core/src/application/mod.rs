@@ -18,7 +18,7 @@ pub use root_finding::{
     find_root, paths_given,
 };
 pub use ticket_writing::{
-    Clock, Created, StatusRecorded, TicketNotWritten, TicketWriter, WriteFailure,
+    Clock, Created, ExclusiveSession, StatusRecorded, TicketNotWritten, TicketStore, WriteFailure,
     change_ticket_status, open_ticket,
 };
 pub use tickets::{TicketsWithStatus, tickets_by_status};

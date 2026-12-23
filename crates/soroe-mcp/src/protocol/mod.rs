@@ -5,7 +5,7 @@ use serde_json::Value;
 use serde_json::json;
 
 use crate::framing::{INVALID_PARAMS, METHOD_NOT_FOUND, Outgoing, Request, RpcError};
-use crate::tools::{ToolDefinition, ToolResult, Toolbox};
+use crate::tools::{Effect, ToolDefinition, ToolResult, Toolbox};
 
 pub use revision::{Era, Revision};
 
@@ -30,6 +30,8 @@ const CALL_TOOL: &str = "tools/call";
 const KNOWN_METHODS: [&str; 5] = [INITIALIZE, PING, DISCOVER, LIST_TOOLS, CALL_TOOL];
 
 const INSTRUCTIONS: &str = "soroe holds the decisions of this repository, the scopes they apply to, the gates that check them and the tickets of the work to do. Before you create or change files, call `context_of_paths` with the paths you will touch: a decision it lists is in force there and binds you. Read one in full with `read_decision`. Call `check_knowledge` after you change a file under `docs/`, and `list_tickets` to find the work to do.";
+
+const TICKET_WRITING_INSTRUCTIONS: &str = " Open a ticket with `open_ticket` and change its status with `change_ticket_status`: never create a ticket file or edit its front matter yourself. Each tool writes nothing, and says why, when a rule refuses.";
 
 pub struct Protocol<'t, 'a> {
     toolbox: &'t Toolbox<'a>,
@@ -80,7 +82,7 @@ impl<'t, 'a> Protocol<'t, 'a> {
         revision: Revision,
     ) -> Result<Value, RpcError> {
         match (method, revision.era()) {
-            (DISCOVER, Era::Stateless) => Ok(discovery(revision)),
+            (DISCOVER, Era::Stateless) => Ok(discovery(self.toolbox, revision)),
             (PING, Era::Handshake) => Ok(json!({})),
             (LIST_TOOLS, _) => self.list_tools(params, revision),
             (CALL_TOOL, _) => self.call_tool(params, revision),
@@ -108,7 +110,7 @@ impl<'t, 'a> Protocol<'t, 'a> {
             "protocolVersion": agreed.as_str(),
             "capabilities": { "tools": {} },
             "serverInfo": server_info(),
-            "instructions": INSTRUCTIONS,
+            "instructions": instructions(self.toolbox),
         }))
     }
 
@@ -225,11 +227,19 @@ fn server_info() -> Value {
     json!({ "name": SERVER_NAME, "title": SERVER_TITLE, "version": SERVER_VERSION })
 }
 
-fn discovery(revision: Revision) -> Value {
+fn instructions(toolbox: &Toolbox<'_>) -> String {
+    if toolbox.writes_tickets() {
+        format!("{INSTRUCTIONS}{TICKET_WRITING_INSTRUCTIONS}")
+    } else {
+        INSTRUCTIONS.to_string()
+    }
+}
+
+fn discovery(toolbox: &Toolbox<'_>, revision: Revision) -> Value {
     let mut result = Map::new();
     result.insert("supportedVersions".into(), json!(Revision::supported()));
     result.insert("capabilities".into(), json!({ "tools": {} }));
-    result.insert("instructions".into(), Value::from(INSTRUCTIONS));
+    result.insert("instructions".into(), Value::from(instructions(toolbox)));
     finished(cacheable(result, revision), revision)
 }
 
@@ -253,16 +263,25 @@ fn finished(mut result: Map<String, Value>, revision: Revision) -> Value {
 }
 
 fn definition_as_json(definition: &ToolDefinition) -> Value {
+    let mut annotations = json!({
+        "title": definition.title,
+        "readOnlyHint": definition.effect == Effect::Reads,
+        "openWorldHint": false,
+    });
+    if let Effect::Writes {
+        destructive,
+        idempotent,
+    } = definition.effect
+    {
+        annotations["destructiveHint"] = Value::from(destructive);
+        annotations["idempotentHint"] = Value::from(idempotent);
+    }
     json!({
         "name": definition.name,
         "title": definition.title,
         "description": definition.description,
         "inputSchema": definition.input_schema,
-        "annotations": {
-            "title": definition.title,
-            "readOnlyHint": definition.read_only,
-            "openWorldHint": false,
-        },
+        "annotations": annotations,
     })
 }
 
@@ -294,7 +313,7 @@ mod tests {
                 title: "Echo",
                 description: "Says what it is given.",
                 input_schema: json!({ "type": "object" }),
-                read_only: true,
+                effect: Effect::Reads,
             }
         }
 
@@ -304,6 +323,68 @@ mod tests {
                 json!({ "given": arguments }),
             )
         }
+    }
+
+    #[test]
+    fn a_tool_that_writes_says_so_with_every_hint() {
+        let definition = ToolDefinition {
+            name: "note",
+            title: "Note",
+            description: "Writes a note.",
+            input_schema: json!({ "type": "object" }),
+            effect: Effect::Writes {
+                destructive: true,
+                idempotent: false,
+            },
+        };
+        assert_eq!(
+            definition_as_json(&definition)["annotations"],
+            json!({
+                "title": "Note",
+                "readOnlyHint": false,
+                "destructiveHint": true,
+                "idempotentHint": false,
+                "openWorldHint": false
+            })
+        );
+    }
+
+    #[test]
+    fn the_instructions_name_the_tools_that_write_only_when_the_server_has_them() {
+        use crate::tools::in_memory::{FixedDay, InMemory, Recorder};
+
+        let source = InMemory::sound();
+        let writer = Recorder::default();
+        let store = writer.over(&source);
+        let reading = Toolbox::reading(&source);
+        let working = Toolbox::working(&source, &FixedDay, &store);
+        let instructions_of = |toolbox: &Toolbox<'_>| {
+            let mut protocol = Protocol::serving(toolbox);
+            let discovered = send(&mut protocol, &modern(1, DISCOVER, json!({})));
+            let initialized = send(
+                &mut protocol,
+                &legacy(
+                    2,
+                    INITIALIZE,
+                    json!({ "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "c", "version": "1" } }),
+                ),
+            );
+            assert_eq!(
+                discovered["result"]["instructions"],
+                initialized["result"]["instructions"]
+            );
+            discovered["result"]["instructions"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        };
+
+        let read_only = instructions_of(&reading);
+        assert_eq!(read_only, INSTRUCTIONS);
+        assert!(!read_only.contains("open_ticket"));
+        let writing = instructions_of(&working);
+        assert!(writing.starts_with(INSTRUCTIONS));
+        assert!(writing.contains("Open a ticket with `open_ticket` and change its status with `change_ticket_status`: never create a ticket file or edit its front matter yourself."));
     }
 
     fn toolbox() -> Toolbox<'static> {

@@ -15,6 +15,23 @@ impl TextLine {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotOneLine;
+
+impl fmt::Display for NotOneLine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("needs one line of text")
+    }
+}
+
+impl TryFrom<&str> for TextLine {
+    type Error = NotOneLine;
+
+    fn try_from(text: &str) -> Result<Self, NotOneLine> {
+        Self::parse(text).ok_or(NotOneLine)
+    }
+}
+
 impl fmt::Display for TextLine {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
@@ -43,6 +60,8 @@ mod tests {
             "first\rsecond",
         ] {
             assert_eq!(TextLine::parse(text), None, "{text:?}");
+            assert_eq!(TextLine::try_from(text), Err(NotOneLine), "{text:?}");
         }
+        assert_eq!(NotOneLine.to_string(), "needs one line of text");
     }
 }

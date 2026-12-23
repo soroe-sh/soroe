@@ -7,7 +7,7 @@ use soroe_core::domain::Decision;
 use soroe_core::domain::DecisionId;
 
 use super::answers::no_answer;
-use super::{Arguments, Tool, ToolDefinition, ToolResult};
+use super::{Arguments, Effect, Tool, ToolDefinition, ToolResult};
 
 const ID: &str = "id";
 
@@ -39,7 +39,7 @@ impl<S: KnowledgeSource> Tool for ReadDecision<'_, S> {
                 "required": [ID],
                 "additionalProperties": false
             }),
-            read_only: true,
+            effect: Effect::Reads,
         }
     }
 

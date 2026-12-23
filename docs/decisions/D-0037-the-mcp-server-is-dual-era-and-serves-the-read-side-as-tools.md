@@ -21,4 +21,4 @@ Agents in every harness should read the decisions where they work (T-0011). The 
 
 ## Check
 
-No gate of its own. The unit tests of `soroe-mcp` and the sessions played against `soroe mcp` in `crates/soroe-cli/tests/mcp.rs` hold the behaviour, and they run with every other test. Nothing checks that a new tool is read-only.
+No gate of its own. The unit tests of `soroe-mcp` and the sessions played against `soroe mcp` in `crates/soroe-cli/tests/mcp.rs` hold the behaviour, and they run with every other test. Nothing checks that a new tool is read-only. D-0038 adds two tools that write, so the four reading tools are the ones that are read-only.

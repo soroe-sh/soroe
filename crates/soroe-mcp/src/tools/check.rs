@@ -6,7 +6,7 @@ use soroe_core::application::Report;
 use soroe_core::application::check;
 
 use super::answers::{counted, findings_as_json, listed, unavailable};
-use super::{Arguments, Tool, ToolDefinition, ToolResult};
+use super::{Arguments, Effect, Tool, ToolDefinition, ToolResult};
 
 pub struct CheckKnowledge<'a, S> {
     source: &'a S,
@@ -28,7 +28,7 @@ impl<S: KnowledgeSource> Tool for CheckKnowledge<'_, S> {
                 "type": "object",
                 "additionalProperties": false
             }),
-            read_only: true,
+            effect: Effect::Reads,
         }
     }
 

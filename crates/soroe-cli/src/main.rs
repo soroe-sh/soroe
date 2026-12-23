@@ -68,7 +68,7 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
         Command::NewTicket { root, draft } => {
             let root = absolute(root_directory(root)?);
             let files = KnowledgeFiles::at(&root);
-            let created = application::open_ticket(&files, &SystemClock, &files, draft.clone());
+            let created = application::open_ticket(&SystemClock, &files, draft.clone());
             presentation::ticket_created(&root, created)?
         }
         Command::TicketStatus {
@@ -80,7 +80,7 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
             let root = absolute(root_directory(root)?);
             let files = KnowledgeFiles::at(&root);
             let recorded =
-                application::change_ticket_status(&files, &files, ticket, *status, reason.clone());
+                application::change_ticket_status(&files, ticket, *status, reason.clone());
             presentation::ticket_status(&root, recorded)?
         }
         Command::Mcp(root) => serve_over_mcp(&root_directory(root)?)?,
@@ -89,7 +89,7 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
 
 fn serve_over_mcp(root: &Path) -> Result<Outcome, SourceUnavailable> {
     let files = KnowledgeFiles::at(root);
-    let toolbox = soroe_mcp::Toolbox::reading(&files);
+    let toolbox = soroe_mcp::Toolbox::working(&files, &SystemClock, &files);
     soroe_mcp::serve(
         &toolbox,
         io::stdin().lock(),

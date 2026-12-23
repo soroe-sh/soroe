@@ -326,21 +326,19 @@ fn directory(text: &str) -> Result<PathBuf, String> {
 }
 
 fn text_line(text: &str) -> Result<TextLine, String> {
-    TextLine::parse(text).ok_or_else(|| "needs one line of text".to_string())
+    TextLine::try_from(text).map_err(|refusal| refusal.to_string())
 }
 
 fn scope_id(text: &str) -> Result<ScopeId, String> {
-    ScopeId::parse(text).ok_or_else(|| {
-        format!("`{text}` is not a scope id: use lowercase letters, digits and hyphens")
-    })
+    ScopeId::try_from(text).map_err(|refusal| refusal.to_string())
 }
 
 fn decision_id(text: &str) -> Result<DecisionId, String> {
-    DecisionId::parse(text).ok_or_else(|| format!("`{text}` is not a decision id: write `D-0000`"))
+    DecisionId::try_from(text).map_err(|refusal| refusal.to_string())
 }
 
 fn ticket_id(text: &str) -> Result<TicketId, String> {
-    TicketId::parse(text).ok_or_else(|| format!("`{text}` is not a ticket id: write `T-0000`"))
+    TicketId::try_from(text).map_err(|refusal| refusal.to_string())
 }
 
 fn status_names() -> String {
@@ -352,8 +350,7 @@ fn status_names() -> String {
 }
 
 fn ticket_status_word(text: &str) -> Result<TicketStatus, String> {
-    TicketStatus::parse(text)
-        .ok_or_else(|| format!("unknown status `{text}`: use {}", TicketStatus::choices()))
+    TicketStatus::try_from(text).map_err(|refusal| refusal.to_string())
 }
 
 fn decision_ids(text: &str) -> Result<Vec<DecisionId>, String> {

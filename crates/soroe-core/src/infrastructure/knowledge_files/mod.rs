@@ -2,6 +2,7 @@ mod fields;
 mod record;
 mod ticket_text;
 mod ticket_writing;
+mod tickets_lock;
 
 use std::fs;
 use std::io;
@@ -13,6 +14,7 @@ use crate::domain::{AlreadyKnown, Decision, Gate, Scope, Ticket};
 
 use fields::Fields;
 use record::Record;
+use tickets_lock::TicketsLock;
 
 const MARKDOWN_SUFFIX: &str = ".md";
 const HIDDEN_PREFIX: &str = ".";
@@ -114,15 +116,30 @@ impl KnowledgeFiles {
 
 impl KnowledgeSource for KnowledgeFiles {
     fn read(&self) -> Result<Reading, SourceUnavailable> {
+        let tickets = self.root.join(<Ticket as Record>::DIRECTORY);
+        let shared = TicketsLock::shared(&tickets).map_err(unreadable)?;
+        self.read_holding(shared.as_ref())
+    }
+}
+
+impl KnowledgeFiles {
+    fn read_holding(&self, tickets: Option<&TicketsLock>) -> Result<Reading, SourceUnavailable> {
         let mut reading = Reading::default();
         fs::read_dir(&self.root)
             .and_then(|_| self.load::<Scope>(&mut reading))
             .and_then(|()| self.load::<Decision>(&mut reading))
             .and_then(|()| self.load::<Gate>(&mut reading))
-            .and_then(|()| self.load::<Ticket>(&mut reading))
-            .map_err(|error| SourceUnavailable(format!("cannot read the repository: {error}")))?;
+            .and_then(|()| match tickets {
+                Some(_) => self.load::<Ticket>(&mut reading),
+                None => Ok(()),
+            })
+            .map_err(unreadable)?;
         Ok(reading)
     }
+}
+
+fn unreadable(error: io::Error) -> SourceUnavailable {
+    SourceUnavailable(format!("cannot read the repository: {error}"))
 }
 
 fn finding(path: &Path, line: usize, message: impl Into<String>) -> Finding {
