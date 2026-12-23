@@ -35,6 +35,8 @@ jobs:
         run: grep -qx 'license = "MIT"' Cargo.toml && test -s LICENSE && test -z "$(grep -L -x 'license.workspace = true' crates/*/Cargo.toml)"
       - name: decided-crates
         run: cargo test --locked --package soroe-core --test crates
+      - name: text-only
+        run: test -z "$(git diff --cached --numstat "$(git hash-object -t tree /dev/null)" | grep '^-')$(git grep -I -l -i -E 'data:[a-z0-9.+/;=-]*;base64')"
       - name: agents-only
         run: test -z "$(git ls-files '*CLAUDE.md')"
       - name: intent-record
