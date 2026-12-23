@@ -604,6 +604,16 @@ fn an_agent_works_on_a_ticket(era: Era, name: &str) -> (Files, Files) {
         ),
         (
             "open_ticket",
+            json!({ "title": "T", "scope": "billing", "goal": "```rust", "done_when": ["C."] }),
+            "starts with a code fence",
+        ),
+        (
+            "open_ticket",
+            json!({ "title": "T", "scope": "billing", "goal": "G.", "done_when": ["<!-- x"] }),
+            "holds `<!--`",
+        ),
+        (
+            "open_ticket",
             json!({ "title": "Storage: \"one\" repository", "scope": "billing", "goal": "G.", "done_when": ["C."] }),
             "Refused, nothing was written: ",
         ),
@@ -789,6 +799,8 @@ const ONE_LINE_NOT_A_HEADING: &str = concat!(
     spaces!(),
     "]*$"
 );
+const A_CODE_FENCE_AT_THE_START: &str = concat!("^[", spaces!(), "]*(`{3,}[^`]*$|~{3})");
+const A_COMMENT_OPENING: &str = "<!--";
 const WRITTEN_IN_DOUBLE_QUOTES: &str = concat!(
     "^[",
     spaces!(),
@@ -827,6 +839,12 @@ fn matches_pattern(pattern: &str, text: &str) -> bool {
                     .trim_start_matches(char::is_whitespace)
                     .starts_with('#')
         }
+        _ if pattern == A_CODE_FENCE_AT_THE_START => {
+            let start = text.trim_start_matches(char::is_whitespace);
+            let backticks = start.chars().take_while(|c| *c == '`').count();
+            (backticks >= 3 && !start[backticks..].contains('`')) || start.starts_with("~~~")
+        }
+        _ if pattern == A_COMMENT_OPENING => text.contains("<!--"),
         _ if pattern == WRITTEN_IN_DOUBLE_QUOTES => {
             let start = text.trim_start_matches(char::is_whitespace);
             start.starts_with(|c: char| LEADING_CHARACTERS_THAT_NEED_QUOTES.contains(c))
@@ -978,11 +996,26 @@ fn the_schema_of_open_ticket_refuses_only_what_the_tool_refuses() {
         (with("goal", json!("Not # a heading.")), BothAccept),
         (with("goal", json!("# Heading")), BothRefuse),
         (with("goal", json!(" # Heading")), BothRefuse),
+        (with("goal", json!("```rust")), BothRefuse),
+        (with("goal", json!("  ````")), BothRefuse),
+        (with("goal", json!("~~~")), BothRefuse),
+        (with("goal", json!(" ~~~~ text")), BothRefuse),
+        (with("goal", json!("```soroe check``` passes.")), BothAccept),
+        (with("goal", json!("Run `soroe check`.")), BothAccept),
+        (with("goal", json!("~~ struck ~~")), BothAccept),
+        (with("goal", json!("<!-- hidden")), BothRefuse),
+        (
+            with("goal", json!("Shown <!-- hidden --> shown")),
+            BothRefuse,
+        ),
+        (with("goal", json!("a < b -> c")), BothAccept),
         (with("goal", json!("")), BothRefuse),
         (with("goal", json!("a\rb")), BothRefuse),
         (with("done_when", json!(["One.", "Two."])), BothAccept),
         (with("done_when", json!([])), BothRefuse),
         (with("done_when", json!(["# x"])), BothRefuse),
+        (with("done_when", json!(["One.", "```"])), BothRefuse),
+        (with("done_when", json!(["<!-- x"])), BothRefuse),
         (with("done_when", json!(["ok", " "])), BothRefuse),
         (with("done_when", json!("ok")), BothRefuse),
         (with("scope", json!(" billing")), BothRefuse),
@@ -1033,6 +1066,14 @@ fn the_schema_of_change_ticket_status_refuses_only_what_the_tool_refuses() {
         ),
         (
             json!({ "ticket": "T-0001", "status": "abandoned", "reason": " " }),
+            BothRefuse,
+        ),
+        (
+            json!({ "ticket": "T-0001", "status": "abandoned", "reason": "~~~" }),
+            BothRefuse,
+        ),
+        (
+            json!({ "ticket": "T-0001", "status": "abandoned", "reason": "x <!-- y" }),
             BothRefuse,
         ),
         (
