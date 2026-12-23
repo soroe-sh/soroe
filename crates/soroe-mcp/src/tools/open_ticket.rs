@@ -11,9 +11,8 @@ use soroe_core::domain::TicketDraft;
 use soroe_core::domain::TicketId;
 
 use super::writing::{
-    A_DOUBLE_QUOTE_OR_A_BACKSLASH, AN_ASCII_LETTER_OR_DIGIT, DECISION_ID, ONE_LINE,
-    ONE_LINE_NOT_A_HEADING, SCOPE_ID, TICKET_ID, WRITTEN_IN_DOUBLE_QUOTES, line, malformed,
-    not_written,
+    A_DOUBLE_QUOTE_OR_A_BACKSLASH, AN_ASCII_LETTER_OR_DIGIT, DECISION_ID, ONE_LINE, SCOPE_ID,
+    TICKET_ID, WRITTEN_IN_DOUBLE_QUOTES, a_line_of_ticket_text, line, malformed, not_written,
 };
 use super::{Arguments, Effect, OPEN_TICKET, Tool, ToolDefinition, ToolResult};
 
@@ -40,7 +39,7 @@ impl<C: Clock, W: TicketStore> Tool for OpenTicket<'_, C, W> {
         ToolDefinition {
             name: OPEN_TICKET,
             title: "Open a ticket",
-            description: "Opens a ticket, a piece of work to do, with the next free number and the status `todo`, in `docs/tickets`. Give a `title`, the `scope` it belongs to, a `goal` and at least one condition in `done_when`. Name the decisions it applies in `decisions` and the tickets it comes after in `after`. Each text is one line once the spaces around it are dropped. The title holds at least one ASCII letter or digit, which make the file name. A title is written in double quotes when it starts with a backtick or one of `[ ] { } \" ' & * ! | > % @ #`, starts with `- ` or `? `, holds `: `, ` #` or a comma, or ends with `:`, and such a title cannot also hold `\"` or `\\`. The goal and each condition do not start with `#`, which would read as a Markdown heading. It writes nothing, and says why, while the knowledge has problems or a scope, decision or ticket named does not exist. Do not write a ticket file yourself.",
+            description: "Opens a ticket, a piece of work to do, with the next free number and the status `todo`, in `docs/tickets`. Give a `title`, the `scope` it belongs to, a `goal` and at least one condition in `done_when`. Name the decisions it applies in `decisions` and the tickets it comes after in `after`. Each text is one line once the spaces around it are dropped. The title holds at least one ASCII letter or digit, which make the file name. A title is written in double quotes when it starts with a backtick or one of `[ ] { } \" ' & * ! | > % @ #`, starts with `- ` or `? `, holds `: `, ` #` or a comma, or ends with `:`, and such a title cannot also hold `\"` or `\\`. The goal and each condition do not start with `#`, which would read as a Markdown heading, nor with a code fence, three backticks or three tildes, and they hold no `<!--`, which would hide what follows. It writes nothing, and says why, while the knowledge has problems or a scope, decision or ticket named does not exist. Do not write a ticket file yourself.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -63,14 +62,14 @@ impl<C: Clock, W: TicketStore> Tool for OpenTicket<'_, C, W> {
                     },
                     GOAL: {
                         "type": "string",
-                        "pattern": ONE_LINE_NOT_A_HEADING,
-                        "description": "What the work should achieve, one line that does not start with `#`."
+                        "allOf": a_line_of_ticket_text(),
+                        "description": "What the work should achieve, one line that does not start with `#` or a code fence and holds no `<!--`."
                     },
                     DONE_WHEN: {
                         "type": "array",
-                        "items": { "type": "string", "pattern": ONE_LINE_NOT_A_HEADING },
+                        "items": { "type": "string", "allOf": a_line_of_ticket_text() },
                         "minItems": 1,
-                        "description": "The conditions that tell the work is done, each one line that does not start with `#`."
+                        "description": "The conditions that tell the work is done, each one line that does not start with `#` or a code fence and holds no `<!--`."
                     },
                     DECISIONS: {
                         "type": "array",
