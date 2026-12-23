@@ -1,4 +1,5 @@
 mod fields;
+mod history;
 mod record;
 mod ticket_text;
 mod ticket_writing;
@@ -13,6 +14,7 @@ use crate::application::{Finding, KnowledgeSource, Location, Reading, SourceUnav
 use crate::domain::{AlreadyKnown, Decision, Gate, Scope, Ticket};
 
 use fields::Fields;
+pub use history::GitHistory;
 use record::Record;
 use tickets_lock::TicketsLock;
 
@@ -158,6 +160,7 @@ fn read_record<R: Record>(
 ) -> Option<(R, Location)> {
     let mut fields = Fields::new(path, document);
     let record = R::read(&mut fields, stem);
+    fields.refuse_repeated_headings();
     let location = fields.location();
     let read_without_problem = fields.finish_reading(findings);
     record

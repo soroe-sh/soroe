@@ -207,6 +207,7 @@ fn decision(id: &str, title: &str, status: Status, scope: &str, replaces: &[&str
         scope: ScopeId::parse(scope).unwrap(),
         origin: Origin::Stated,
         date: Day::parse("2026-12-21").unwrap(),
+        amended: None,
         replaces: replaces
             .iter()
             .map(|target| DecisionId::parse(target).unwrap())

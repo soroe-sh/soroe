@@ -26,7 +26,8 @@ struct Repo {
 
 impl Repo {
     fn valid(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("soroe-{}-{name}", std::process::id()));
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("soroe-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let repo = Self { root };
         repo.write(
@@ -348,6 +349,36 @@ fn refuses_decisions_that_do_not_hold_together() {
         "no accepted decision replaces it",
     );
     expect_finding(
+        "amended-is-not-a-day",
+        |repo| {
+            repo.edit(
+                CENTS,
+                "date: 2026-12-20\n",
+                "date: 2026-12-20\namended: soon\n",
+            )
+        },
+        CENTS,
+        "`soon` is not a date: write YYYY-MM-DD",
+    );
+    expect_finding(
+        "a-day-that-the-calendar-lacks",
+        |repo| repo.edit(CENTS, "date: 2026-12-20\n", "date: 2026-02-30\n"),
+        CENTS,
+        "`2026-02-30` is not a date: write YYYY-MM-DD, a day that exists in the calendar",
+    );
+    expect_finding(
+        "amended-before-written",
+        |repo| {
+            repo.edit(
+                CENTS,
+                "date: 2026-12-20\n",
+                "date: 2026-12-20\namended: 2026-12-19\n",
+            )
+        },
+        CENTS,
+        "it is amended on 2026-12-19, earlier than 2026-12-20, the `date` on which it was written",
+    );
+    expect_finding(
         "replaced-by-a-proposal-only",
         |repo| repo.edit(CURSOR, "status: accepted", "status: proposed"),
         OFFSET,
@@ -453,6 +484,18 @@ fn refuses_gates_that_enforce_nothing() {
         "`yesterday` is not a date",
     );
     expect_finding(
+        "proven-before-an-amendment",
+        |repo| {
+            repo.edit(
+                CENTS,
+                "date: 2026-12-20\n",
+                "date: 2026-12-20\namended: 2026-12-21\n",
+            )
+        },
+        GATE_MONEY,
+        "it enforces D-0001, amended on 2026-12-21, but it was last seen failing on 2026-11-12",
+    );
+    expect_finding(
         "gate-id-and-name-differ",
         |repo| repo.edit(GATE_CURSOR, "id: cursor-only", "id: cursor"),
         GATE_CURSOR,
@@ -556,6 +599,44 @@ fn refuses_tickets_that_do_not_hold_together() {
 }
 
 #[test]
+fn a_heading_written_twice_is_refused_on_its_second_line() {
+    let repo = Repo::valid("repeated-heading");
+    repo.edit(
+        CENTS,
+        "## Check\n\nText.\n",
+        "## Check\n\nText.\n\n## Decision\n\nAmounts may be floats.\n",
+    );
+    repo.edit(
+        TICKET_REFUND,
+        "## Done when\n",
+        "## Goal\n\nAnother goal.\n\n## Done when\n",
+    );
+    repo.write(
+        GATE_CURSOR,
+        &format!(
+            "{}\n## Proof\n\nSeen failing.\n\n```\n## Proof\n```\n\n## Proof\n\nNot seen.\n",
+            gate("cursor-only", "[D-0003]", "never")
+        ),
+    );
+    let report = repo.check();
+    let lines: Vec<String> = report.findings.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        lines,
+        [
+            format!(
+                "{CENTS}:22: the heading `## Decision` is already on line 10: soroe reads one section of each title and a reader cannot tell which, so keep one and merge the other into it"
+            ),
+            format!(
+                "{GATE_CURSOR}:17: the heading `## Proof` is already on line 9: soroe reads one section of each title and a reader cannot tell which, so keep one and merge the other into it"
+            ),
+            format!(
+                "{TICKET_REFUND}:14: the heading `## Goal` is already on line 10: soroe reads one section of each title and a reader cannot tell which, so keep one and merge the other into it"
+            ),
+        ]
+    );
+}
+
+#[test]
 fn an_empty_section_is_reported_on_its_heading() {
     let repo = Repo::valid("empty-section-line");
     repo.edit(TICKET_REFUND, "## Goal\n\nText.\n", "## Goal\n\n");
@@ -640,6 +721,37 @@ fn a_path_pattern_with_surrounding_whitespace_is_refused() {
         },
         SCOPE_BILLING,
         "starts or ends with whitespace",
+    );
+}
+
+#[test]
+fn an_amended_decision_keeps_its_day_and_is_reported_on_that_line() {
+    let repo = Repo::valid("amended-day");
+    repo.edit(
+        CENTS,
+        "date: 2026-12-20\n",
+        "date: 2026-12-20\namended: 2026-12-21\n",
+    );
+    repo.edit(GATE_MONEY, "proven: 2026-11-12", "proven: 2026-12-21");
+    let report = repo.check();
+    assert!(report.is_clean(), "{:#?}", report.findings);
+    let cents = report
+        .knowledge
+        .decisions()
+        .find(|decision| decision.id.as_str() == "D-0001")
+        .unwrap();
+    assert_eq!(
+        cents.amended.as_ref().map(ToString::to_string).as_deref(),
+        Some("2026-12-21")
+    );
+    repo.edit(GATE_MONEY, "proven: 2026-12-21", "proven: 2026-12-20");
+    let report = repo.check();
+    let lines: Vec<String> = report.findings.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        lines,
+        [
+            "docs/gates/no-float-money.md:6: it enforces D-0001, amended on 2026-12-21, but it was last seen failing on 2026-12-20: inject a violation of the amended rule, watch the gate fail and record that day in `proven` (D-0005, D-0042)"
+        ]
     );
 }
 

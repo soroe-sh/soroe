@@ -1,3 +1,4 @@
+mod amendments;
 mod check;
 mod commit_trailer;
 mod context;
@@ -9,6 +10,9 @@ mod root_finding;
 mod ticket_writing;
 mod tickets;
 
+pub use amendments::{
+    AmendmentReview, KnowledgeAtRevision, KnowledgeHistory, Revisions, review_amendments,
+};
 pub use check::{
     Finding, KnowledgeSource, Location, Locations, NoAnswer, Reading, Report, SourceUnavailable,
     check,

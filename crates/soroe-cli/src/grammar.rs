@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use clap::builder::TypedValueParser;
 use clap::{Arg, ArgAction, Command as Node};
-use soroe_core::domain::{DecisionId, ScopeId, TextLine, TicketId, TicketStatus};
+use soroe_core::domain::{DecisionId, Revision, ScopeId, TextLine, TicketId, TicketStatus};
 
 pub const NAME: &str = "soroe";
 pub const CHECK: &str = "check";
@@ -11,6 +11,7 @@ pub const GATES: &str = "gates";
 pub const BOARD: &str = "board";
 pub const CONTEXT: &str = "context";
 pub const INTENT: &str = "intent";
+pub const AMENDMENTS: &str = "amendments";
 pub const TICKET: &str = "ticket";
 pub const NEW: &str = "new";
 pub const STATUS: &str = "status";
@@ -24,6 +25,8 @@ pub const GIT: &str = "git";
 
 pub const ROOT: &str = "root";
 pub const PATHS: &str = "paths";
+pub const BASE: &str = "base";
+pub const MAIN: &str = "main";
 pub const TITLE: &str = "title";
 pub const SCOPE: &str = "scope";
 pub const GOAL: &str = "goal";
@@ -94,6 +97,17 @@ record.
 
 Exit codes: 0 when it does, 1 when a section is missing or empty, 2 when standard input
 cannot be read.";
+
+const AMENDMENTS_ABOUT: &str = "Check that every amended decision is dated, named and proven";
+const AMENDMENTS_LONG: &str = "\
+Check that each decision of the main branch whose `## Decision` section the working
+tree changes, from the base revision and from the main branch, is dated in its
+`amended` key, named under `## Decisions amended` in the pull request description, read
+on standard input, and that its gates are proven again; and that no decision of the
+main branch is gone.
+
+Exit codes: 0 when everything holds, 1 when an amendment is not recorded, 2 when git
+cannot read a revision or the command could not run.";
 
 const TICKET_ABOUT: &str = "Write a ticket or change its status";
 const TICKET_LONG: &str = "\
@@ -230,6 +244,7 @@ pub fn command() -> Node {
             .subcommand(rooted(BOARD, BOARD_ABOUT, BOARD_LONG))
             .subcommand(context())
             .subcommand(intent())
+            .subcommand(amendments())
             .subcommand(ticket())
             .subcommand(rooted(MCP, MCP_ABOUT, MCP_LONG))
             .subcommand(ui())
@@ -272,6 +287,31 @@ fn intent() -> Node {
     Node::new(INTENT)
         .about(INTENT_ABOUT)
         .long_about(INTENT_LONG)
+}
+
+fn amendments() -> Node {
+    Node::new(AMENDMENTS)
+        .about(AMENDMENTS_ABOUT)
+        .long_about(AMENDMENTS_LONG)
+        .arg(
+            Arg::new(BASE)
+                .long(BASE)
+                .value_name("REVISION")
+                .required(true)
+                .allow_hyphen_values(true)
+                .value_parser(value(revision))
+                .help("The tip of the branch the pull request targets, or a commit id"),
+        )
+        .arg(
+            Arg::new(MAIN)
+                .long(MAIN)
+                .value_name("REVISION")
+                .required(true)
+                .allow_hyphen_values(true)
+                .value_parser(value(revision))
+                .help("The main branch, such as origin/main"),
+        )
+        .arg(root())
 }
 
 fn ticket() -> Node {
@@ -492,6 +532,12 @@ fn directory(text: &str) -> Result<PathBuf, String> {
     Ok(PathBuf::from(text))
 }
 
+fn revision(text: &str) -> Result<Revision, String> {
+    Revision::parse(text).ok_or_else(|| {
+        format!("a revision that git can read, such as `origin/main` or a commit id, in one word; `{text}` is not one")
+    })
+}
+
 fn port_number(text: &str) -> Result<u16, String> {
     let is_digits = !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
     is_digits
@@ -697,6 +743,7 @@ mod tests {
             &[GATES],
             &[BOARD],
             &[CONTEXT],
+            &[AMENDMENTS],
             &[TICKET, NEW],
             &[TICKET, STATUS],
             &[MCP],

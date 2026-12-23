@@ -1,18 +1,22 @@
 use std::fmt;
 
+use super::DecisionId;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum IntentSection {
     Intent,
     DecisionsApplied,
+    DecisionsAmended,
     OptionsDiscarded,
     ChoicesMadeAlone,
     Gates,
 }
 
 impl IntentSection {
-    pub const IN_ORDER: [Self; 5] = [
+    pub const IN_ORDER: [Self; 6] = [
         Self::Intent,
         Self::DecisionsApplied,
+        Self::DecisionsAmended,
         Self::OptionsDiscarded,
         Self::ChoicesMadeAlone,
         Self::Gates,
@@ -22,6 +26,7 @@ impl IntentSection {
         match self {
             Self::Intent => "Intent",
             Self::DecisionsApplied => "Decisions applied",
+            Self::DecisionsAmended => "Decisions amended",
             Self::OptionsDiscarded => "Options discarded",
             Self::ChoicesMadeAlone => "Choices made alone",
             Self::Gates => "Gates",
@@ -85,12 +90,19 @@ impl Description {
             .collect()
     }
 
-    fn shortfall_of(&self, section: IntentSection) -> Option<Shortfall> {
-        let written = self
-            .sections
+    pub fn names_as_amended(&self, decision: &DecisionId) -> bool {
+        self.written(IntentSection::DecisionsAmended)
+            .is_some_and(|written| DecisionId::all_named_in(&written.content).contains(decision))
+    }
+
+    fn written(&self, section: IntentSection) -> Option<&WrittenSection> {
+        self.sections
             .iter()
-            .find(|written| written.title == section.title());
-        match written {
+            .find(|written| written.title == section.title())
+    }
+
+    fn shortfall_of(&self, section: IntentSection) -> Option<Shortfall> {
+        match self.written(section) {
             None => Some(Shortfall::Missing(section)),
             Some(written) if !written.says_something() => Some(Shortfall::Empty(section)),
             Some(_) => None,
@@ -117,13 +129,14 @@ mod tests {
     }
 
     #[test]
-    fn the_five_sections_come_in_the_order_of_the_template() {
+    fn the_six_sections_come_in_the_order_of_the_template() {
         let titles: Vec<&str> = IntentSection::IN_ORDER.map(IntentSection::title).to_vec();
         assert_eq!(
             titles,
             [
                 "Intent",
                 "Decisions applied",
+                "Decisions amended",
                 "Options discarded",
                 "Choices made alone",
                 "Gates"
@@ -132,7 +145,7 @@ mod tests {
     }
 
     #[test]
-    fn a_description_with_the_five_sections_filled_has_no_shortfall() {
+    fn a_description_with_the_six_sections_filled_has_no_shortfall() {
         assert!(Description::new(complete()).shortfalls().is_empty());
     }
 
@@ -144,7 +157,7 @@ mod tests {
     }
 
     #[test]
-    fn a_description_with_no_section_lacks_all_five_in_order() {
+    fn a_description_with_no_section_lacks_all_six_in_order() {
         assert_eq!(
             Description::default().shortfalls(),
             IntentSection::IN_ORDER.map(Shortfall::Missing)
@@ -180,6 +193,7 @@ mod tests {
             [
                 Shortfall::Empty(IntentSection::Intent),
                 Shortfall::Missing(IntentSection::DecisionsApplied),
+                Shortfall::Missing(IntentSection::DecisionsAmended),
                 Shortfall::Missing(IntentSection::OptionsDiscarded),
                 Shortfall::Missing(IntentSection::ChoicesMadeAlone),
                 Shortfall::Empty(IntentSection::Gates),
@@ -205,6 +219,20 @@ mod tests {
             Description::new(sections).shortfalls(),
             [Shortfall::Empty(IntentSection::Intent)]
         );
+    }
+
+    #[test]
+    fn a_decision_is_named_as_amended_only_under_its_own_heading() {
+        let id = |text| DecisionId::parse(text).unwrap();
+        let description = Description::new(vec![
+            WrittenSection::new("Decisions applied", "D-0001"),
+            WrittenSection::new("Decisions amended", "D-0042, to date the change."),
+            WrittenSection::new("Decisions amended", "D-0007"),
+        ]);
+        assert!(description.names_as_amended(&id("D-0042")));
+        assert!(!description.names_as_amended(&id("D-0001")));
+        assert!(!description.names_as_amended(&id("D-0007")));
+        assert!(!Description::default().names_as_amended(&id("D-0042")));
     }
 
     #[test]

@@ -75,8 +75,13 @@ fn decision_as_text(decision: &Decision) -> String {
     } else {
         "not in force: it binds nobody"
     };
+    let amended = decision
+        .amended
+        .as_ref()
+        .map(|day| format!(" Amended: {day}."))
+        .unwrap_or_default();
     let mut text = format!(
-        "{}: {}\nStatus: {} ({force}). Scope: {}. Origin: {}. Date: {}.\n",
+        "{}: {}\nStatus: {} ({force}). Scope: {}. Origin: {}. Date: {}.{amended}\n",
         decision.id,
         decision.title,
         decision.status,
@@ -107,6 +112,7 @@ fn decision_as_json(decision: &Decision) -> Value {
         "scope": decision.scope.as_str(),
         "origin": decision.origin.to_string(),
         "date": decision.date.to_string(),
+        "amended": decision.amended.as_ref().map(ToString::to_string),
         "replaces": decision.replaces.iter().map(|id| id.as_str()).collect::<Vec<&str>>(),
         "decision": decision.text.decision,
         "why": decision.text.why,
@@ -151,6 +157,25 @@ None yet.
         assert_eq!(structured["replaces"], json!(["D-0002"]));
         assert_eq!(structured["inForce"], json!(true));
         assert_eq!(structured["why"], "It keeps the rules in one place.");
+        assert_eq!(structured["amended"], Value::Null);
+    }
+
+    #[test]
+    fn gives_the_day_of_an_amendment_beside_the_date() {
+        let InMemory::Holding(reading) = InMemory::sound() else {
+            unreachable!()
+        };
+        let mut decision = reading
+            .knowledge
+            .decision(&DecisionId::parse("D-0003").unwrap())
+            .cloned()
+            .unwrap();
+        decision.amended = soroe_core::domain::Day::parse("2026-12-22");
+        assert!(
+            decision_as_text(&decision)
+                .contains("Origin: stated. Date: 2026-12-21. Amended: 2026-12-22.\n")
+        );
+        assert_eq!(decision_as_json(&decision)["amended"], "2026-12-22");
     }
 
     #[test]

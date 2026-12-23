@@ -1,3 +1,4 @@
+mod amendment;
 mod at_least_one;
 mod commit_trailer;
 mod context;
@@ -17,6 +18,10 @@ mod text_line;
 mod ticket;
 mod ticket_writing;
 
+pub use amendment::{
+    Amendment, AmendmentRefusal, Change, ProofKeptFrom, ProofNotRenewed, RecordedDecision,
+    RecordedDecisions, RecordedGate, RecordedGates, RecordedKnowledge, Revision, removal_message,
+};
 pub use at_least_one::AtLeastOne;
 pub use commit_trailer::{
     GitAnswer, HarnessName, LONGEST_HARNESS_NAME, MessageSource, NotAHarnessName,

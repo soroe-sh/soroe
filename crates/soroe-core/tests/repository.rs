@@ -59,7 +59,7 @@ fn template() -> String {
 }
 
 #[test]
-fn the_pull_request_template_has_the_five_sections_of_the_intent_record_in_order() {
+fn the_pull_request_template_has_the_six_sections_of_the_intent_record_in_order() {
     let headings: Vec<String> = template()
         .lines()
         .filter_map(|line| line.strip_prefix("## "))

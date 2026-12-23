@@ -123,14 +123,24 @@ impl From<SourceUnavailable> for NoAnswer {
 }
 
 pub(super) fn sound_knowledge(source: &impl KnowledgeSource) -> Result<Knowledge, NoAnswer> {
-    let report = check(source)?;
+    Ok(sound_knowledge_and_locations(source)?.0)
+}
+
+pub(super) fn sound_knowledge_and_locations(
+    source: &impl KnowledgeSource,
+) -> Result<(Knowledge, Locations), NoAnswer> {
+    let (report, locations) = checked(source)?;
     if !report.is_clean() {
         return Err(NoAnswer::KnowledgeHasProblems(report.findings));
     }
-    Ok(report.knowledge)
+    Ok((report.knowledge, locations))
 }
 
 pub fn check(source: &impl KnowledgeSource) -> Result<Report, SourceUnavailable> {
+    Ok(checked(source)?.0)
+}
+
+fn checked(source: &impl KnowledgeSource) -> Result<(Report, Locations), SourceUnavailable> {
     let Reading {
         knowledge,
         locations,
@@ -142,10 +152,11 @@ pub fn check(source: &impl KnowledgeSource) -> Result<Report, SourceUnavailable>
             .map(|violation| locations.locate(violation)),
     );
     findings.sort();
-    Ok(Report {
+    let report = Report {
         knowledge,
         findings,
-    })
+    };
+    Ok((report, locations))
 }
 
 #[cfg(test)]
@@ -177,6 +188,7 @@ mod tests {
             scope: ScopeId::parse("billing").unwrap(),
             origin: Origin::Stated,
             date: Day::parse("2026-12-20").unwrap(),
+            amended: None,
             replaces: Vec::new(),
             text: DecisionText::default(),
         }

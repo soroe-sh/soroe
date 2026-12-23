@@ -17,3 +17,4 @@ Several parts were written by hand while the workspace took no third-party crate
 
 - For each part, a decision keeps the code written here or names the library that replaces it, with the alternatives compared.
 - It is decided whether the infrastructure moves to a crate of its own so that an adapter can use a library while the domain and the use cases stay on the standard library.
+- The heading forms that the second review of the amended-decisions gate found unread are read, by the library or by the code that stays.
