@@ -1,6 +1,6 @@
 # Roadmap
 
-This file explains. The decisions in [`decisions/`](decisions) rule. The order of the steps is itself a proposed decision: [D-0022](decisions/D-0022-entry-gestures-ship-before-the-core.md).
+This file explains. The decisions in [`decisions/`](decisions) rule. The order of the steps is itself a proposed decision: [D-0022](decisions/D-0022-the-core-mcp-and-a-first-interface-are-built-first.md).
 
 ## The incident log
 
@@ -15,6 +15,8 @@ Every misalignment incident met while soroe is built in this repository is logge
 | People really disagreed | Outside the scope of soroe |
 
 The split confirms the order of the steps or changes it. It comes from one repository with one owner, so it says what goes wrong here, and not yet what goes wrong in a team.
+
+D-0022 lets the core, the MCP server and a first interface be built while the log is kept.
 
 What this repository holds today is not product code yet. It is the skeleton that lets the project follow its own conventions from the first commit ([D-0016](decisions/D-0016-soroe-is-its-own-first-client.md)): the knowledge files, and the command that checks them.
 
