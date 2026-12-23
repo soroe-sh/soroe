@@ -1,12 +1,14 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::domain::Standpoint;
+use crate::domain::{PathRefusal, RepositoryPath, Standpoint};
 
 pub trait RepositoryLayout {
     fn surroundings(&self, directory: &Path) -> Surroundings;
 
     fn holds_knowledge(&self, directory: &Path) -> bool;
+
+    fn segments_below(&self, root: &Path, path: &Path) -> Result<Vec<String>, PathRefusal>;
 
     fn kind_of(&self, path: &Path) -> PathKind;
 }
@@ -66,6 +68,12 @@ pub enum NoRoot {
     RootNotADirectory(PathBuf),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathNotInRepository {
+    pub given: String,
+    pub refusal: PathRefusal,
+}
+
 pub fn find_root(
     layout: &impl RepositoryLayout,
     request: RootRequest,
@@ -105,6 +113,30 @@ pub fn find_root(
             },
         },
     }
+}
+
+pub fn paths_given(
+    layout: &impl RepositoryLayout,
+    root: &FoundRoot,
+    given: &[String],
+) -> Result<Vec<RepositoryPath>, PathNotInRepository> {
+    given
+        .iter()
+        .map(|text| {
+            let path = Path::new(text);
+            let read = if path.is_absolute() {
+                layout
+                    .segments_below(&root.directory, path)
+                    .and_then(|segments| Standpoint::below_the_root(segments).path_to("."))
+            } else {
+                root.standpoint.path_to(text)
+            };
+            read.map_err(|refusal| PathNotInRepository {
+                given: text.clone(),
+                refusal,
+            })
+        })
+        .collect()
 }
 
 impl fmt::Display for NoRoot {
@@ -184,6 +216,16 @@ impl fmt::Display for NoRoot {
     }
 }
 
+impl fmt::Display for PathNotInRepository {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "`{}` is not a path in the repository: {}",
+            self.given, self.refusal
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -225,6 +267,16 @@ mod tests {
 
         fn holds_knowledge(&self, directory: &Path) -> bool {
             self.knowledge.iter().any(|known| known == directory)
+        }
+
+        fn segments_below(&self, root: &Path, path: &Path) -> Result<Vec<String>, PathRefusal> {
+            path.strip_prefix(root)
+                .map_err(|_| PathRefusal::OutsideTheRepository)
+                .map(|rest| {
+                    rest.iter()
+                        .map(|segment| segment.to_string_lossy().into_owned())
+                        .collect()
+                })
         }
 
         fn kind_of(&self, path: &Path) -> PathKind {
@@ -398,6 +450,58 @@ mod tests {
                 .unwrap_err()
                 .to_string(),
             "`--root` names /repo/missing, which does not exist. Name the root of a repository with `--root <dir>`"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_path_is_read_from_the_standpoint_and_an_absolute_one_from_the_root() {
+        let layout = Layout::default();
+        let root = FoundRoot {
+            directory: PathBuf::from("/repo"),
+            standpoint: Standpoint::below_the_root(texts(&["crates", "core"])),
+        };
+        let read = paths_given(
+            &layout,
+            &root,
+            &texts(&["src/lib.rs", "../../docs/README.md", "/repo/AGENTS.md"]),
+        )
+        .unwrap();
+        let read: Vec<&str> = read.iter().map(RepositoryPath::as_str).collect();
+        assert_eq!(
+            read,
+            ["crates/core/src/lib.rs", "docs/README.md", "AGENTS.md"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_outside_the_repository_is_refused() {
+        let layout = Layout::default();
+        let root = FoundRoot {
+            directory: PathBuf::from("/repo"),
+            standpoint: Standpoint::below_the_root(texts(&["crates"])),
+        };
+        for (given, refusal) in [
+            ("../../elsewhere.rs", PathRefusal::LeavesTheRepository),
+            ("/etc/passwd", PathRefusal::OutsideTheRepository),
+            ("/repo/../etc/passwd", PathRefusal::LeavesTheRepository),
+            ("/repo", PathRefusal::NamesNothing),
+        ] {
+            assert_eq!(
+                paths_given(&layout, &root, &texts(&[given])),
+                Err(PathNotInRepository {
+                    given: given.to_string(),
+                    refusal,
+                }),
+                "{given}"
+            );
+        }
+        assert_eq!(
+            paths_given(&layout, &root, &texts(&["../../x"]))
+                .unwrap_err()
+                .to_string(),
+            "`../../x` is not a path in the repository: it leaves the repository through `..`"
         );
     }
 }

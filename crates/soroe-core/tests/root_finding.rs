@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use soroe_core::application::{
     FoundRoot, NoRoot, RepositoryLayout, RootRequest, Surroundings, find_root,
 };
-use soroe_core::domain::Standpoint;
+use soroe_core::domain::{PathRefusal, Standpoint};
 use soroe_core::infrastructure::Checkouts;
 
 struct Scratch {
@@ -210,6 +210,40 @@ fn a_named_directory_is_walked_from_where_it_really_is() {
 }
 
 #[test]
+fn a_path_below_the_root_is_split_into_segments() {
+    let scratch = Scratch::new("below");
+    let root = scratch.make("repo");
+    let layout = scratch.layout();
+    assert_eq!(
+        layout.segments_below(&root, &root.join("docs/README.md")),
+        Ok(segments(&["docs", "README.md"]))
+    );
+    assert_eq!(
+        layout.segments_below(&root, &root.join("a/../../x")),
+        Ok(segments(&["a", "..", "..", "x"]))
+    );
+    assert_eq!(
+        layout.segments_below(&root, &scratch.path("other/x")),
+        Err(PathRefusal::OutsideTheRepository)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_through_a_link_to_the_root_is_below_the_root() {
+    let scratch = Scratch::new("link");
+    let root = scratch.make("repo");
+    scratch.make("repo/docs");
+    std::os::unix::fs::symlink(&root, scratch.path("alias")).unwrap();
+    assert_eq!(
+        scratch
+            .layout()
+            .segments_below(&root, &scratch.path("alias/docs/README.md")),
+        Ok(segments(&["docs", "README.md"]))
+    );
+}
+
+#[test]
 fn knowledge_without_a_git_entry_below_the_top_of_a_checkout_is_remembered() {
     let scratch = Scratch::new("vendored");
     scratch.make("outer/.git");
@@ -291,5 +325,20 @@ fn a_directory_whose_name_is_not_utf8_has_a_standpoint_that_reads_no_relative_pa
             standpoint: Standpoint::NotUtf8,
             nested_knowledge: None,
         }
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_absolute_path_with_a_name_that_is_not_utf8_is_refused_as_such() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let scratch = Scratch::new("not-utf8-absolute");
+    let root = scratch.make("repo");
+    let odd = root.join(OsStr::from_bytes(b"\xff")).join("x.rs");
+    assert_eq!(
+        scratch.layout().segments_below(&root, &odd),
+        Err(PathRefusal::NotUtf8)
     );
 }

@@ -54,6 +54,15 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
         Command::Check(root) => presentation::check(&report_on(root)?),
         Command::Gates(root) => presentation::gates(&report_on(root)?),
         Command::Board(root) => presentation::board(&report_on(root)?),
+        Command::Context { root, paths } => {
+            let found = root_of(root)?;
+            let paths = application::paths_given(&checkouts(), &found, paths.as_slice())
+                .map_err(|refused| SourceUnavailable(refused.to_string()))?;
+            presentation::contexts(application::contexts_of(
+                &KnowledgeFiles::at(&found.directory),
+                &paths,
+            ))?
+        }
         Command::Intent => presentation::intent(&application::check_intent_record(&StandardInput)?),
         Command::NewTicket { root, draft } => {
             let root = absolute(root_directory(root)?);

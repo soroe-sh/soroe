@@ -185,7 +185,8 @@ mod tests {
                 id: ScopeId::parse("cross-cutting").unwrap(),
                 title: "Cross-cutting".to_string(),
                 owners: AtLeastOne::from_vec(vec!["ana".to_string()]).unwrap(),
-                paths: AtLeastOne::from_vec(vec!["**".to_string()]).unwrap(),
+                paths: AtLeastOne::from_vec(vec![crate::domain::PathPattern::parse("**").unwrap()])
+                    .unwrap(),
                 inherits: None,
             })
             .unwrap();
