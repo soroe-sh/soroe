@@ -8,7 +8,7 @@ use soroe_core::domain::TextLine;
 use soroe_core::domain::TicketId;
 use soroe_core::domain::TicketStatus;
 
-use super::writing::{ONE_LINE_NOT_A_HEADING, TICKET_ID, line, malformed, not_written};
+use super::writing::{TICKET_ID, a_line_of_ticket_text, line, malformed, not_written};
 use super::{Arguments, CHANGE_TICKET_STATUS, Effect, Tool, ToolDefinition, ToolResult};
 
 const TICKET: &str = "ticket";
@@ -51,8 +51,8 @@ impl<W: TicketStore> Tool for ChangeTicketStatus<'_, W> {
                     },
                     REASON: {
                         "type": "string",
-                        "pattern": ONE_LINE_NOT_A_HEADING,
-                        "description": "Why the ticket is abandoned, one line that does not start with `#`. Needed with `abandoned`, refused with any other status."
+                        "allOf": a_line_of_ticket_text(),
+                        "description": "Why the ticket is abandoned, one line that does not start with `#` or a code fence and holds no `<!--`. Needed with `abandoned`, refused with any other status."
                     }
                 },
                 "required": [TICKET, STATUS],

@@ -7,6 +7,14 @@ const FENCE_MARKERS: [char; 2] = ['`', '~'];
 const SHORTEST_FENCE: usize = 3;
 const MOST_INDENTATION_BEFORE_A_BLOCK: usize = 3;
 
+pub fn opens_a_fence(line: &str) -> bool {
+    Fence::opened_by(line).is_some()
+}
+
+pub fn holds_a_comment_opening(line: &str) -> bool {
+    line.contains(COMMENT_OPENING)
+}
+
 pub fn sections_of(markdown: &str) -> Vec<WrittenSection> {
     read(markdown).finish()
 }
