@@ -1,10 +1,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
+const PATIENCE: Duration = Duration::from_secs(10);
 const CORE_SCOPE: &str = "---\nid: core\ntitle: Core\nowners: [ana]\npaths: [\"src/core/**\"]\ninherits: cross-cutting\n---\n";
 const CROSS_CUTTING_SCOPE: &str =
     "---\nid: cross-cutting\ntitle: Cross-cutting\nowners: [ana]\npaths: [\"**\"]\n---\n";
@@ -252,6 +257,7 @@ fn outside_any_repository_soroe_says_so_and_reads_nothing() {
         &["context", "a.rs"],
         &["ticket", "status", "T-0001", "done"],
         &["mcp"],
+        &["ui", "--port", "0"],
     ] {
         let refused = lab.soroe(&lab.path("nowhere/deep"), words).could_not_run();
         assert!(
@@ -472,6 +478,45 @@ fn the_mcp_server_reads_the_repository_it_was_started_in() {
     let answer = String::from_utf8(output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(0));
     assert!(answer.contains("T-0001"), "{answer}");
+}
+
+#[test]
+fn the_local_page_reads_the_repository_it_was_started_in() {
+    let lab = Lab::new("ui");
+    let root = lab.repository("repo");
+    let mut child = lab
+        .command(env!("CARGO_BIN_EXE_soroe"), &root.join("src/core"))
+        .args(["ui", "--port", "0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut line = String::new();
+        let _ = BufReader::new(stdout).read_line(&mut line);
+        let _ = sender.send(line);
+    });
+    let line = receiver.recv_timeout(PATIENCE).unwrap();
+    let address = line
+        .trim()
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_string();
+    let mut stream = TcpStream::connect(&address).unwrap();
+    stream.set_read_timeout(Some(PATIENCE)).unwrap();
+    stream
+        .write_all(
+            format!("GET / HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n").as_bytes(),
+        )
+        .unwrap();
+    let mut page = String::new();
+    stream.read_to_string(&mut page).unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains("T-0001"), "{page}");
 }
 
 fn files_under(directory: &Path) -> Vec<(PathBuf, Vec<u8>)> {

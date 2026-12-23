@@ -24,6 +24,10 @@ pub enum Command {
     Gates(NamedRoot),
     Board(NamedRoot),
     Mcp(NamedRoot),
+    Ui {
+        root: NamedRoot,
+        port: u16,
+    },
     Context {
         root: NamedRoot,
         paths: AtLeastOne<String>,
@@ -125,6 +129,7 @@ fn parse_command(words: &[String]) -> Result<Command, Error> {
         Some((GATES, found)) => Ok(Command::Gates(root(found)?)),
         Some((BOARD, found)) => Ok(Command::Board(root(found)?)),
         Some((MCP, found)) => Ok(Command::Mcp(root(found)?)),
+        Some((UI, found)) => ui(found),
         Some((CONTEXT, found)) => context(found),
         Some((INTENT, _)) => Ok(Command::Intent),
         Some((TICKET, found)) => ticket(found),
@@ -137,6 +142,13 @@ fn defect(what: &str) -> Error {
         ErrorKind::InvalidValue,
         format!("this is a defect of soroe, not a mistake of yours: {what}\n"),
     )
+}
+
+fn ui(found: &ArgMatches) -> Result<Command, Error> {
+    Ok(Command::Ui {
+        root: root(found)?,
+        port: optional::<u16>(found, PORT)?.unwrap_or(soroe_ui::DEFAULT_PORT),
+    })
 }
 
 fn context(found: &ArgMatches) -> Result<Command, Error> {
@@ -266,6 +278,38 @@ mod tests {
             Ok(Command::Mcp(Some(PathBuf::from("/repo"))))
         );
         refused_naming(&["mcp", "--stdio"], "--stdio");
+    }
+
+    #[test]
+    fn parses_the_page_command() {
+        assert_eq!(
+            parse(&words(&["ui"])),
+            Ok(Command::Ui {
+                root: None,
+                port: 7313
+            })
+        );
+        assert_eq!(
+            parse(&words(&["ui", "--port", "0", "--root", "/repo"])),
+            Ok(Command::Ui {
+                root: Some(PathBuf::from("/repo")),
+                port: 0
+            })
+        );
+        for port in ["65536", "+80", "http", ""] {
+            refused_naming(
+                &["ui", "--port", port],
+                &format!(
+                    "`{port}` is not a port: write a number from 0 to 65535, where 0 asks the system for a free one"
+                ),
+            );
+        }
+        refused_naming(
+            &["ui", "--port", "-1"],
+            "`-1` is not a port: write a number from 0 to 65535",
+        );
+        refused_naming(&["ui", "--host", "0.0.0.0"], "--host");
+        refused_naming(&["ui", "--port", "1", "--port", "2"], "--port");
     }
 
     #[test]

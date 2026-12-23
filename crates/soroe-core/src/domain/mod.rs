@@ -26,7 +26,7 @@ pub use path_pattern::{PathPattern, PatternRefusal};
 pub use repository_path::{PathRefusal, RepositoryPath, Standpoint};
 pub use scope::Scope;
 pub use text_line::{NotOneLine, TextLine};
-pub use ticket::{Ticket, TicketStatus, UnknownStatus};
+pub use ticket::{Ticket, TicketStatus, TicketText, UnknownStatus};
 pub use ticket_writing::{
     NewTicket, StatusChange, StatusEdit, StatusUpdate, TicketDraft, TicketRefusal,
 };

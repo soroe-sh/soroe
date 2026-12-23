@@ -15,6 +15,7 @@ pub const TICKET: &str = "ticket";
 pub const NEW: &str = "new";
 pub const STATUS: &str = "status";
 pub const MCP: &str = "mcp";
+pub const UI: &str = "ui";
 
 pub const ROOT: &str = "root";
 pub const PATHS: &str = "paths";
@@ -27,6 +28,7 @@ pub const AFTER: &str = "after";
 pub const TICKET_ID: &str = "ticket-id";
 pub const NEW_STATUS: &str = "new-status";
 pub const REASON: &str = "reason";
+pub const PORT: &str = "port";
 
 const ID_SEPARATOR: char = ',';
 const SPACE: char = ' ';
@@ -116,6 +118,20 @@ output, until standard input ends. A harness starts it as a child process.
 
 Exit codes: 0 when standard input ends, 2 when it cannot write its answers.";
 
+const UI_ABOUT: &str = "Serve a read-only page that shows the knowledge";
+fn ui_long() -> String {
+    format!(
+        "\
+Serve a read-only page that shows the knowledge, on 127.0.0.1 only, until it is
+stopped. It prints its address. The port defaults to {}, and 0 asks the system for a
+free one.
+
+Exit codes: it runs until it is stopped, and exits with 2 when it cannot listen on its
+port.",
+        soroe_ui::DEFAULT_PORT
+    )
+}
+
 pub fn command() -> Node {
     choosing(
         Node::new(NAME)
@@ -130,7 +146,8 @@ pub fn command() -> Node {
             .subcommand(context())
             .subcommand(intent())
             .subcommand(ticket())
-            .subcommand(rooted(MCP, MCP_ABOUT, MCP_LONG)),
+            .subcommand(rooted(MCP, MCP_ABOUT, MCP_LONG))
+            .subcommand(ui()),
     )
 }
 
@@ -274,6 +291,24 @@ fn ticket_status() -> Node {
         .arg(root())
 }
 
+fn ui() -> Node {
+    Node::new(UI)
+        .about(UI_ABOUT)
+        .long_about(ui_long())
+        .arg(
+            Arg::new(PORT)
+                .long(PORT)
+                .value_name("NUMBER")
+                .allow_hyphen_values(true)
+                .value_parser(value(port_number))
+                .help(format!(
+                    "The port to listen on, from 0 to 65535. Defaults to {}, and 0 asks the system for a free one",
+                    soroe_ui::DEFAULT_PORT
+                )),
+        )
+        .arg(root())
+}
+
 #[derive(Clone)]
 struct Value<T>(fn(&str) -> Result<T, String>);
 
@@ -323,6 +358,16 @@ fn choosing(node: Node) -> Node {
 
 fn directory(text: &str) -> Result<PathBuf, String> {
     Ok(PathBuf::from(text))
+}
+
+fn port_number(text: &str) -> Result<u16, String> {
+    let is_digits = !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+    is_digits
+        .then(|| text.parse::<u16>().ok())
+        .flatten()
+        .ok_or_else(|| {
+            format!("`{text}` is not a port: write a number from 0 to 65535, where 0 asks the system for a free one")
+        })
 }
 
 fn text_line(text: &str) -> Result<TextLine, String> {
@@ -521,6 +566,7 @@ mod tests {
             &[TICKET, NEW],
             &[TICKET, STATUS],
             &[MCP],
+            &[UI],
         ] {
             let node = find(path);
             assert!(node.is_some_and(takes_a_root), "{path:?}");
