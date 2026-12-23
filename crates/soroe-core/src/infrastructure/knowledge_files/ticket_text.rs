@@ -1,5 +1,6 @@
 use crate::domain::{NewTicket, StatusEdit, TextLine};
 use crate::infrastructure::frontmatter::{written_list, written_value};
+use crate::infrastructure::markdown_sections::{holds_a_comment_opening, opens_a_fence};
 
 const FENCE: &str = "---";
 const STATUS_KEY_PREFIX: &str = "status: ";
@@ -48,6 +49,16 @@ pub(super) fn body_text(what: &str, text: &TextLine) -> Result<(), String> {
     if text.as_str().starts_with(HEADING_MARKER) {
         return Err(format!(
             "{what} `{text}` starts with `#`, so the ticket file would read it as a Markdown heading: start it with something else"
+        ));
+    }
+    if opens_a_fence(text.as_str()) {
+        return Err(format!(
+            "{what} `{text}` starts with a code fence, so the ticket file would read what follows it as code: start it with something else"
+        ));
+    }
+    if holds_a_comment_opening(text.as_str()) {
+        return Err(format!(
+            "{what} `{text}` holds `<!--`, which opens a comment in the ticket file and hides what follows: write it another way"
         ));
     }
     Ok(())
@@ -349,6 +360,92 @@ mod tests {
                 .unwrap_err()
                 .starts_with("the reason `## Notes` starts with `#`")
         );
+    }
+
+    #[test]
+    fn text_that_would_open_a_code_fence_is_refused() {
+        for fence in ["```rust", "```", "~~~", "~~~~ text"] {
+            let mut fenced_goal = new_ticket("Write tickets");
+            fenced_goal.goal = line(fence);
+            assert!(
+                text_of(&fenced_goal)
+                    .unwrap_err()
+                    .starts_with(&format!("the goal `{fence}` starts with a code fence")),
+                "{fence}"
+            );
+        }
+        assert!(
+            body_text("the condition", &line("```"))
+                .unwrap_err()
+                .starts_with("the condition ````` starts with a code fence")
+        );
+        assert!(
+            body_text("the reason", &line("~~~"))
+                .unwrap_err()
+                .starts_with("the reason `~~~` starts with a code fence")
+        );
+    }
+
+    #[test]
+    fn code_written_inside_a_line_is_not_a_fence() {
+        for text in [
+            "`soroe check` passes.",
+            "```soroe check``` passes.",
+            "Run ``` to see.",
+            "~~ struck ~~",
+        ] {
+            let mut ticket = new_ticket("Write tickets");
+            ticket.goal = line(text);
+            assert!(text_of(&ticket).is_ok(), "{text}");
+        }
+    }
+
+    #[test]
+    fn text_that_holds_a_comment_opening_is_refused() {
+        for comment in [
+            "<!-- hidden",
+            "<!-- hidden -->",
+            "Shown <!-- hidden --> shown",
+            "Shown <!--",
+        ] {
+            let mut commented_goal = new_ticket("Write tickets");
+            commented_goal.goal = line(comment);
+            assert!(
+                text_of(&commented_goal)
+                    .unwrap_err()
+                    .starts_with(&format!("the goal `{comment}` holds `<!--`")),
+                "{comment}"
+            );
+        }
+        assert!(
+            body_text("the reason", &line("<!-- why"))
+                .unwrap_err()
+                .starts_with("the reason `<!-- why` holds `<!--`")
+        );
+    }
+
+    #[test]
+    fn a_goal_that_is_written_reads_back_as_it_was_given() {
+        for goal in [
+            "`soroe check` passes.",
+            "```soroe check``` passes.",
+            "Compare a < b and b -> c.",
+            "Close issue #12.",
+        ] {
+            let mut ticket = new_ticket("Write tickets");
+            ticket.goal = line(goal);
+            let written = text_of(&ticket).unwrap();
+            let sections = crate::infrastructure::markdown_sections::sections_of(&written);
+            let read: Vec<(&str, &str)> = sections
+                .iter()
+                .map(|section| (section.title.as_str(), section.content.trim()))
+                .collect();
+            assert_eq!(
+                read,
+                [("Goal", goal), ("Done when", "- One.\n- Two.")],
+                "{goal}"
+            );
+        }
     }
 
     #[test]
