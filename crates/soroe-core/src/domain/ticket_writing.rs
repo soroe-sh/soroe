@@ -175,7 +175,7 @@ fn first_of_each<T: PartialEq>(items: Vec<T>) -> Vec<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{Decision, Origin, Scope, Status};
+    use crate::domain::{Decision, DecisionText, Origin, Scope, Status};
 
     fn line(text: &str) -> TextLine {
         TextLine::parse(text).unwrap()
@@ -283,6 +283,7 @@ mod tests {
                     origin: Origin::Stated,
                     date: Day::parse("2026-12-20").unwrap(),
                     replaces: Vec::new(),
+                    text: DecisionText::default(),
                 })
                 .unwrap();
         }

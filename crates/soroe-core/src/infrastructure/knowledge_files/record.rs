@@ -1,11 +1,15 @@
 use super::FIRST_LINE;
 use super::fields::Fields;
 use crate::domain::{
-    AlreadyKnown, AtLeastOne, Decision, DecisionId, Gate, GateId, Knowledge, Origin, PathPattern,
-    Proof, Reference, Scope, ScopeId, Status, TextLine, Ticket, TicketId, TicketStatus,
+    AlreadyKnown, AtLeastOne, Decision, DecisionId, DecisionText, Gate, GateId, Knowledge, Origin,
+    PathPattern, Proof, Reference, Scope, ScopeId, Status, TextLine, Ticket, TicketId,
+    TicketStatus,
 };
 
-const DECISION_SECTIONS: [&str; 3] = ["## Decision", "## Why", "## Check"];
+const DECISION: &str = "## Decision";
+const WHY: &str = "## Why";
+const CHECK: &str = "## Check";
+const DECISION_SECTIONS: [&str; 3] = [DECISION, WHY, CHECK];
 const TICKET_SECTIONS: [&str; 2] = ["## Goal", "## Done when"];
 const WHY_ABANDONED: &str = "## Why abandoned";
 const ABANDONED_TICKET_SECTIONS: [&str; 1] = [WHY_ABANDONED];
@@ -110,6 +114,11 @@ impl Record for Decision {
             .map(|target| fields.decision_id("replaces", target))
             .collect::<Option<Vec<DecisionId>>>();
         fields.require_sections(&DECISION_SECTIONS);
+        let text = DecisionText {
+            decision: fields.text_under(DECISION),
+            why: fields.text_under(WHY),
+            check: fields.text_under(CHECK),
+        };
         id?;
         Some(Self {
             id: announced?,
@@ -119,6 +128,7 @@ impl Record for Decision {
             origin: origin?,
             date: date?,
             replaces: replaces?,
+            text,
         })
     }
 

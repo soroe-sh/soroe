@@ -23,6 +23,7 @@ pub enum Command {
     Check(NamedRoot),
     Gates(NamedRoot),
     Board(NamedRoot),
+    Mcp(NamedRoot),
     Context {
         root: NamedRoot,
         paths: AtLeastOne<String>,
@@ -123,6 +124,7 @@ fn parse_command(words: &[String]) -> Result<Command, Error> {
         Some((CHECK, found)) => Ok(Command::Check(root(found)?)),
         Some((GATES, found)) => Ok(Command::Gates(root(found)?)),
         Some((BOARD, found)) => Ok(Command::Board(root(found)?)),
+        Some((MCP, found)) => Ok(Command::Mcp(root(found)?)),
         Some((CONTEXT, found)) => context(found),
         Some((INTENT, _)) => Ok(Command::Intent),
         Some((TICKET, found)) => ticket(found),
@@ -259,6 +261,11 @@ mod tests {
         );
         assert_eq!(parse(&words(&["board"])), Ok(Command::Board(None)));
         assert_eq!(parse(&words(&["intent"])), Ok(Command::Intent));
+        assert_eq!(
+            parse(&words(&["mcp", "--root", "/repo"])),
+            Ok(Command::Mcp(Some(PathBuf::from("/repo"))))
+        );
+        refused_naming(&["mcp", "--stdio"], "--stdio");
     }
 
     #[test]

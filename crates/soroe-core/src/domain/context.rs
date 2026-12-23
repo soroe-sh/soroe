@@ -66,7 +66,7 @@ impl Knowledge {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{AtLeastOne, Day, DecisionId, Origin, PathPattern, Status};
+    use crate::domain::{AtLeastOne, Day, DecisionId, DecisionText, Origin, PathPattern, Status};
 
     fn scope(id: &str, paths: &[&str], inherits: Option<&str>) -> Scope {
         let paths = paths
@@ -91,6 +91,7 @@ mod tests {
             origin: Origin::Stated,
             date: Day::parse("2026-12-21").unwrap(),
             replaces: Vec::new(),
+            text: DecisionText::default(),
         }
     }
 

@@ -19,4 +19,4 @@ The integrity rules apply the same way everywhere only if they live in one place
 
 ## Check
 
-None yet. Candidate: an architecture test on the dependencies between crates.
+The gate `layering` refuses a file of `crates/soroe-mcp/src` that names the infrastructure of `soroe-core`, and a file of `crates/soroe-cli/src` other than `main.rs` that does. A surface can still read knowledge by its own means without naming the core, for instance with `std::fs` in `soroe-cli`: only review catches that.

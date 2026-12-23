@@ -3,13 +3,20 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use soroe_core::application::{
-    Created, Finding, NoContext, Report, SourceUnavailable, StatusRecorded, TicketNotWritten,
+    Created, Finding, NoAnswer, Report, SourceUnavailable, StatusRecorded, TicketNotWritten,
 };
 use soroe_core::domain::{Context, Shortfall, Ticket, TicketStatus};
 
 pub struct Outcome {
     pub text: String,
     pub ok: bool,
+}
+
+pub fn served() -> Outcome {
+    Outcome {
+        text: String::new(),
+        ok: true,
+    }
 }
 
 pub fn check(report: &Report) -> Outcome {
@@ -136,7 +143,7 @@ fn column(status: TicketStatus, tickets: &[&Ticket]) -> String {
     text
 }
 
-pub fn contexts(answer: Result<Vec<Context>, NoContext>) -> Result<Outcome, SourceUnavailable> {
+pub fn contexts(answer: Result<Vec<Context>, NoAnswer>) -> Result<Outcome, SourceUnavailable> {
     match answer {
         Ok(contexts) => {
             let blocks: Vec<String> = contexts.iter().map(context).collect();
@@ -145,8 +152,8 @@ pub fn contexts(answer: Result<Vec<Context>, NoContext>) -> Result<Outcome, Sour
                 ok: true,
             })
         }
-        Err(NoContext::KnowledgeHasProblems(findings)) => Ok(problems_in(&findings)),
-        Err(NoContext::Unavailable(error)) => Err(error),
+        Err(NoAnswer::KnowledgeHasProblems(findings)) => Ok(problems_in(&findings)),
+        Err(NoAnswer::Unavailable(error)) => Err(error),
     }
 }
 
@@ -287,8 +294,8 @@ fn table(header: &[String; 3], rows: &[[String; 3]]) -> String {
 mod tests {
     use super::*;
     use soroe_core::domain::{
-        AtLeastOne, ContextScope, Day, Decision, DecisionId, IntentSection, Origin, PathPattern,
-        RepositoryPath, Scope, ScopeId, Status, TicketId,
+        AtLeastOne, ContextScope, Day, Decision, DecisionId, DecisionText, IntentSection, Origin,
+        PathPattern, RepositoryPath, Scope, ScopeId, Status, TicketId,
     };
 
     fn ticket(id: &str, title: &str) -> Ticket {
@@ -346,6 +353,7 @@ mod tests {
             origin: Origin::Inferred,
             date: Day::parse("2026-12-21").unwrap(),
             replaces: Vec::new(),
+            text: DecisionText::default(),
         };
         let answer = Context {
             path: RepositoryPath::parse("billing/refund.rs").unwrap(),
