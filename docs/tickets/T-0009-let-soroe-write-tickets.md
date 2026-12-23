@@ -1,7 +1,7 @@
 ---
 id: T-0009
 title: Let soroe write tickets
-status: todo
+status: done
 scope: cross-cutting
 date: 2026-12-21
 decisions: [D-0009, D-0012]

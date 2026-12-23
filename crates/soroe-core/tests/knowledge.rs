@@ -499,6 +499,49 @@ fn refuses_tickets_that_do_not_hold_together() {
         "the body has no `## Goal` section",
     );
     expect_finding(
+        "ticket-with-empty-goal",
+        |repo| repo.edit(TICKET_REFUND, "## Goal\n\nText.\n", "## Goal\n\n"),
+        TICKET_REFUND,
+        "the `## Goal` section is empty",
+    );
+    expect_finding(
+        "ticket-with-a-goal-that-reads-as-a-heading",
+        |repo| {
+            repo.edit(
+                TICKET_REFUND,
+                "## Goal\n\nText.\n",
+                "## Goal\n\n## Done when\n",
+            )
+        },
+        TICKET_REFUND,
+        "the `## Goal` section is empty",
+    );
+    expect_finding(
+        "ticket-with-empty-done-when",
+        |repo| {
+            repo.edit(
+                TICKET_REFUND,
+                "## Done when\n\nText.\n",
+                "## Done when\n\n  \n",
+            )
+        },
+        TICKET_REFUND,
+        "the `## Done when` section is empty",
+    );
+    expect_finding(
+        "ticket-abandoned-with-an-empty-reason",
+        |repo| {
+            repo.edit(TICKET_EXPORT, "status: todo", "status: abandoned");
+            repo.edit(
+                TICKET_EXPORT,
+                "## Done when\n\nText.\n",
+                "## Done when\n\nText.\n\n## Why abandoned\n\n## Notes\n\nKept.\n",
+            );
+        },
+        TICKET_EXPORT,
+        "the `## Why abandoned` section is empty",
+    );
+    expect_finding(
         "ticket-abandoned-without-reason",
         |repo| repo.edit(TICKET_EXPORT, "status: todo", "status: abandoned"),
         TICKET_EXPORT,
@@ -510,6 +553,20 @@ fn refuses_tickets_that_do_not_hold_together() {
         "docs/tickets/refund.md",
         "name a ticket file `T-0000-short-title.md`",
     );
+}
+
+#[test]
+fn an_empty_section_is_reported_on_its_heading() {
+    let repo = Repo::valid("empty-section-line");
+    repo.edit(TICKET_REFUND, "## Goal\n\nText.\n", "## Goal\n\n");
+    let report = repo.check();
+    let lines: Vec<usize> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.path == Path::new(TICKET_REFUND))
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [10], "{:#?}", report.findings);
 }
 
 #[test]

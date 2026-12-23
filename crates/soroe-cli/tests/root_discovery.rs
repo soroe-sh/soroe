@@ -167,7 +167,12 @@ fn every_reading_command_finds_the_root_from_a_subdirectory() {
 fn outside_any_repository_soroe_says_so_and_reads_nothing() {
     let lab = Lab::new("outside");
     fs::create_dir_all(lab.path("nowhere/deep")).unwrap();
-    for words in [&["check"][..], &["board"], &["gates"]] {
+    for words in [
+        &["check"][..],
+        &["board"],
+        &["gates"],
+        &["ticket", "status", "T-0001", "done"],
+    ] {
         let refused = lab.soroe(&lab.path("nowhere/deep"), words).could_not_run();
         assert!(
             refused.contains(
@@ -301,6 +306,54 @@ fn soroe_finds_its_root_without_git_on_the_path() {
     assert!(ran.succeeded().contains("no problem"));
 }
 
+#[test]
+fn tickets_are_written_at_the_root_from_a_subdirectory() {
+    let lab = Lab::new("tickets");
+    let root = lab.repository("repo");
+    let inside = root.join("src/core");
+    let changed = lab
+        .soroe(&inside, &["ticket", "status", "T-0001", "in-progress"])
+        .succeeded();
+    assert_eq!(
+        changed,
+        format!(
+            "soroe ticket: T-0001 is now in-progress in {}\n",
+            root.join("docs/tickets/T-0001-first.md").display()
+        )
+    );
+    assert!(
+        fs::read_to_string(root.join("docs/tickets/T-0001-first.md"))
+            .unwrap()
+            .contains("status: in-progress")
+    );
+    let created = lab
+        .soroe(
+            &inside,
+            &[
+                "ticket",
+                "new",
+                "--title",
+                "Second",
+                "--scope",
+                "core",
+                "--goal",
+                "Do it.",
+                "--done-when",
+                "Done.",
+            ],
+        )
+        .succeeded();
+    assert!(
+        created.contains(&format!(
+            "T-0002 created in {}",
+            root.join("docs/tickets/T-0002-second.md").display()
+        )),
+        "{created}"
+    );
+    assert!(root.join("docs/tickets/T-0002-second.md").is_file());
+    assert!(!inside.join("docs").exists());
+}
+
 fn files_under(directory: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut found = Vec::new();
     let mut waiting = vec![directory.to_path_buf()];
@@ -330,7 +383,25 @@ fn a_folder_with_knowledge_and_no_git_inside_a_repository_is_refused_by_every_co
     let lab = Lab::new("vendored");
     let (outer, inner) = a_vendored_folder(&lab);
     let before = files_under(&outer);
-    let commands: [&[&str]; 3] = [&["check"], &["board"], &["gates"]];
+    let new_ticket = [
+        "ticket",
+        "new",
+        "--title",
+        "Probe",
+        "--scope",
+        "cross-cutting",
+        "--goal",
+        "g",
+        "--done-when",
+        "x",
+    ];
+    let commands: [&[&str]; 5] = [
+        &["check"],
+        &["board"],
+        &["gates"],
+        &new_ticket,
+        &["ticket", "status", "T-0001", "in-progress"],
+    ];
     for directory in [inner.clone(), inner.join("src/deep")] {
         for words in commands {
             let refused = lab.soroe(&directory, words).could_not_run();
@@ -351,6 +422,18 @@ fn a_folder_with_knowledge_and_no_git_inside_a_repository_is_refused_by_every_co
 fn a_vendored_folder_is_read_and_written_when_it_or_the_outer_repository_is_named() {
     let lab = Lab::new("vendored-named");
     let (outer, inner) = a_vendored_folder(&lab);
+    let ticket = [
+        "ticket",
+        "new",
+        "--title",
+        "Probe",
+        "--scope",
+        "cross-cutting",
+        "--goal",
+        "g",
+        "--done-when",
+        "x",
+    ];
     for named in [&inner, &outer] {
         let root = named.to_str().unwrap();
         for words in [&["check"][..], &["board"][..]] {
@@ -358,7 +441,16 @@ fn a_vendored_folder_is_read_and_written_when_it_or_the_outer_repository_is_name
             words.extend(["--root", root]);
             lab.soroe(&inner, &words).succeeded();
         }
+        let mut words = ticket.to_vec();
+        words.extend(["--root", root]);
+        let created = lab.soroe(&inner, &words).succeeded();
+        assert!(
+            created.contains(&format!("{}/docs/tickets/", named.display())),
+            "{created}"
+        );
     }
+    assert_eq!(fs::read_dir(inner.join("docs/tickets")).unwrap().count(), 2);
+    assert_eq!(fs::read_dir(outer.join("docs/tickets")).unwrap().count(), 2);
 }
 
 #[cfg(unix)]

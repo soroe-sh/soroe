@@ -2,15 +2,31 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use clap::builder::TypedValueParser;
-use clap::{Arg, Command as Node};
+use clap::{Arg, ArgAction, Command as Node};
+use soroe_core::domain::{DecisionId, ScopeId, TextLine, TicketId, TicketStatus};
 
 pub const NAME: &str = "soroe";
 pub const CHECK: &str = "check";
 pub const GATES: &str = "gates";
 pub const BOARD: &str = "board";
 pub const INTENT: &str = "intent";
+pub const TICKET: &str = "ticket";
+pub const NEW: &str = "new";
+pub const STATUS: &str = "status";
 
 pub const ROOT: &str = "root";
+pub const TITLE: &str = "title";
+pub const SCOPE: &str = "scope";
+pub const GOAL: &str = "goal";
+pub const DONE_WHEN: &str = "done-when";
+pub const DECISIONS: &str = "decisions";
+pub const AFTER: &str = "after";
+pub const TICKET_ID: &str = "ticket-id";
+pub const NEW_STATUS: &str = "new-status";
+pub const REASON: &str = "reason";
+
+const ID_SEPARATOR: char = ',';
+const SPACE: char = ' ';
 
 const TOP_LEVEL_ABOUT: &str = "soroe keeps a team's decisions aligned with what its agents do.";
 
@@ -21,9 +37,10 @@ nearest one above it that holds an entry named `.git`, which soroe does not chec
 `.git` inside another working tree is refused: name the one you mean with `--root`.
 `--root` names the root of the repository itself, not a directory inside it.
 
-Exit codes: 0 when everything holds, 1 when a problem was found, 2 when the command
-could not run: a usage error, a directory in no repository, an unreadable repository or
-unreadable standard input. Each command says its own exit codes in its `--help`.
+Exit codes: 0 when everything holds, 1 when a problem was found or a rule refused the
+change, 2 when the command could not run: a usage error, a directory in no repository,
+an unreadable or unwritable repository or unreadable standard input. Each command says
+its own exit codes in its `--help`.
 
 Run `soroe help <command>` or `soroe <command> --help` for what a command does.";
 
@@ -57,6 +74,29 @@ record.
 Exit codes: 0 when it does, 1 when a section is missing or empty, 2 when standard input
 cannot be read.";
 
+const TICKET_ABOUT: &str = "Write a ticket or change its status";
+const TICKET_LONG: &str = "\
+Write a ticket or change its status. Do not edit the front matter of a ticket by hand.
+
+Exit codes: see `soroe ticket new --help` and `soroe ticket status --help`.";
+
+const NEW_ABOUT: &str = "Write a new ticket with the next free number";
+const NEW_LONG: &str = "\
+Write a new ticket with the next free number. Each `--done-when` is one condition.
+`<IDS>` are separated by commas, and the option can be repeated. It says which
+repository the ticket was written into.
+
+Exit codes: 0 when the ticket was written, 1 when a rule refused it, such as an unknown
+scope or decision, 2 when the command could not run.";
+
+const STATUS_ABOUT: &str = "Change the status of a ticket";
+const STATUS_LONG: &str = "\
+Change the status of a ticket. `abandoned` needs a `--reason`, which is kept under
+`## Why abandoned`.
+
+Exit codes: 0 when the status was changed, 1 when a rule refused the change, 2 when the
+command could not run.";
+
 pub fn command() -> Node {
     choosing(
         Node::new(NAME)
@@ -68,7 +108,8 @@ pub fn command() -> Node {
             .subcommand(rooted(CHECK, CHECK_ABOUT, CHECK_LONG))
             .subcommand(rooted(GATES, GATES_ABOUT, GATES_LONG))
             .subcommand(rooted(BOARD, BOARD_ABOUT, BOARD_LONG))
-            .subcommand(intent()),
+            .subcommand(intent())
+            .subcommand(ticket()),
     )
 }
 
@@ -93,6 +134,109 @@ fn intent() -> Node {
     Node::new(INTENT)
         .about(INTENT_ABOUT)
         .long_about(INTENT_LONG)
+}
+
+fn ticket() -> Node {
+    choosing(
+        Node::new(TICKET)
+            .about(TICKET_ABOUT)
+            .long_about(TICKET_LONG)
+            .subcommand_required(true)
+            .arg_required_else_help(true)
+            .subcommand(new_ticket())
+            .subcommand(ticket_status()),
+    )
+}
+
+fn new_ticket() -> Node {
+    Node::new(NEW)
+        .about(NEW_ABOUT)
+        .long_about(NEW_LONG)
+        .arg(
+            Arg::new(TITLE)
+                .long(TITLE)
+                .value_name("TEXT")
+                .required(true)
+                .allow_hyphen_values(true)
+                .value_parser(value(text_line))
+                .help("The title of the ticket, on one line"),
+        )
+        .arg(
+            Arg::new(SCOPE)
+                .long(SCOPE)
+                .value_name("SCOPE_ID")
+                .required(true)
+                .allow_hyphen_values(true)
+                .value_parser(value(scope_id))
+                .help("The scope the ticket belongs to"),
+        )
+        .arg(
+            Arg::new(GOAL)
+                .long(GOAL)
+                .value_name("TEXT")
+                .required(true)
+                .allow_hyphen_values(true)
+                .value_parser(value(text_line))
+                .help("The goal of the ticket, on one line"),
+        )
+        .arg(
+            Arg::new(DONE_WHEN)
+                .long(DONE_WHEN)
+                .value_name("TEXT")
+                .required(true)
+                .action(ArgAction::Append)
+                .allow_hyphen_values(true)
+                .value_parser(value(text_line))
+                .help("One condition for the ticket to be done. Repeat it for each condition"),
+        )
+        .arg(
+            Arg::new(DECISIONS)
+                .long(DECISIONS)
+                .value_name("IDS")
+                .action(ArgAction::Append)
+                .allow_hyphen_values(true)
+                .value_parser(value(decision_ids))
+                .help("Decisions the ticket applies, such as D-0009,D-0029. Can be repeated"),
+        )
+        .arg(
+            Arg::new(AFTER)
+                .long(AFTER)
+                .value_name("IDS")
+                .action(ArgAction::Append)
+                .allow_hyphen_values(true)
+                .value_parser(value(ticket_ids))
+                .help("Tickets that come first, such as T-0008,T-0007. Can be repeated"),
+        )
+        .arg(root())
+}
+
+fn ticket_status() -> Node {
+    Node::new(STATUS)
+        .about(STATUS_ABOUT)
+        .long_about(STATUS_LONG)
+        .arg(
+            Arg::new(TICKET_ID)
+                .value_name("TICKET_ID")
+                .required(true)
+                .value_parser(ticket_id)
+                .help("The ticket to change, such as T-0009"),
+        )
+        .arg(
+            Arg::new(NEW_STATUS)
+                .value_name(status_names())
+                .required(true)
+                .value_parser(ticket_status_word)
+                .help(format!("The new status: {}", TicketStatus::choices())),
+        )
+        .arg(
+            Arg::new(REASON)
+                .long(REASON)
+                .value_name("TEXT")
+                .allow_hyphen_values(true)
+                .value_parser(value(text_line))
+                .help("Why the ticket is abandoned, on one line. `abandoned` needs it"),
+        )
+        .arg(root())
 }
 
 #[derive(Clone)]
@@ -146,6 +290,67 @@ fn directory(text: &str) -> Result<PathBuf, String> {
     Ok(PathBuf::from(text))
 }
 
+fn text_line(text: &str) -> Result<TextLine, String> {
+    TextLine::parse(text).ok_or_else(|| "needs one line of text".to_string())
+}
+
+fn scope_id(text: &str) -> Result<ScopeId, String> {
+    ScopeId::parse(text).ok_or_else(|| {
+        format!("`{text}` is not a scope id: use lowercase letters, digits and hyphens")
+    })
+}
+
+fn decision_id(text: &str) -> Result<DecisionId, String> {
+    DecisionId::parse(text).ok_or_else(|| format!("`{text}` is not a decision id: write `D-0000`"))
+}
+
+fn ticket_id(text: &str) -> Result<TicketId, String> {
+    TicketId::parse(text).ok_or_else(|| format!("`{text}` is not a ticket id: write `T-0000`"))
+}
+
+fn status_names() -> String {
+    let names: Vec<String> = TicketStatus::IN_BOARD_ORDER
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    names.join("|")
+}
+
+fn ticket_status_word(text: &str) -> Result<TicketStatus, String> {
+    TicketStatus::parse(text)
+        .ok_or_else(|| format!("unknown status `{text}`: use {}", TicketStatus::choices()))
+}
+
+fn decision_ids(text: &str) -> Result<Vec<DecisionId>, String> {
+    ids(text, decision_id)
+}
+
+fn ticket_ids(text: &str) -> Result<Vec<TicketId>, String> {
+    ids(text, ticket_id)
+}
+
+fn ids<T>(text: &str, parse: fn(&str) -> Result<T, String>) -> Result<Vec<T>, String> {
+    let pieces: Vec<&str> = text.split(ID_SEPARATOR).collect();
+    let last = pieces.len().saturating_sub(1);
+    pieces
+        .iter()
+        .enumerate()
+        .map(|(index, piece)| {
+            let after_a_comma = if index > 0 {
+                piece.trim_start_matches(SPACE)
+            } else {
+                piece
+            };
+            let before_a_comma = if index < last {
+                after_a_comma.trim_end_matches(SPACE)
+            } else {
+                after_a_comma
+            };
+            parse(before_a_comma)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,7 +401,7 @@ mod tests {
                 }
             }
         }
-        assert!(tried > 2, "{tried}");
+        assert!(tried > 40, "{tried}");
     }
 
     #[test]
@@ -276,7 +481,13 @@ mod tests {
         };
         let node = find(&[INTENT]);
         assert!(node.is_some_and(|node| !takes_a_root(node)), "{INTENT}");
-        for path in [&[CHECK][..], &[GATES], &[BOARD]] {
+        for path in [
+            &[CHECK][..],
+            &[GATES],
+            &[BOARD],
+            &[TICKET, NEW],
+            &[TICKET, STATUS],
+        ] {
             let node = find(path);
             assert!(node.is_some_and(takes_a_root), "{path:?}");
         }

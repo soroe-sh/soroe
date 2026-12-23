@@ -5,7 +5,7 @@ This directory holds two kinds of files, and they do not have the same weight.
 | Kind | Where | Weight |
 | --- | --- | --- |
 | Knowledge | [`decisions/`](decisions), [`scopes/`](scopes), [`gates/`](gates) | It rules. soroe reads it and checks it |
-| Tickets | [`tickets/`](tickets) | The work to do. soroe reads them and checks them, and will write them |
+| Tickets | [`tickets/`](tickets) | The work to do. soroe reads them, checks them and writes them |
 | Explanation | The other `.md` files here | It explains. It restates decisions in prose and adds what is not decided yet |
 
 ## Which source rules
@@ -130,7 +130,7 @@ To add a gate:
 
 ### Tickets
 
-A ticket is a piece of work to do. One file per ticket, named `T-0000-short-title.md`. The number is never reused. See [D-0012](decisions/D-0012-knowledge-in-files-journal-on-git-refs.md).
+A ticket is a piece of work to do. One file per ticket, named `T-0000-short-title.md`. Two tickets never share a number. See [D-0012](decisions/D-0012-knowledge-in-files-journal-on-git-refs.md).
 
 | Key | Required | Value |
 | --- | --- | --- |
@@ -142,9 +142,25 @@ A ticket is a piece of work to do. One file per ticket, named `T-0000-short-titl
 | `decisions` | no | List of the decision ids the work relies on or carries out |
 | `after` | no | List of the ticket ids that must be done first |
 
-The body has two sections: `## Goal` and `## Done when`. An abandoned ticket adds `## Why abandoned`, so that the discarded option and its reason are kept.
+The body has two sections: `## Goal` and `## Done when`. An abandoned ticket adds `## Why abandoned`, so that the discarded option and its reason are kept. Each of these sections holds some text: `soroe check` reports one that is missing or empty.
 
 The status changes in the same pull request as the work. `needs-human` means that an agent cannot go further without a person's ruling.
+
+soroe writes tickets, so that an agent never edits their front matter itself. A person can still edit a ticket by hand.
+
+```sh
+cargo run --package soroe-cli -- ticket new --title "Choose a licence" --scope cross-cutting \
+  --goal "Pick the licence of the project." \
+  --done-when "A licence file is at the root." --done-when "The choice is a decision." \
+  --decisions D-0001,D-0014 --after T-0001
+cargo run --package soroe-cli -- ticket status T-0002 abandoned --reason "Settled by T-0007."
+```
+
+- `ticket new` takes the number after the highest ticket number present, so a gap is never filled. The number of a ticket whose file was deleted is taken again when no higher number is present. It writes `docs/tickets/T-0000-short-title.md`, where the short title is the title in lowercase ASCII words joined by hyphens and cut between two words at 50 characters. A first word longer than 50 characters is cut at 50. A letter outside ASCII, such as `é`, separates words like a space does, so `Café résumé` gives `caf-r-sum`. The title is kept whole in the front matter. The ticket starts as `todo`, dated today. Each `--done-when` is one bullet under `## Done when`. A decision or a ticket named twice in `--decisions` or `--after` is written once, where it first appears. Before anything is written, the new ticket is checked with the integrity rules: its scope, its decisions and the tickets it comes after must exist.
+- The goal, each condition and each reason is one line of text. One that starts with `#` is refused, because the file would read it as a Markdown heading and lose the section it belongs to. So is one that starts with a code fence, three backticks or three tildes, or that holds `<!--`: the file would read what follows as code or as a comment, and the sections after it would be lost.
+- Today is the day in UTC, read from the system clock. The standard library has no time zone database, so a ticket written late in the evening west of Greenwich, or early in the morning east of it, carries the UTC date.
+- `ticket status` rewrites the `status` line and nothing else, so every other byte of the file, its line endings included, stays as it was. `abandoned` needs `--reason`, and the reason is added under `## Why abandoned`, at the end of the file when the section does not exist yet. A reason that is already a line of that section is not added again, and when the ticket is already abandoned nothing is written. An abandoned ticket stays abandoned: to take the work up again, open a new ticket ([D-0032](decisions/D-0032-an-abandoned-ticket-stays-abandoned.md), proposed). Setting the status a ticket already has writes nothing.
+- Both commands write only into knowledge that holds together: when `soroe check` would report a problem, they print it and write nothing ([D-0033](decisions/D-0033-soroe-writes-only-into-knowledge-that-holds-together.md), proposed).
 
 ## Checking
 
@@ -153,19 +169,21 @@ cargo run --package soroe-cli -- check   # every problem, as path:line: message
 cargo run --package soroe-cli -- gates   # the gate registry and its proofs
 cargo run --package soroe-cli -- board   # the tickets, by status
 cargo run --package soroe-cli -- intent   # reads a pull request description on standard input
+cargo run --package soroe-cli -- ticket new --title <text> --scope <id> --goal <text> --done-when <text>
+cargo run --package soroe-cli -- ticket status <ticket id> <status> [--reason <text>]
 ```
 
 ### Help and usage errors
 
-The command line is read with `clap` ([D-0044](decisions/D-0044-the-command-line-is-parsed-with-clap.md), proposed). `soroe --help` lists the commands, one line each, and explains how the root is found and what the exit codes mean. Every command and subcommand answers `--help` and `-h` on standard output with exit code 0 and says what it does. Each command says its exit codes in its help. `soroe help <command>` shows what `soroe <command> --help` shows. `soroe` with no argument prints the same as `soroe --help`. `soroe --version` and `-V` print the name and the version. A mistyped command or option is refused with exit code 2 and a suggestion, such as `a similar subcommand exists: 'check'`. A usage error is printed on standard error with exit code 2. It starts with `error:` and, for an unknown subcommand, ends with the usage of the command, which lists the valid subcommands. An unknown option is followed by the usage line, and a value that is refused by a hint to try `--help`, without a usage line. A value that begins with `-` is a value, unless it is the name of one of the options of the command. `--root=<dir>` is read like `--root <dir>`. An argument that is not UTF-8 is refused with exit code 2.
+The command line is read with `clap` ([D-0044](decisions/D-0044-the-command-line-is-parsed-with-clap.md), proposed). `soroe --help` lists the commands, one line each, and explains how the root is found and what the exit codes mean. Every command and subcommand answers `--help` and `-h` on standard output with exit code 0 and says what it does. Each command says its exit codes in its help; `ticket` points to the commands under it. `soroe help <command>` shows what `soroe <command> --help` shows, also for a subcommand such as `soroe help ticket new`. `soroe` with no argument prints the same as `soroe --help`. `soroe --version` and `-V` print the name and the version. A mistyped command or option is refused with exit code 2 and a suggestion, such as `a similar subcommand exists: 'check'`. A usage error is printed on standard error with exit code 2. It starts with `error:` and, for an unknown subcommand, ends with the usage of the command, which lists the valid subcommands, as in `Usage: soroe ticket <new|status>`. A missing argument or an unknown option is followed by the usage line, and a value that is refused, such as an unknown status, by a hint to try `--help`, without a usage line. A command that needs a subcommand and gets none, `ticket`, prints its help on standard error and exits with 2. A value that begins with `-` is a value, unless it is the name of one of the options of the command. `--root=<dir>` is read like `--root <dir>`. An argument that is not UTF-8 is refused with exit code 2.
 
 ### Finding the repository
 
-Every command that reads the repository finds its root from the directory it runs in, so it can run from any subdirectory ([D-0043](decisions/D-0043-the-root-is-the-nearest-working-tree-of-git.md), proposed). The root is the current directory or the nearest directory above it that holds an entry named `.git`, a directory or a file, so a linked worktree and a submodule are roots of their own, and so is a repository nested inside another, even without knowledge. The search stops at a directory where git keeps a repository, such as a bare repository or a `.git` directory, and does not go up into a directory that `GIT_CEILING_DIRECTORIES` names, absolute paths separated as in `PATH`. soroe does not run git for this, so it finds its root also when git is not on the `PATH`. It differs from git in two ways: it does not check that the `.git` it finds is a repository, so an empty `.git` file or a `.git` directory that is no repository stops the walk there, where git fails or goes on to the parent; and it reads neither `GIT_DIR` nor `GIT_WORK_TREE`. A directory that holds `docs/decisions` or `docs/scopes` but no `.git`, inside a working tree whose top is another directory, is refused with exit code 2 by every command that reads: the message names both directories and gives `--root` with each. When no working tree holds the current directory, the command says so, names a directory above that holds `docs/decisions` or `docs/scopes` when there is one, writes nothing and exits with 2. Inside a `.git` directory or a bare repository it does the same, since there is no working tree to read.
+Every command that reads or writes the repository finds its root from the directory it runs in, so it can run from any subdirectory ([D-0043](decisions/D-0043-the-root-is-the-nearest-working-tree-of-git.md), proposed). The root is the current directory or the nearest directory above it that holds an entry named `.git`, a directory or a file, so a linked worktree and a submodule are roots of their own, and so is a repository nested inside another, even without knowledge. The search stops at a directory where git keeps a repository, such as a bare repository or a `.git` directory, and does not go up into a directory that `GIT_CEILING_DIRECTORIES` names, absolute paths separated as in `PATH`. soroe does not run git for this, so it finds its root also when git is not on the `PATH`. It differs from git in two ways: it does not check that the `.git` it finds is a repository, so an empty `.git` file or a `.git` directory that is no repository stops the walk there, where git fails or goes on to the parent; and it reads neither `GIT_DIR` nor `GIT_WORK_TREE`. A directory that holds `docs/decisions` or `docs/scopes` but no `.git`, inside a working tree whose top is another directory, is refused with exit code 2 by every command that reads or writes: the message names both directories and gives `--root` with each, so a change is never sent silently to the outer repository. When no working tree holds the current directory, the command says so, names a directory above that holds `docs/decisions` or `docs/scopes` when there is one, writes nothing and exits with 2. Inside a `.git` directory or a bare repository it does the same, since there is no working tree to read.
 
 `--root <dir>` names the root itself, and every command but `intent` takes it. It is read as given, from any directory, and also when it is in no git repository, so a directory that holds the knowledge files can be read without git. A directory below the top of a working tree that holds neither `docs/decisions` nor `docs/scopes` is refused with exit code 2 and a message that names the root to give instead. A path that does not exist, or that is not a directory, is refused with exit code 2 and a message that says which. `--root` given twice is a usage error.
 
-`check` exits with 0 when the knowledge holds together, 1 when it found problems, and 2 when it could not run, for instance because the repository cannot be read. `gates` and `board` exit with 0 when they list what they read, 1 when the knowledge has problems, which they print instead of the list, and 2 when they could not run. `intent` reads a pull request description on standard input and checks that it carries the five sections of the intent record. It exits with 0 when the record is complete, 1 when a section is missing or empty, and 2 when it could not run: a usage error, or standard input that cannot be read, such as text that is not valid UTF-8. Every command exits with 2 on a usage error.
+`check` exits with 0 when the knowledge holds together, 1 when it found problems, and 2 when it could not run, for instance because the repository cannot be read. `gates` and `board` exit with 0 when they list what they read, 1 when the knowledge has problems, which they print instead of the list, and 2 when they could not run. `intent` reads a pull request description on standard input and checks that it carries the five sections of the intent record. It exits with 0 when the record is complete, 1 when a section is missing or empty, and 2 when it could not run: a usage error, or standard input that cannot be read, such as text that is not valid UTF-8. `ticket new` and `ticket status` print the absolute path of the file they wrote, so a person sees which repository it went to. They exit with 0 when the ticket is written, or already had the status asked for, 1 when a rule refused the change or the knowledge has problems, with nothing written, and 2 when they could not run: a usage error, such as an unknown status, or a repository that cannot be read or written. Every command exits with 2 on a usage error.
 
 ## What is not built yet
 

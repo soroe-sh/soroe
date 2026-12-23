@@ -6,6 +6,8 @@ use crate::application::{Finding, Location};
 use crate::domain::{AtLeastOne, Day, DecisionId, ScopeId, TicketId};
 use crate::infrastructure::frontmatter::{Document, Value};
 
+const LEVEL_TWO_HEADING_PREFIX: &str = "## ";
+
 pub(super) struct Fields<'a> {
     path: &'a Path,
     document: &'a Document,
@@ -169,6 +171,40 @@ impl<'a> Fields<'a> {
                 self.report(line, format!("the body has no `{section}` section"));
             }
         }
+    }
+
+    pub(super) fn require_written_sections(&mut self, sections: &[&str]) {
+        for section in sections {
+            match self.section(section) {
+                None => {
+                    let line = self.document.body_line;
+                    self.report(line, format!("the body has no `{section}` section"));
+                }
+                Some((line, written)) if written.is_empty() => {
+                    self.report(line, format!("the `{section}` section is empty"));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
+    pub(super) fn lines_under(&self, heading: &str) -> Vec<&'a str> {
+        self.section(heading)
+            .map(|(_, written)| written)
+            .unwrap_or_default()
+    }
+
+    fn section(&self, heading: &str) -> Option<(usize, Vec<&'a str>)> {
+        let document: &'a Document = self.document;
+        let mut lines = document.body.lines().enumerate();
+        let (index, _) = lines.find(|(_, line)| *line == heading)?;
+        let written = lines
+            .map(|(_, line)| line)
+            .take_while(|line| !line.starts_with(LEVEL_TWO_HEADING_PREFIX))
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect();
+        Some((document.body_line + index, written))
     }
 
     pub(super) fn finish_reading(mut self, findings: &mut Vec<Finding>) -> bool {

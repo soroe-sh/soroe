@@ -8,7 +8,9 @@ mod intent_record;
 mod knowledge;
 mod repository_path;
 mod scope;
+mod text_line;
 mod ticket;
+mod ticket_writing;
 
 pub use at_least_one::AtLeastOne;
 pub use day::Day;
@@ -19,4 +21,8 @@ pub use intent_record::{Description, IntentSection, Shortfall, WrittenSection};
 pub use knowledge::{AlreadyKnown, Knowledge};
 pub use repository_path::Standpoint;
 pub use scope::Scope;
+pub use text_line::TextLine;
 pub use ticket::{Ticket, TicketStatus};
+pub use ticket_writing::{
+    NewTicket, StatusChange, StatusEdit, StatusUpdate, TicketDraft, TicketRefusal,
+};

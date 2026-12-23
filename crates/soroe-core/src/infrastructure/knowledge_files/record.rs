@@ -2,12 +2,13 @@ use super::FIRST_LINE;
 use super::fields::Fields;
 use crate::domain::{
     AlreadyKnown, AtLeastOne, Decision, DecisionId, Gate, GateId, Knowledge, Origin, Proof,
-    Reference, Scope, ScopeId, Status, Ticket, TicketId, TicketStatus,
+    Reference, Scope, ScopeId, Status, TextLine, Ticket, TicketId, TicketStatus,
 };
 
 const DECISION_SECTIONS: [&str; 3] = ["## Decision", "## Why", "## Check"];
 const TICKET_SECTIONS: [&str; 2] = ["## Goal", "## Done when"];
-const ABANDONED_TICKET_SECTIONS: [&str; 1] = ["## Why abandoned"];
+const WHY_ABANDONED: &str = "## Why abandoned";
+const ABANDONED_TICKET_SECTIONS: [&str; 1] = [WHY_ABANDONED];
 const LENGTH_OF_A_NUMBERED_ID: usize = 6;
 
 pub(super) trait Record: Sized {
@@ -196,7 +197,7 @@ impl Record for Ticket {
             }
         };
         let title = fields.scalar("title");
-        let status = fields.one_of("status", TicketStatus::parse, TicketStatus::CHOICES);
+        let status = fields.one_of("status", TicketStatus::parse, &TicketStatus::choices());
         let scope = fields.scalar("scope").and_then(|text| {
             fields.scope_id("scope", &text, |text| format!("`{text}` is not a scope"))
         });
@@ -215,10 +216,15 @@ impl Record for Ticket {
             .iter()
             .map(|earlier| fields.ticket_id("after", earlier))
             .collect::<Option<Vec<TicketId>>>();
-        fields.require_sections(&TICKET_SECTIONS);
+        fields.require_written_sections(&TICKET_SECTIONS);
         if status == Some(TicketStatus::Abandoned) {
-            fields.require_sections(&ABANDONED_TICKET_SECTIONS);
+            fields.require_written_sections(&ABANDONED_TICKET_SECTIONS);
         }
+        let abandoned_for = fields
+            .lines_under(WHY_ABANDONED)
+            .into_iter()
+            .filter_map(TextLine::parse)
+            .collect();
         id?;
         Some(Self {
             id: announced?,
@@ -228,6 +234,7 @@ impl Record for Ticket {
             date: date?,
             decisions: decisions?,
             after: after?,
+            abandoned_for,
         })
     }
 
