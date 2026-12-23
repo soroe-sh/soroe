@@ -722,6 +722,34 @@ fn text_that_would_read_as_a_heading_is_refused_and_not_written() {
             ],
             "the reason `## Notes` starts with `#`",
         ),
+        (
+            "fenced-goal",
+            &[
+                "ticket",
+                "new",
+                "--title",
+                "Refused",
+                "--scope",
+                "cross-cutting",
+                "--goal",
+                "```rust",
+                "--done-when",
+                "Never.",
+            ],
+            "the goal ````rust` starts with a code fence",
+        ),
+        (
+            "commented-reason",
+            &[
+                "ticket",
+                "status",
+                "T-0005",
+                "abandoned",
+                "--reason",
+                "<!-- why",
+            ],
+            "the reason `<!-- why` holds `<!--`",
+        ),
     ] {
         let scratch = Scratch::new(name);
         let before = scratch.read("docs/tickets/T-0005-fifth.md");
