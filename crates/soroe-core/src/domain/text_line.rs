@@ -1,4 +1,5 @@
 use std::fmt;
+use std::str::FromStr;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextLine(String);
@@ -24,10 +25,10 @@ impl fmt::Display for NotOneLine {
     }
 }
 
-impl TryFrom<&str> for TextLine {
-    type Error = NotOneLine;
+impl FromStr for TextLine {
+    type Err = NotOneLine;
 
-    fn try_from(text: &str) -> Result<Self, NotOneLine> {
+    fn from_str(text: &str) -> Result<Self, NotOneLine> {
         Self::parse(text).ok_or(NotOneLine)
     }
 }
@@ -60,7 +61,7 @@ mod tests {
             "first\rsecond",
         ] {
             assert_eq!(TextLine::parse(text), None, "{text:?}");
-            assert_eq!(TextLine::try_from(text), Err(NotOneLine), "{text:?}");
+            assert_eq!(TextLine::from_str(text), Err(NotOneLine), "{text:?}");
         }
         assert_eq!(NotOneLine.to_string(), "needs one line of text");
     }

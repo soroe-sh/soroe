@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::fmt;
+use std::str::FromStr;
 
 const TEAM_SEPARATOR: char = '/';
 const AT_SIGN: char = '@';
@@ -57,10 +58,10 @@ fn is_a_name(segment: &str) -> bool {
         && characters.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-impl TryFrom<&str> for Owner {
-    type Error = NotAnOwner;
+impl FromStr for Owner {
+    type Err = NotAnOwner;
 
-    fn try_from(text: &str) -> Result<Self, NotAnOwner> {
+    fn from_str(text: &str) -> Result<Self, NotAnOwner> {
         Self::parse(text)
     }
 }
