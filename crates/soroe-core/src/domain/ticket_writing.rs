@@ -3,7 +3,7 @@ use std::fmt;
 use super::integrity::{self, Violation};
 use super::{
     AtLeastOne, Day, DecisionId, Knowledge, Reference, ScopeId, TextLine, Ticket, TicketId,
-    TicketStatus,
+    TicketStatus, TicketText,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +120,14 @@ impl Knowledge {
                 decisions: first_of_each(decisions),
                 after: first_of_each(after),
                 abandoned_for: Vec::new(),
+                text: TicketText {
+                    goal: goal.to_string(),
+                    done_when: done_when
+                        .as_slice()
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect(),
+                },
             })
             .ok_or(TicketRefusal::NoNumberLeft)?;
         let subject = Reference::from(ticket.id.clone());
@@ -191,6 +199,7 @@ mod tests {
             decisions: Vec::new(),
             after: Vec::new(),
             abandoned_for: Vec::new(),
+            text: TicketText::default(),
         }
     }
 
@@ -265,6 +274,8 @@ mod tests {
         assert_eq!(opened.ticket.status, TicketStatus::Todo);
         assert_eq!(opened.ticket.date, today());
         assert_eq!(opened.ticket.title, "Write tickets");
+        assert_eq!(opened.ticket.text.goal, "Let soroe write them.");
+        assert_eq!(opened.ticket.text.done_when, ["It writes them."]);
     }
 
     #[test]
@@ -414,6 +425,7 @@ mod tests {
     fn a_reason_already_kept_by_a_ticket_still_open_is_not_added_again() {
         let kept = Ticket {
             abandoned_for: vec![line("Superseded.")],
+            text: TicketText::default(),
             ..ticket("T-0001", TicketStatus::Todo)
         };
         let knowledge = knowledge_with(&[kept]);

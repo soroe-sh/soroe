@@ -39,8 +39,8 @@ impl Knowledge {
                 .map(|scope| ContextScope {
                     scope: scope.clone(),
                     decisions: self
-                        .decisions()
-                        .filter(|decision| decision.scope == scope.id && decision.is_in_force())
+                        .decisions_in_force_in(&scope.id)
+                        .into_iter()
                         .cloned()
                         .collect(),
                 })

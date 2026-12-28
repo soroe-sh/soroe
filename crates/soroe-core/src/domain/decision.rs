@@ -96,6 +96,18 @@ impl Decision {
     pub fn is_accepted(&self) -> bool {
         self.status == Status::Accepted
     }
+
+    pub fn lists_as_replaced(&self, other: &DecisionId) -> bool {
+        self.id != *other && self.replaces.contains(other)
+    }
+
+    pub fn is_replacing(&self, other: &DecisionId) -> bool {
+        self.is_accepted() && self.lists_as_replaced(other)
+    }
+
+    pub fn is_proposing_to_replace(&self, other: &DecisionId) -> bool {
+        self.status == Status::Proposed && self.lists_as_replaced(other)
+    }
 }
 
 #[cfg(test)]
@@ -108,6 +120,39 @@ mod tests {
         assert!(Status::Accepted.is_in_force());
         assert!(!Status::Replaced.is_in_force());
         assert!(!Status::Rejected.is_in_force());
+    }
+
+    fn listing(status: Status, replaces: &str) -> Decision {
+        Decision {
+            id: DecisionId::parse("D-0002").unwrap(),
+            title: "Later".to_string(),
+            status,
+            scope: ScopeId::parse("billing").unwrap(),
+            origin: Origin::Stated,
+            date: Day::parse("2026-12-21").unwrap(),
+            replaces: vec![DecisionId::parse(replaces).unwrap()],
+            text: DecisionText::default(),
+        }
+    }
+
+    #[test]
+    fn a_decision_replaces_what_it_lists_only_once_accepted() {
+        let earlier = DecisionId::parse("D-0001").unwrap();
+        let accepted = listing(Status::Accepted, "D-0001");
+        assert!(accepted.is_replacing(&earlier));
+        assert!(!accepted.is_proposing_to_replace(&earlier));
+        let proposed = listing(Status::Proposed, "D-0001");
+        assert!(!proposed.is_replacing(&earlier));
+        assert!(proposed.is_proposing_to_replace(&earlier));
+        for status in [Status::Rejected, Status::Replaced] {
+            let listed = listing(status, "D-0001");
+            assert!(!listed.is_replacing(&earlier), "{status}");
+            assert!(!listed.is_proposing_to_replace(&earlier), "{status}");
+        }
+        let other = DecisionId::parse("D-0003").unwrap();
+        assert!(!accepted.is_replacing(&other));
+        let itself = listing(Status::Accepted, "D-0002");
+        assert!(!itself.is_replacing(&itself.id));
     }
 
     #[test]

@@ -30,6 +30,7 @@ pub fn tickets_by_status(
 mod tests {
     use super::*;
     use crate::application::{Reading, SourceUnavailable};
+    use crate::domain::TicketText;
     use crate::domain::{AtLeastOne, Day, PathPattern, Scope, ScopeId, TicketId};
 
     struct InMemory(Reading);
@@ -76,6 +77,7 @@ mod tests {
                     decisions: Vec::new(),
                     after: Vec::new(),
                     abandoned_for: Vec::new(),
+                    text: TicketText::default(),
                 })
                 .unwrap();
         }

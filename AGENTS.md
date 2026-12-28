@@ -53,7 +53,8 @@ The code carries no comments (D-0023): put what a comment would say into a name,
 | `crates/soroe-core/src/application` | The use cases and the ports they need |
 | `crates/soroe-core/src/infrastructure` | The adapters behind the ports, such as the knowledge files |
 | `crates/soroe-mcp` | The MCP server: JSON-RPC framing, the protocol, and the tools. It reaches knowledge through the application only |
-| `crates/soroe-cli` | The `soroe` command: arguments (`clap`, D-0044), presentation, and `main.rs` where the adapters are chosen, also for `soroe mcp` |
+| `crates/soroe-ui` | The local page of `soroe ui`: HTTP, routing and views kept apart. It reaches knowledge through the application only and writes nothing |
+| `crates/soroe-cli` | The `soroe` command: arguments (`clap`, D-0044), presentation, and `main.rs` where the adapters are chosen, also for `soroe mcp` and `soroe ui` |
 | `docs/decisions`, `docs/scopes`, `docs/gates` | The knowledge files that soroe reads. Their format is in `docs/README.md` |
 | `docs/tickets` | The work to do, one file per ticket. `cargo run --package soroe-cli -- board` lists it |
 | `docs/*.md` | Thesis, architecture, roadmap, positioning, glossary, open questions |

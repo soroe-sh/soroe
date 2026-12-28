@@ -94,7 +94,7 @@ fn exits_with_2_on_a_usage_error() {
     );
 }
 
-const EVERY_COMMAND: [&[&str]; 10] = [
+const EVERY_COMMAND: [&[&str]; 11] = [
     &[],
     &["check"],
     &["gates"],
@@ -105,6 +105,7 @@ const EVERY_COMMAND: [&[&str]; 10] = [
     &["ticket", "new"],
     &["ticket", "status"],
     &["mcp"],
+    &["ui"],
 ];
 
 #[test]
@@ -152,7 +153,7 @@ fn the_top_level_help_lists_each_command_and_explains_the_root_and_the_exit_code
     let output = soroe(&["--help"]);
     let text = stdout(&output);
     for name in [
-        "check", "gates", "board", "context", "intent", "ticket", "mcp", "help",
+        "check", "gates", "board", "context", "intent", "ticket", "mcp", "ui", "help",
     ] {
         assert!(
             text.lines().any(|line| line.trim_start().starts_with(name)),
@@ -973,7 +974,10 @@ fn context_exits_with_2_when_the_repository_cannot_be_read() {
 fn an_unknown_subcommand_shows_the_valid_ones_and_exits_with_2() {
     for (line, shown) in [
         (&["ticket", "close"][..], "<new|status>"),
-        (&["deploy"], "<check|gates|board|context|intent|ticket|mcp>"),
+        (
+            &["deploy"],
+            "<check|gates|board|context|intent|ticket|mcp|ui>",
+        ),
     ] {
         let output = soroe(line);
         assert_eq!(output.status.code(), Some(2), "{line:?}");

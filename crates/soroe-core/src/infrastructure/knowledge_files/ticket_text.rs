@@ -202,6 +202,7 @@ fn add_section(lines: &mut Vec<String>, reason: &TextLine, ending: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::TicketText;
     use crate::domain::{AtLeastOne, Day, DecisionId, ScopeId, Ticket, TicketId, TicketStatus};
     use crate::infrastructure::frontmatter;
 
@@ -225,6 +226,7 @@ mod tests {
                 ],
                 after: Vec::new(),
                 abandoned_for: Vec::new(),
+                text: TicketText::default(),
             },
             goal: line("Let soroe write tickets."),
             done_when: AtLeastOne::from_vec(vec![line("One."), line("Two.")]).unwrap(),

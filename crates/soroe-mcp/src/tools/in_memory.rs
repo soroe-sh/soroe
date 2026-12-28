@@ -26,6 +26,7 @@ use soroe_core::domain::StatusEdit;
 use soroe_core::domain::Ticket;
 use soroe_core::domain::TicketId;
 use soroe_core::domain::TicketStatus;
+use soroe_core::domain::TicketText;
 
 pub enum InMemory {
     Holding(Reading),
@@ -228,5 +229,6 @@ fn ticket(id: &str, title: &str, status: TicketStatus) -> Ticket {
         decisions: vec![DecisionId::parse("D-0003").unwrap()],
         after: Vec::new(),
         abandoned_for: Vec::new(),
+        text: TicketText::default(),
     }
 }
