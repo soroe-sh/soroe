@@ -1,5 +1,6 @@
 use std::ffi::OsStr;
 use std::path::PathBuf;
+use std::str::FromStr;
 
 use clap::builder::TypedValueParser;
 use clap::{Arg, ArgAction, Command as Node};
@@ -651,19 +652,19 @@ fn forge(text: &str) -> Result<Forge, String> {
 }
 
 fn text_line(text: &str) -> Result<TextLine, String> {
-    TextLine::try_from(text).map_err(|refusal| refusal.to_string())
+    TextLine::from_str(text).map_err(|refusal| refusal.to_string())
 }
 
 fn scope_id(text: &str) -> Result<ScopeId, String> {
-    ScopeId::try_from(text).map_err(|refusal| refusal.to_string())
+    ScopeId::from_str(text).map_err(|refusal| refusal.to_string())
 }
 
 fn decision_id(text: &str) -> Result<DecisionId, String> {
-    DecisionId::try_from(text).map_err(|refusal| refusal.to_string())
+    DecisionId::from_str(text).map_err(|refusal| refusal.to_string())
 }
 
 fn ticket_id(text: &str) -> Result<TicketId, String> {
-    TicketId::try_from(text).map_err(|refusal| refusal.to_string())
+    TicketId::from_str(text).map_err(|refusal| refusal.to_string())
 }
 
 fn status_names() -> String {
@@ -675,7 +676,7 @@ fn status_names() -> String {
 }
 
 fn ticket_status_word(text: &str) -> Result<TicketStatus, String> {
-    TicketStatus::try_from(text).map_err(|refusal| refusal.to_string())
+    TicketStatus::from_str(text).map_err(|refusal| refusal.to_string())
 }
 
 fn decision_ids(text: &str) -> Result<Vec<DecisionId>, String> {
