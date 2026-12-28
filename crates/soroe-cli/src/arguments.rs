@@ -9,6 +9,10 @@ use soroe_core::domain::{
 
 use crate::grammar::{self, *};
 
+const END_OF_OPTIONS: &str = "--";
+const LONG_OPTION: &str = "--";
+const ROOT_OPTION: &str = "--root";
+const HELP_SHORT: &str = "-h";
 const EXIT_COULD_NOT_RUN: u8 = 2;
 const EXIT_NOTHING_TO_REFUSE: u8 = 0;
 
@@ -19,6 +23,10 @@ pub enum Command {
     Check(NamedRoot),
     Gates(NamedRoot),
     Board(NamedRoot),
+    Context {
+        root: NamedRoot,
+        paths: AtLeastOne<String>,
+    },
     Intent,
     NewTicket {
         root: NamedRoot,
@@ -74,13 +82,48 @@ pub fn parse(words: &[String]) -> Parsed {
     }
 }
 
+fn options_before_the_paths(words: &[String]) -> Vec<String> {
+    let [command, rest @ ..] = words else {
+        return Vec::new();
+    };
+    if command != CONTEXT {
+        return words.to_vec();
+    }
+    let mut options = vec![command.clone()];
+    let mut paths = Vec::new();
+    let mut ended = false;
+    let mut rest = rest.iter();
+    while let Some(word) = rest.next() {
+        if word == END_OF_OPTIONS {
+            ended = true;
+            paths.extend(rest.by_ref().cloned());
+        } else if word == ROOT_OPTION {
+            options.push(word.clone());
+            match rest.next() {
+                Some(directory) => options.push(directory.clone()),
+                None => return options,
+            }
+        } else if word.starts_with(LONG_OPTION) || word == HELP_SHORT {
+            options.push(word.clone());
+        } else {
+            paths.push(word.clone());
+        }
+    }
+    if ended || !paths.is_empty() {
+        options.push(END_OF_OPTIONS.to_string());
+        options.extend(paths);
+    }
+    options
+}
+
 fn parse_command(words: &[String]) -> Result<Command, Error> {
-    let arguments = std::iter::once(NAME.to_string()).chain(words.iter().cloned());
+    let arguments = std::iter::once(NAME.to_string()).chain(options_before_the_paths(words));
     let matches = grammar::command().try_get_matches_from(arguments)?;
     match matches.subcommand() {
         Some((CHECK, found)) => Ok(Command::Check(root(found)?)),
         Some((GATES, found)) => Ok(Command::Gates(root(found)?)),
         Some((BOARD, found)) => Ok(Command::Board(root(found)?)),
+        Some((CONTEXT, found)) => context(found),
         Some((INTENT, _)) => Ok(Command::Intent),
         Some((TICKET, found)) => ticket(found),
         _ => Err(defect("a command is required and none was matched")),
@@ -92,6 +135,15 @@ fn defect(what: &str) -> Error {
         ErrorKind::InvalidValue,
         format!("this is a defect of soroe, not a mistake of yours: {what}\n"),
     )
+}
+
+fn context(found: &ArgMatches) -> Result<Command, Error> {
+    let paths = AtLeastOne::from_vec(many::<String>(found, PATHS)?)
+        .ok_or_else(|| defect("`context` is required to have a path and has none"))?;
+    Ok(Command::Context {
+        root: root(found)?,
+        paths,
+    })
 }
 
 fn ticket(found: &ArgMatches) -> Result<Command, Error> {
@@ -185,6 +237,13 @@ mod tests {
                 assert!(message.contains(named), "{line:?}: {message}");
             }
         }
+    }
+
+    fn paths_of(line: &[&str]) -> (NamedRoot, Vec<String>) {
+        let Ok(Command::Context { root, paths }) = parse(&words(line)) else {
+            panic!("{line:?} is not a context command");
+        };
+        (root, paths.as_slice().to_vec())
     }
 
     fn words(words: &[&str]) -> Vec<String> {
@@ -477,6 +536,93 @@ mod tests {
             ]))
             .is_ok()
         );
+    }
+
+    #[test]
+    fn parses_the_paths_to_give_a_context_for() {
+        assert_eq!(
+            paths_of(&["context", "./src//lib.rs", "--root", "/repo", "docs"]),
+            (
+                Some(PathBuf::from("/repo")),
+                words(&["./src//lib.rs", "docs"])
+            )
+        );
+    }
+
+    #[test]
+    fn a_word_that_begins_with_one_dash_is_a_context_path() {
+        for line in [
+            &["context", "-x.rs"][..],
+            &["context", "-5"],
+            &["context", "-"],
+            &["context", "-hx"],
+        ] {
+            assert_eq!(paths_of(line), (None, words(&line[1..])), "{line:?}");
+        }
+        assert_eq!(
+            paths_of(&["context", "a.rs", "-f"]),
+            (None, words(&["a.rs", "-f"]))
+        );
+        assert_eq!(
+            paths_of(&["context", "-a", "--root", "/repo", "b", "-c"]),
+            (Some(PathBuf::from("/repo")), words(&["-a", "b", "-c"]))
+        );
+        assert_eq!(
+            paths_of(&["context", "--root", "/repo", "-a"]),
+            (Some(PathBuf::from("/repo")), words(&["-a"]))
+        );
+        assert_eq!(
+            paths_of(&["context", "a", "-b", "--root", "-odd"]),
+            (Some(PathBuf::from("-odd")), words(&["a", "-b"]))
+        );
+    }
+
+    #[test]
+    fn the_options_of_context_are_still_options_among_the_paths() {
+        refused_naming(&["context", "a.rs", "--fast", "x"], "--fast");
+        refused_naming(&["context", "-x.rs", "--fast"], "--fast");
+        refused_naming(&["context", "a.rs", "--root"], "--root");
+        refused_naming(&["context", "-x", "--root"], "--root");
+        refused_naming(
+            &["context", "a.rs", "--root", "/a", "-b", "--root", "/b"],
+            "--root",
+        );
+        assert!(matches!(
+            super::parse(&words(&["context", "-h"])),
+            Parsed::Print(Printed::Clap(error)) if !error.use_stderr()
+        ));
+        assert!(matches!(
+            super::parse(&words(&["context", "-x", "--help"])),
+            Parsed::Print(Printed::Clap(error)) if !error.use_stderr()
+        ));
+    }
+
+    #[test]
+    fn refuses_a_context_command_without_a_path() {
+        refused_naming(&["context"], "<PATH>");
+        refused_naming(&["context", "--root", "/repo"], "<PATH>");
+    }
+
+    #[test]
+    fn a_context_path_is_kept_as_typed_until_the_root_is_known() {
+        assert_eq!(
+            paths_of(&["context", "../outside.rs", "/etc/passwd"]),
+            (None, words(&["../outside.rs", "/etc/passwd"]))
+        );
+    }
+
+    #[test]
+    fn a_double_dash_ends_the_options_of_a_context_command() {
+        assert_eq!(
+            paths_of(&[
+                "context", "--root", "/repo", "--", "--odd.rs", "--root", "b"
+            ]),
+            (
+                Some(PathBuf::from("/repo")),
+                words(&["--odd.rs", "--root", "b"])
+            )
+        );
+        refused_naming(&["context", "--"], "<PATH>");
     }
 
     #[test]

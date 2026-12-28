@@ -136,6 +136,13 @@ impl Ran {
     }
 }
 
+fn first_lines_of_contexts(answer: &str) -> Vec<&str> {
+    answer
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with(' '))
+        .collect()
+}
+
 #[test]
 fn every_reading_command_finds_the_root_from_a_subdirectory() {
     let lab = Lab::new("reading");
@@ -164,6 +171,76 @@ fn every_reading_command_finds_the_root_from_a_subdirectory() {
 }
 
 #[test]
+fn a_path_given_from_a_subdirectory_is_read_from_there() {
+    let lab = Lab::new("paths");
+    let root = lab.repository("repo");
+    let inside = root.join("src/core");
+    let answer = lab
+        .soroe(
+            &inside,
+            &[
+                "context",
+                "domain/day.rs",
+                "../../docs/README.md",
+                "./lib.rs",
+            ],
+        )
+        .succeeded();
+    assert_eq!(
+        first_lines_of_contexts(&answer),
+        [
+            "src/core/domain/day.rs",
+            "docs/README.md",
+            "src/core/lib.rs"
+        ]
+    );
+    assert!(
+        answer.contains("D-0001  accepted  One write path"),
+        "{answer}"
+    );
+
+    let from_the_root = lab
+        .soroe(&root, &["context", "src/core/lib.rs"])
+        .succeeded();
+    assert_eq!(first_lines_of_contexts(&from_the_root), ["src/core/lib.rs"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_absolute_path_inside_the_repository_is_read_and_one_outside_is_refused() {
+    let lab = Lab::new("absolute");
+    let root = lab.repository("repo");
+    let inside = root.join("src/core");
+    let absolute = root.join("docs/README.md");
+    let answer = lab
+        .soroe(&inside, &["context", absolute.to_str().unwrap()])
+        .succeeded();
+    assert_eq!(first_lines_of_contexts(&answer), ["docs/README.md"]);
+
+    let outside = lab.path("elsewhere/a.rs");
+    let refused = lab
+        .soroe(&inside, &["context", outside.to_str().unwrap()])
+        .could_not_run();
+    assert!(
+        refused.contains("is not a path in the repository: it is outside the repository"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_path_that_leaves_the_repository_from_a_subdirectory_is_refused() {
+    let lab = Lab::new("leaving");
+    let root = lab.repository("repo");
+    let refused = lab
+        .soroe(&root.join("src/core"), &["context", "../../../outside.rs"])
+        .could_not_run();
+    assert_eq!(
+        refused,
+        "soroe: `../../../outside.rs` is not a path in the repository: it leaves the repository through `..`\n"
+    );
+}
+
+#[test]
 fn outside_any_repository_soroe_says_so_and_reads_nothing() {
     let lab = Lab::new("outside");
     fs::create_dir_all(lab.path("nowhere/deep")).unwrap();
@@ -171,6 +248,7 @@ fn outside_any_repository_soroe_says_so_and_reads_nothing() {
         &["check"][..],
         &["board"],
         &["gates"],
+        &["context", "a.rs"],
         &["ticket", "status", "T-0001", "done"],
     ] {
         let refused = lab.soroe(&lab.path("nowhere/deep"), words).could_not_run();
@@ -221,6 +299,13 @@ fn a_named_root_is_read_from_anywhere_and_its_paths_from_the_root() {
             .succeeded()
             .contains("no problem")
     );
+    let answer = lab
+        .soroe(
+            &root.join("src/core"),
+            &["context", "docs/README.md", "--root", named],
+        )
+        .succeeded();
+    assert_eq!(first_lines_of_contexts(&answer), ["docs/README.md"]);
     let relative = lab
         .soroe(&root.join("src/core"), &["check", "--root", "../.."])
         .succeeded();
@@ -274,6 +359,10 @@ fn a_worktree_is_read_as_its_own_repository() {
             .succeeded()
             .contains("no problem")
     );
+    let answer = lab
+        .soroe(&tree.join("src/core"), &["context", "lib.rs"])
+        .succeeded();
+    assert_eq!(first_lines_of_contexts(&answer), ["src/core/lib.rs"]);
 }
 
 #[test]
@@ -395,10 +484,11 @@ fn a_folder_with_knowledge_and_no_git_inside_a_repository_is_refused_by_every_co
         "--done-when",
         "x",
     ];
-    let commands: [&[&str]; 5] = [
+    let commands: [&[&str]; 6] = [
         &["check"],
         &["board"],
         &["gates"],
+        &["context", "src/a.rs"],
         &new_ticket,
         &["ticket", "status", "T-0001", "in-progress"],
     ];
@@ -453,6 +543,21 @@ fn a_vendored_folder_is_read_and_written_when_it_or_the_outer_repository_is_name
     assert_eq!(fs::read_dir(outer.join("docs/tickets")).unwrap().count(), 2);
 }
 
+#[test]
+fn an_empty_path_is_refused_from_every_directory() {
+    let lab = Lab::new("empty-path");
+    let root = lab.repository("repo");
+    for directory in [root.clone(), root.join("src"), root.join("src/core")] {
+        let refused = lab.soroe(&directory, &["context", ""]).could_not_run();
+        assert_eq!(
+            refused,
+            "soroe: `` is not a path in the repository: it names no file or directory inside the repository\n",
+            "{}",
+            directory.display()
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_directory_whose_name_is_not_utf8_gives_no_invented_path() {
@@ -463,6 +568,9 @@ fn a_directory_whose_name_is_not_utf8_gives_no_invented_path() {
     let root = lab.repository("repo");
     let odd = root.join(OsStr::from_bytes(b"\xff"));
     fs::create_dir_all(&odd).unwrap();
+    let refused = lab.soroe(&odd, &["context", "x.rs"]).could_not_run();
+    assert!(refused.contains("is not UTF-8"), "{refused}");
+    assert!(refused.contains("`x.rs`"), "{refused}");
     lab.soroe(&odd, &["check"]).succeeded();
 }
 
@@ -477,15 +585,18 @@ fn a_named_root_that_is_a_file_or_missing_is_not_called_a_directory_in_the_repos
         (&file, "which is not a directory"),
         (&missing, "which does not exist"),
     ] {
-        let refused = lab
-            .soroe(&root, &["check", "--root", named.to_str().unwrap()])
-            .could_not_run();
-        assert_eq!(
-            refused,
-            format!(
-                "soroe: `--root` names {}, {why}. Name the root of a repository with `--root <dir>`\n",
-                named.display()
-            )
-        );
+        for words in [&["check"][..], &["context", "a.rs"][..]] {
+            let mut words = words.to_vec();
+            words.extend(["--root", named.to_str().unwrap()]);
+            let refused = lab.soroe(&root, &words).could_not_run();
+            assert_eq!(
+                refused,
+                format!(
+                    "soroe: `--root` names {}, {why}. Name the root of a repository with `--root <dir>`\n",
+                    named.display()
+                ),
+                "{words:?}"
+            );
+        }
     }
 }

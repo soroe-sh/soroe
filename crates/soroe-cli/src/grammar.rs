@@ -9,12 +9,14 @@ pub const NAME: &str = "soroe";
 pub const CHECK: &str = "check";
 pub const GATES: &str = "gates";
 pub const BOARD: &str = "board";
+pub const CONTEXT: &str = "context";
 pub const INTENT: &str = "intent";
 pub const TICKET: &str = "ticket";
 pub const NEW: &str = "new";
 pub const STATUS: &str = "status";
 
 pub const ROOT: &str = "root";
+pub const PATHS: &str = "paths";
 pub const TITLE: &str = "title";
 pub const SCOPE: &str = "scope";
 pub const GOAL: &str = "goal";
@@ -39,8 +41,8 @@ nearest one above it that holds an entry named `.git`, which soroe does not chec
 
 Exit codes: 0 when everything holds, 1 when a problem was found or a rule refused the
 change, 2 when the command could not run: a usage error, a directory in no repository,
-an unreadable or unwritable repository or unreadable standard input. Each command says
-its own exit codes in its `--help`.
+a path outside the repository, an unreadable or unwritable repository or unreadable
+standard input. Each command says its own exit codes in its `--help`.
 
 Run `soroe help <command>` or `soroe <command> --help` for what a command does.";
 
@@ -65,6 +67,15 @@ List the tickets by status.
 
 Exit codes: 0 when everything holds, 1 when a problem was found, 2 when the command
 could not run.";
+
+const CONTEXT_ABOUT: &str = "List the scopes of each path and the decisions in force there";
+const CONTEXT_LONG: &str = "\
+List the scopes each path belongs to and the decisions in force there. A path is read
+from the current directory, or from the root when `--root` names it, and does not have
+to exist. After `--` every word is a path.
+
+Exit codes: 0 when it could answer, also for a path that belongs to no scope, 2 when it
+could not run: a path outside the repository, or a directory in no repository.";
 
 const INTENT_ABOUT: &str = "Check the intent record of a pull request description";
 const INTENT_LONG: &str = "\
@@ -108,6 +119,7 @@ pub fn command() -> Node {
             .subcommand(rooted(CHECK, CHECK_ABOUT, CHECK_LONG))
             .subcommand(rooted(GATES, GATES_ABOUT, GATES_LONG))
             .subcommand(rooted(BOARD, BOARD_ABOUT, BOARD_LONG))
+            .subcommand(context())
             .subcommand(intent())
             .subcommand(ticket()),
     )
@@ -128,6 +140,20 @@ fn root() -> Arg {
             "The root of the repository, instead of the one found from the current directory.\n\
              It names the root itself, not a directory inside it.",
         )
+}
+
+fn context() -> Node {
+    Node::new(CONTEXT)
+        .about(CONTEXT_ABOUT)
+        .long_about(CONTEXT_LONG)
+        .arg(
+            Arg::new(PATHS)
+                .value_name("PATH")
+                .num_args(1..)
+                .required(true)
+                .help("A file or directory to list the scopes and decisions of"),
+        )
+        .arg(root())
 }
 
 fn intent() -> Node {
@@ -485,6 +511,7 @@ mod tests {
             &[CHECK][..],
             &[GATES],
             &[BOARD],
+            &[CONTEXT],
             &[TICKET, NEW],
             &[TICKET, STATUS],
         ] {

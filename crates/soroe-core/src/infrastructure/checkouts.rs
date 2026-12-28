@@ -3,7 +3,7 @@ use std::path::{self, Component, Path, PathBuf};
 
 use super::existing_path::resolved;
 use crate::application::{PathKind, RepositoryLayout, Surroundings};
-use crate::domain::Standpoint;
+use crate::domain::{PathRefusal, Standpoint};
 
 const GIT: &str = ".git";
 const KNOWLEDGE_DIRECTORIES: [&str; 2] = ["docs/decisions", "docs/scopes"];
@@ -97,6 +97,20 @@ impl RepositoryLayout for Checkouts {
 
     fn holds_knowledge(&self, directory: &Path) -> bool {
         holds_knowledge(directory)
+    }
+
+    fn segments_below(&self, root: &Path, path: &Path) -> Result<Vec<String>, PathRefusal> {
+        let resolved_path;
+        let relative = match path.strip_prefix(root) {
+            Ok(relative) => relative,
+            Err(_) => {
+                resolved_path = resolved(path);
+                resolved_path
+                    .strip_prefix(resolved(root))
+                    .map_err(|_| PathRefusal::OutsideTheRepository)?
+            }
+        };
+        segments(relative).ok_or(PathRefusal::NotUtf8)
     }
 
     fn kind_of(&self, path: &Path) -> PathKind {

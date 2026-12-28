@@ -3,7 +3,7 @@ use std::path::Path;
 
 use super::{FIRST_LINE, finding};
 use crate::application::{Finding, Location};
-use crate::domain::{AtLeastOne, Day, DecisionId, ScopeId, TicketId};
+use crate::domain::{AtLeastOne, Day, DecisionId, PathPattern, ScopeId, TicketId};
 use crate::infrastructure::frontmatter::{Document, Value};
 
 const LEVEL_TWO_HEADING_PREFIX: &str = "## ";
@@ -154,6 +154,16 @@ impl<'a> Fields<'a> {
             );
         }
         id
+    }
+
+    pub(super) fn path_pattern(&mut self, key: &'static str, text: &str) -> Option<PathPattern> {
+        match PathPattern::parse(text) {
+            Ok(pattern) => Some(pattern),
+            Err(refusal) => {
+                self.report_at(key, format!("`{text}` is not a path pattern: {refusal}"));
+                None
+            }
+        }
     }
 
     pub(super) fn ticket_id(&mut self, key: &'static str, text: &str) -> Option<TicketId> {

@@ -19,4 +19,4 @@ Who may promote a decision depends on the area it covers. A scope tied to paths 
 
 ## Check
 
-The gate `knowledge-check` refuses a decision whose scope does not exist, and a scope without owners or paths. That the person who merged a change is an owner is left to the forge, through `.github/CODEOWNERS`.
+The gate `knowledge-check` refuses a decision whose scope does not exist, a scope without owners or paths, and a path pattern that cannot be read. `soroe context` lists the scopes and the decisions in force for a path. That the person who merged a change is an owner is left to the forge, through `.github/CODEOWNERS`.
