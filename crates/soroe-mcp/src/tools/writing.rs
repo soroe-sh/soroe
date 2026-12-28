@@ -1,4 +1,5 @@
 use std::fmt::Display;
+use std::str::FromStr;
 
 use serde_json::{Value, json};
 use soroe_core::application::SourceUnavailable;
@@ -89,5 +90,5 @@ pub fn malformed(refusal: impl Display) -> ToolResult {
 }
 
 pub fn line(field: &str, text: &str) -> Result<TextLine, ToolResult> {
-    TextLine::try_from(text).map_err(|refusal| malformed(format!("`{field}` {refusal}")))
+    TextLine::from_str(text).map_err(|refusal| malformed(format!("`{field}` {refusal}")))
 }
