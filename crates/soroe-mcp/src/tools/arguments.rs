@@ -1,5 +1,6 @@
 use serde_json::Map;
 use serde_json::Value;
+use soroe_core::domain::AtLeastOne;
 
 use super::ToolResult;
 
@@ -39,7 +40,20 @@ impl<'a> Arguments<'a> {
         }
     }
 
-    pub fn texts(&self, name: &str) -> Result<Vec<&'a str>, ToolResult> {
+    pub fn optional_texts(&self, name: &str) -> Result<Vec<&'a str>, ToolResult> {
+        let not_a_list =
+            || ToolResult::refusal(format!("The argument `{name}` must be a list of strings."));
+        match self.given.get(name) {
+            None => Ok(Vec::new()),
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(|item| item.as_str().ok_or_else(not_a_list))
+                .collect(),
+            Some(_) => Err(not_a_list()),
+        }
+    }
+
+    pub fn texts(&self, name: &str) -> Result<AtLeastOne<&'a str>, ToolResult> {
         let not_a_list = || {
             ToolResult::refusal(format!(
                 "The argument `{name}` must be a list of at least one string."
@@ -51,13 +65,14 @@ impl<'a> Arguments<'a> {
                     "The argument `{name}` is missing."
                 )));
             }
-            Some(Value::Array(items)) if !items.is_empty() => items,
+            Some(Value::Array(items)) => items,
             Some(_) => return Err(not_a_list()),
         };
-        items
+        let texts = items
             .iter()
             .map(|item| item.as_str().ok_or_else(not_a_list))
-            .collect()
+            .collect::<Result<Vec<&'a str>, ToolResult>>()?;
+        AtLeastOne::from_vec(texts).ok_or_else(not_a_list)
     }
 }
 
@@ -124,7 +139,7 @@ mod tests {
         let arguments = Arguments::accepting(&map, &["a", "b", "c", "d"])
             .ok()
             .unwrap();
-        assert_eq!(arguments.texts("a").unwrap(), ["x", "y"]);
+        assert_eq!(arguments.texts("a").unwrap().as_slice(), ["x", "y"]);
         for name in ["b", "c", "d"] {
             assert!(arguments.texts(name).is_err(), "{name}");
         }

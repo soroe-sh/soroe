@@ -1,4 +1,5 @@
 use std::fmt;
+use std::str::FromStr;
 
 use super::{Day, DecisionId, ScopeId, TextLine, TicketId};
 
@@ -61,6 +62,28 @@ impl fmt::Display for TicketStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownStatus(pub String);
+
+impl fmt::Display for UnknownStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "unknown status `{}`: use {}",
+            self.0,
+            TicketStatus::choices()
+        )
+    }
+}
+
+impl FromStr for TicketStatus {
+    type Err = UnknownStatus;
+
+    fn from_str(text: &str) -> Result<Self, UnknownStatus> {
+        Self::parse(text).ok_or_else(|| UnknownStatus(text.to_string()))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
     pub id: TicketId,
     pub title: String,
@@ -82,6 +105,11 @@ mod tests {
             assert_eq!(TicketStatus::parse(&status.to_string()), Some(status));
         }
         assert_eq!(TicketStatus::parse("doing"), None);
+        assert_eq!(TicketStatus::from_str("done"), Ok(TicketStatus::Done));
+        assert_eq!(
+            TicketStatus::from_str("doing").unwrap_err().to_string(),
+            "unknown status `doing`: use todo, in-progress, needs-human, done or abandoned"
+        );
     }
 
     #[test]

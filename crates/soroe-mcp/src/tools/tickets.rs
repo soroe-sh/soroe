@@ -10,7 +10,7 @@ use soroe_core::domain::Ticket;
 use soroe_core::domain::TicketStatus;
 
 use super::answers::no_answer;
-use super::{Arguments, Tool, ToolDefinition, ToolResult};
+use super::{Arguments, Effect, Tool, ToolDefinition, ToolResult};
 
 const STATUS: &str = "status";
 
@@ -45,7 +45,7 @@ impl<S: KnowledgeSource> Tool for ListTickets<'_, S> {
                 },
                 "additionalProperties": false
             }),
-            read_only: true,
+            effect: Effect::Reads,
         }
     }
 

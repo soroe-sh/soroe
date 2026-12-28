@@ -4,17 +4,43 @@ use std::path::{Path, PathBuf};
 
 use super::record::Record;
 use super::ticket_text::{body_text, file_stem_of, text_of, with_status};
+use super::tickets_lock::TicketsLock;
 use super::{KnowledgeFiles, MARKDOWN_SUFFIX};
-use crate::application::{TicketWriter, WriteFailure};
+use crate::application::{
+    ExclusiveSession, KnowledgeSource, Reading, SourceUnavailable, TicketStore, WriteFailure,
+};
 use crate::domain::{NewTicket, StatusEdit, Ticket, TicketId};
 use crate::infrastructure::replace_whole_file;
 
-impl TicketWriter for KnowledgeFiles {
+pub struct TicketsHeld<'a> {
+    files: &'a KnowledgeFiles,
+    lock: TicketsLock,
+}
+
+impl TicketStore for KnowledgeFiles {
+    type Session<'a> = TicketsHeld<'a>;
+
+    fn exclusive_session(&self) -> Result<TicketsHeld<'_>, WriteFailure> {
+        let directory = tickets_directory();
+        let lock = TicketsLock::exclusive(&self.root.join(&directory))
+            .map_err(|error| cannot_write(&directory, &error))?;
+        Ok(TicketsHeld { files: self, lock })
+    }
+}
+
+impl KnowledgeSource for TicketsHeld<'_> {
+    fn read(&self) -> Result<Reading, SourceUnavailable> {
+        self.files.read_holding(Some(&self.lock))
+    }
+}
+
+impl ExclusiveSession for TicketsHeld<'_> {
     fn create(&self, ticket: &NewTicket) -> Result<PathBuf, WriteFailure> {
         let stem = file_stem_of(ticket).map_err(WriteFailure::NotStorable)?;
         let text = text_of(ticket).map_err(WriteFailure::NotStorable)?;
         let path = tickets_directory().join(format!("{stem}{MARKDOWN_SUFFIX}"));
-        self.write_new(&path, &text)
+        self.files
+            .write_new(&path, &text)
             .map_err(|error| cannot_write(&path, &error))?;
         Ok(path)
     }
@@ -24,9 +50,10 @@ impl TicketWriter for KnowledgeFiles {
             body_text("the reason", reason).map_err(WriteFailure::NotStorable)?;
         }
         let path = self
+            .files
             .file_of(ticket)
             .map_err(|error| cannot_write(&tickets_directory(), &error))?;
-        let absolute = self.root.join(&path);
+        let absolute = self.files.root.join(&path);
         let text = fs::read_to_string(&absolute).map_err(|error| cannot_write(&path, &error))?;
         let changed = with_status(&text, edit).map_err(|problem| {
             WriteFailure::Unavailable(format!("cannot change {}: {problem}", path.display()))
@@ -41,9 +68,6 @@ impl TicketWriter for KnowledgeFiles {
 impl KnowledgeFiles {
     fn write_new(&self, path: &Path, text: &str) -> io::Result<()> {
         let absolute = self.root.join(path);
-        if let Some(directory) = absolute.parent() {
-            fs::create_dir_all(directory)?;
-        }
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -87,8 +111,10 @@ fn cannot_write(path: &Path, error: &io::Error) -> WriteFailure {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
-    use crate::application::{KnowledgeSource, check};
+    use crate::application::check;
     use crate::domain::{AtLeastOne, Day, ScopeId, TextLine, TicketStatus};
 
     struct Scratch(PathBuf);
@@ -118,6 +144,10 @@ mod tests {
         fn files(&self) -> KnowledgeFiles {
             KnowledgeFiles::at(&self.0)
         }
+
+        fn tickets(&self) -> PathBuf {
+            self.0.join("docs/tickets")
+        }
     }
 
     impl Drop for Scratch {
@@ -144,12 +174,42 @@ mod tests {
         }
     }
 
+    fn create(files: &KnowledgeFiles, ticket: &NewTicket) -> Result<PathBuf, WriteFailure> {
+        files.exclusive_session()?.create(ticket)
+    }
+
+    fn change(
+        files: &KnowledgeFiles,
+        number: u32,
+        edit: &StatusEdit,
+    ) -> Result<PathBuf, WriteFailure> {
+        files
+            .exclusive_session()?
+            .change_status(&TicketId::numbered(number).unwrap(), edit)
+    }
+
+    fn done() -> StatusEdit {
+        StatusEdit {
+            status: TicketStatus::Done,
+            reason_to_add: None,
+        }
+    }
+
+    fn names_in(directory: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        names.sort();
+        names
+    }
+
     #[test]
     fn a_created_ticket_is_read_back_by_the_check() {
         let scratch = Scratch::new("create");
         let files = scratch.files();
 
-        let path = files.create(&new_ticket(1, "Write tickets")).unwrap();
+        let path = create(&files, &new_ticket(1, "Write tickets")).unwrap();
 
         assert_eq!(path, PathBuf::from("docs/tickets/T-0001-write-tickets.md"));
         let report = check(&files).unwrap();
@@ -165,26 +225,82 @@ mod tests {
     fn an_existing_file_is_never_overwritten() {
         let scratch = Scratch::new("exists");
         let files = scratch.files();
-        files.create(&new_ticket(1, "Write tickets")).unwrap();
+        fs::create_dir_all(scratch.tickets()).unwrap();
+        let by_hand = scratch.tickets().join("T-0001-write-tickets.md");
+        fs::write(&by_hand, "written by a person").unwrap();
 
-        let again = files.create(&new_ticket(1, "Write tickets"));
+        let again = create(&files, &new_ticket(1, "Write tickets"));
 
         assert!(matches!(again, Err(WriteFailure::Unavailable(_))));
+        assert_eq!(fs::read_to_string(&by_hand).unwrap(), "written by a person");
+    }
+
+    #[test]
+    fn a_missing_tickets_directory_reads_as_no_ticket_and_the_first_ticket_creates_it() {
+        let scratch = Scratch::new("no-tickets");
+        let files = scratch.files();
+
+        let reading = files.read().unwrap();
+
+        assert!(reading.findings.is_empty(), "{:#?}", reading.findings);
+        assert_eq!(reading.knowledge.tickets().count(), 0);
+        assert!(!scratch.tickets().exists());
+
+        let path = create(&files, &new_ticket(1, "Write tickets")).unwrap();
+
+        assert_eq!(names_in(&scratch.tickets()), ["T-0001-write-tickets.md"]);
+        assert!(scratch.0.join(path).is_file());
+        assert!(check(&files).unwrap().is_clean());
+    }
+
+    #[test]
+    fn a_session_reads_without_taking_the_lock_again() {
+        let scratch = Scratch::new("session-reads");
+        let files = scratch.files();
+        create(&files, &new_ticket(1, "Write tickets")).unwrap();
+        let session = files.exclusive_session().unwrap();
+
+        let started = Instant::now();
+        let reading = session.read().unwrap();
+
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(reading.knowledge.tickets().count(), 1);
+        let outside = files.read();
+        assert!(
+            outside
+                .as_ref()
+                .is_err_and(|error| error.0.contains("another soroe process")),
+            "{outside:?}"
+        );
+        drop(session);
+        assert!(files.read().is_ok());
+    }
+
+    #[test]
+    fn writing_leaves_nothing_but_the_ticket_files() {
+        let scratch = Scratch::new("nothing-else");
+        let files = scratch.files();
+        let created = create(&files, &new_ticket(1, "Write tickets")).unwrap();
+        change(&files, 1, &done()).unwrap();
+
+        assert_eq!(
+            names_in(&scratch.tickets()),
+            [created.file_name().unwrap().to_string_lossy().to_string()]
+        );
+        assert!(check(&files).unwrap().is_clean());
     }
 
     #[test]
     fn a_changed_status_is_read_back_by_the_check() {
         let scratch = Scratch::new("status");
         let files = scratch.files();
-        files.create(&new_ticket(1, "Write tickets")).unwrap();
+        create(&files, &new_ticket(1, "Write tickets")).unwrap();
         let abandon = StatusEdit {
             status: TicketStatus::Abandoned,
             reason_to_add: TextLine::parse("Superseded."),
         };
 
-        files
-            .change_status(&TicketId::numbered(1).unwrap(), &abandon)
-            .unwrap();
+        change(&files, 1, &abandon).unwrap();
 
         let reading = files.read().unwrap();
         assert!(reading.findings.is_empty(), "{:#?}", reading.findings);
@@ -197,6 +313,58 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_status_change_keeps_the_permissions_of_the_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let scratch = Scratch::new("permissions");
+        let files = scratch.files();
+        let path = scratch
+            .0
+            .join(create(&files, &new_ticket(1, "Write tickets")).unwrap());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+
+        change(&files, 1, &done()).unwrap();
+
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("status: done\n")
+        );
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
+            0o640
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_status_change_writes_through_a_symbolic_link() {
+        let scratch = Scratch::new("symlink");
+        let files = scratch.files();
+        let path = scratch
+            .0
+            .join(create(&files, &new_ticket(1, "Write tickets")).unwrap());
+        let target = scratch.0.join("T-0001-kept-elsewhere.md");
+        fs::rename(&path, &target).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+
+        change(&files, 1, &done()).unwrap();
+
+        assert!(
+            fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(
+            fs::read_to_string(&target)
+                .unwrap()
+                .contains("status: done\n")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_status_change_replaces_the_file_whole_and_keeps_its_permissions() {
         use std::os::unix::fs::PermissionsExt;
 
@@ -204,18 +372,12 @@ mod tests {
         let files = scratch.files();
         let path = scratch
             .0
-            .join(files.create(&new_ticket(1, "Write tickets")).unwrap());
+            .join(create(&files, &new_ticket(1, "Write tickets")).unwrap());
         let opened_before = fs::File::open(&path).unwrap();
         let before = fs::read_to_string(&path).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
-        let done = StatusEdit {
-            status: TicketStatus::Done,
-            reason_to_add: None,
-        };
 
-        files
-            .change_status(&TicketId::numbered(1).unwrap(), &done)
-            .unwrap();
+        change(&files, 1, &done()).unwrap();
 
         assert_eq!(
             std::io::read_to_string(opened_before).unwrap(),
@@ -234,13 +396,9 @@ mod tests {
     fn a_ticket_with_no_file_cannot_change() {
         let scratch = Scratch::new("missing");
         let files = scratch.files();
-        files.create(&new_ticket(1, "Write tickets")).unwrap();
-        let done = StatusEdit {
-            status: TicketStatus::Done,
-            reason_to_add: None,
-        };
+        create(&files, &new_ticket(1, "Write tickets")).unwrap();
 
-        let changed = files.change_status(&TicketId::numbered(2).unwrap(), &done);
+        let changed = change(&files, 2, &done());
 
         assert!(matches!(changed, Err(WriteFailure::Unavailable(_))));
     }
@@ -249,14 +407,14 @@ mod tests {
     fn a_reason_that_would_read_as_a_heading_is_not_storable_and_not_written() {
         let scratch = Scratch::new("heading-reason");
         let files = scratch.files();
-        let path = files.create(&new_ticket(1, "Write tickets")).unwrap();
+        let path = create(&files, &new_ticket(1, "Write tickets")).unwrap();
         let before = fs::read_to_string(scratch.0.join(&path)).unwrap();
         let abandon = StatusEdit {
             status: TicketStatus::Abandoned,
             reason_to_add: TextLine::parse("## Notes"),
         };
 
-        let changed = files.change_status(&TicketId::numbered(1).unwrap(), &abandon);
+        let changed = change(&files, 1, &abandon);
 
         assert!(matches!(changed, Err(WriteFailure::NotStorable(_))));
         assert_eq!(fs::read_to_string(scratch.0.join(&path)).unwrap(), before);

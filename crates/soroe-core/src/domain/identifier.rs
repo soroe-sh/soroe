@@ -1,4 +1,5 @@
 use std::fmt;
+use std::str::FromStr;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DecisionId(String);
@@ -41,6 +42,52 @@ impl TicketId {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IdRefusal {
+    NotADecisionId(String),
+    NotATicketId(String),
+    NotAScopeId(String),
+}
+
+impl fmt::Display for IdRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotADecisionId(text) => {
+                write!(f, "`{text}` is not a decision id: write `D-0000`")
+            }
+            Self::NotATicketId(text) => write!(f, "`{text}` is not a ticket id: write `T-0000`"),
+            Self::NotAScopeId(text) => write!(
+                f,
+                "`{text}` is not a scope id: use lowercase letters, digits and hyphens"
+            ),
+        }
+    }
+}
+
+impl FromStr for DecisionId {
+    type Err = IdRefusal;
+
+    fn from_str(text: &str) -> Result<Self, IdRefusal> {
+        Self::parse(text).ok_or_else(|| IdRefusal::NotADecisionId(text.to_string()))
+    }
+}
+
+impl FromStr for TicketId {
+    type Err = IdRefusal;
+
+    fn from_str(text: &str) -> Result<Self, IdRefusal> {
+        Self::parse(text).ok_or_else(|| IdRefusal::NotATicketId(text.to_string()))
+    }
+}
+
+impl FromStr for ScopeId {
+    type Err = IdRefusal;
+
+    fn from_str(text: &str) -> Result<Self, IdRefusal> {
+        Self::parse(text).ok_or_else(|| IdRefusal::NotAScopeId(text.to_string()))
     }
 }
 
@@ -188,5 +235,28 @@ mod tests {
             assert_eq!(ScopeId::parse(text), None, "{text}");
             assert_eq!(GateId::parse(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn an_id_that_is_not_one_says_what_to_write() {
+        assert_eq!(
+            DecisionId::from_str("D-1").unwrap_err().to_string(),
+            "`D-1` is not a decision id: write `D-0000`"
+        );
+        assert_eq!(
+            TicketId::from_str("T1").unwrap_err().to_string(),
+            "`T1` is not a ticket id: write `T-0000`"
+        );
+        assert_eq!(
+            ScopeId::from_str("Billing").unwrap_err().to_string(),
+            "`Billing` is not a scope id: use lowercase letters, digits and hyphens"
+        );
+        assert_eq!(
+            DecisionId::from_str(" D-0009"),
+            Err(IdRefusal::NotADecisionId(" D-0009".to_string()))
+        );
+        assert_eq!(DecisionId::from_str("D-0009").unwrap().as_str(), "D-0009");
+        assert_eq!(TicketId::from_str("T-0012").unwrap().as_str(), "T-0012");
+        assert_eq!(ScopeId::from_str("billing").unwrap().as_str(), "billing");
     }
 }

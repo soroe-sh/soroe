@@ -9,7 +9,7 @@ use soroe_core::domain::Context;
 use soroe_core::domain::RepositoryPath;
 
 use super::answers::no_answer;
-use super::{Arguments, Tool, ToolDefinition, ToolResult};
+use super::{Arguments, Effect, Tool, ToolDefinition, ToolResult};
 
 const PATHS: &str = "paths";
 
@@ -42,7 +42,7 @@ impl<S: KnowledgeSource> Tool for ContextOfPaths<'_, S> {
                 "required": [PATHS],
                 "additionalProperties": false
             }),
-            read_only: true,
+            effect: Effect::Reads,
         }
     }
 
@@ -72,8 +72,9 @@ fn paths_in(arguments: &Map<String, Value>) -> Result<Vec<RepositoryPath>, ToolR
     let arguments = Arguments::accepting(arguments, &[PATHS])?;
     arguments
         .texts(PATHS)?
-        .into_iter()
-        .map(|text| {
+        .as_slice()
+        .iter()
+        .map(|&text| {
             RepositoryPath::parse(text).map_err(|refusal| {
                 ToolResult::refusal(format!(
                     "`{text}` is not a path in the repository: {refusal}. Give a path inside the repository, such as `crates/soroe-core/src/lib.rs`."
