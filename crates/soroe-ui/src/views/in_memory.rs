@@ -42,8 +42,13 @@ fn scope(id: &str, owners: &[&str], paths: &[&str], inherits: Option<&str>) -> S
     Scope {
         id: scope_id(id),
         title: id.to_string(),
-        owners: AtLeastOne::from_vec(owners.iter().map(|owner| owner.to_string()).collect())
-            .unwrap(),
+        owners: AtLeastOne::from_vec(
+            owners
+                .iter()
+                .map(|owner| soroe_core::domain::Owner::parse(owner).unwrap())
+                .collect(),
+        )
+        .unwrap(),
         paths: AtLeastOne::from_vec(
             paths
                 .iter()

@@ -1,10 +1,10 @@
-use super::{AtLeastOne, PathPattern, RepositoryPath, ScopeId};
+use super::{AtLeastOne, Owner, PathPattern, RepositoryPath, ScopeId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scope {
     pub id: ScopeId,
     pub title: String,
-    pub owners: AtLeastOne<String>,
+    pub owners: AtLeastOne<Owner>,
     pub paths: AtLeastOne<PathPattern>,
     pub inherits: Option<ScopeId>,
 }

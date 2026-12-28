@@ -44,7 +44,7 @@ fn shown(knowledge: &Knowledge, scope: &Scope) -> Html {
         .owners
         .as_slice()
         .iter()
-        .map(|owner| Html::text(owner))
+        .map(|owner| Html::text(owner.as_str()))
         .collect();
     let paths = scope
         .paths

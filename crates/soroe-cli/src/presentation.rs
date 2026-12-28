@@ -7,7 +7,8 @@ use soroe_core::application::{
     Marked, NoAnswer, Report, SourceUnavailable, StatusRecorded, TicketNotWritten,
 };
 use soroe_core::domain::{
-    Context, HOOK_SCRIPT, HookPlan, HookRefusal, RemovalPlan, Shortfall, Ticket, TicketStatus,
+    Context, GIT_HOOK_WITHOUT_SOROE, HOOK_SCRIPT, HookPlan, HookRefusal, RemovalPlan, Shortfall,
+    Ticket, TicketStatus,
 };
 
 pub struct Outcome {
@@ -61,7 +62,7 @@ pub fn git_hook_installed(
     };
     let _ = writeln!(
         text,
-        "\nGit runs it before each commit message is edited, also with `--no-verify`. When SOROE_SESSION is set and well formed, and the message was written before the hook, as with `-m`, `-F`, `--amend`, a merge or a cherry-pick, it asks git to add `Soroe-Session: <SOROE_SESSION>` once to the message. Otherwise, or when `soroe` is not on the PATH, it does nothing and the commit goes ahead.\n\n{}",
+        "\nGit runs it before each commit message is edited, also with `--no-verify`. When SOROE_SESSION is set and well formed, and the message was written before the hook, as with `-m`, `-F`, `--amend`, a merge or a cherry-pick, it asks git to add `Soroe-Session: <SOROE_SESSION>` once to the message. Otherwise it does nothing and the commit goes ahead. {GIT_HOOK_WITHOUT_SOROE}\n\n{}",
         indented(HOOK_SCRIPT)
     );
     if directory.inside_working_tree && plan != HookPlan::Unchanged {
@@ -426,7 +427,7 @@ fn problems(report: &Report) -> Option<Outcome> {
     (!report.is_clean()).then(|| problems_in(&report.findings))
 }
 
-fn problems_in(findings: &[Finding]) -> Outcome {
+pub fn problems_in(findings: &[Finding]) -> Outcome {
     let mut text = String::new();
     for finding in findings {
         let _ = writeln!(text, "{finding}");
@@ -525,7 +526,8 @@ mod tests {
         Scope {
             id: ScopeId::parse(id).unwrap(),
             title: title.to_string(),
-            owners: AtLeastOne::from_vec(vec!["ana".to_string()]).unwrap(),
+            owners: AtLeastOne::from_vec(vec![soroe_core::domain::Owner::parse("ana").unwrap()])
+                .unwrap(),
             paths: AtLeastOne::from_vec(vec![PathPattern::parse("**").unwrap()]).unwrap(),
             inherits: None,
         }

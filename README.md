@@ -6,7 +6,7 @@ It sits above git and the harnesses you already use. It does not store code and 
 
 ## Status
 
-Early. The repository holds the project's knowledge in the format soroe reads, and a first command that checks it. Nothing here is ready for use on another project yet.
+Early. The repository holds the project's knowledge in the format soroe reads, and the commands that check it, serve it to agents and set up another repository. Expect it to change.
 
 ```sh
 cargo run --package soroe-cli -- check   # check the knowledge files under docs/
@@ -16,6 +16,24 @@ cargo run --package soroe-cli -- --help   # every command, and `soroe help <comm
 ```
 
 The toolchain is pinned in `rust-toolchain.toml`, and rustup installs it on first use.
+
+## Start
+
+soroe has no release yet, so it is built from its source. Install it from a directory outside your project, with git and cargo:
+
+```sh
+git clone --depth 1 https://github.com/soroe-sh/soroe soroe && cd soroe && cargo install --locked --path crates/soroe-cli
+```
+
+The clone is made with git itself, because cargo cannot fetch a repository in git's SHA-256 object format, which soroe uses, and the install runs inside the clone so that the Rust toolchain pinned in its `rust-toolchain.toml` builds it. This installs the head of the default branch of soroe, which holds no code until the first pull requests of soroe are merged, and the install fails until then. Until soroe has releases, whatever installs it this way moves with that branch. The CI workflow below does not: it stays on the commit that the `soroe` which wrote it was built from.
+
+Then, in the git repository of your project:
+
+```sh
+soroe init --owner <your forge login>
+```
+
+`soroe init` writes only what is missing and says what it wrote, kept or left out: the folders of knowledge and tickets, a first scope, `AGENTS.md`, and, on GitHub, the pull request template and a CI workflow. It installs the git hook, which is local to each clone, so every teammate runs `soroe init` once. `soroe init --dry-run` shows the plan first. The details are in [the documentation map](docs/README.md#setting-up-a-repository).
 
 ## Why
 

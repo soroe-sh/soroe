@@ -400,7 +400,7 @@ fn a_repository_nested_in_another_is_its_own_root() {
     assert!(
         nested
             .stdout()
-            .contains("docs/decisions:1: this directory is missing"),
+            .contains("docs/scopes:1: no scope is written here"),
         "{}",
         nested.stdout()
     );

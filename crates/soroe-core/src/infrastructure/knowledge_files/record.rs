@@ -1,9 +1,9 @@
 use super::FIRST_LINE;
 use super::fields::Fields;
 use crate::domain::{
-    AlreadyKnown, AtLeastOne, Decision, DecisionId, DecisionText, Gate, GateId, Knowledge, Origin,
-    PathPattern, Proof, Reference, Scope, ScopeId, Status, TextLine, Ticket, TicketId,
-    TicketStatus, TicketText,
+    AlreadyKnown, AtLeastOne, DECISIONS_FOLDER, Decision, DecisionId, DecisionText, GATES_FOLDER,
+    Gate, GateId, Knowledge, Origin, Owner, PathPattern, Proof, Reference, SCOPES_FOLDER, Scope,
+    ScopeId, Status, TICKETS_FOLDER, TextLine, Ticket, TicketId, TicketStatus, TicketText,
 };
 
 pub(super) const DECISION: &str = "## Decision";
@@ -21,7 +21,6 @@ const LENGTH_OF_A_NUMBERED_ID: usize = 6;
 
 pub(super) trait Record: Sized {
     const DIRECTORY: &'static str;
-    const DIRECTORY_IS_REQUIRED: bool = true;
 
     fn reference_announced_by(stem: &str) -> Option<Reference>;
 
@@ -33,7 +32,7 @@ pub(super) trait Record: Sized {
 }
 
 impl Record for Scope {
-    const DIRECTORY: &'static str = "docs/scopes";
+    const DIRECTORY: &'static str = SCOPES_FOLDER;
 
     fn reference_announced_by(stem: &str) -> Option<Reference> {
         ScopeId::parse(stem).map(Reference::from)
@@ -49,7 +48,14 @@ impl Record for Scope {
         }
         let id = fields.id_matching(stem);
         let title = fields.scalar("title");
-        let owners = fields.at_least_one("owners");
+        let owners = fields.at_least_one("owners").and_then(|owners| {
+            let parsed: Vec<Option<Owner>> = owners
+                .as_slice()
+                .iter()
+                .map(|owner| fields.owner("owners", owner))
+                .collect();
+            AtLeastOne::from_vec(parsed.into_iter().collect::<Option<Vec<Owner>>>()?)
+        });
         let paths = fields.at_least_one("paths").and_then(|patterns| {
             let parsed: Vec<Option<PathPattern>> = patterns
                 .as_slice()
@@ -84,7 +90,7 @@ impl Record for Scope {
 }
 
 impl Record for Decision {
-    const DIRECTORY: &'static str = "docs/decisions";
+    const DIRECTORY: &'static str = DECISIONS_FOLDER;
 
     fn reference_announced_by(stem: &str) -> Option<Reference> {
         decision_id_announced_by(stem).map(Reference::from)
@@ -151,7 +157,7 @@ impl Record for Decision {
 }
 
 impl Record for Gate {
-    const DIRECTORY: &'static str = "docs/gates";
+    const DIRECTORY: &'static str = GATES_FOLDER;
 
     fn reference_announced_by(stem: &str) -> Option<Reference> {
         GateId::parse(stem).map(Reference::from)
@@ -204,8 +210,7 @@ impl Record for Gate {
 }
 
 impl Record for Ticket {
-    const DIRECTORY: &'static str = "docs/tickets";
-    const DIRECTORY_IS_REQUIRED: bool = false;
+    const DIRECTORY: &'static str = TICKETS_FOLDER;
 
     fn reference_announced_by(stem: &str) -> Option<Reference> {
         ticket_id_announced_by(stem).map(Reference::from)

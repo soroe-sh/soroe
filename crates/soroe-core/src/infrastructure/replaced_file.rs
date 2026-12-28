@@ -82,7 +82,7 @@ fn resolved(path: &Path) -> io::Result<PathBuf> {
     )))
 }
 
-fn created_beside(directory: &Path, name: &str) -> io::Result<(PathBuf, File)> {
+pub(super) fn created_beside(directory: &Path, name: &str) -> io::Result<(PathBuf, File)> {
     let mut last = None;
     for attempt in 0..MOST_ATTEMPTS {
         let temporary = directory.join(format!(

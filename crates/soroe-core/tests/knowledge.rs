@@ -226,11 +226,91 @@ fn refuses_broken_files() {
         "only Markdown knowledge files",
     );
     expect_finding(
-        "missing-directory",
-        |repo| fs::remove_dir_all(repo.root.join("docs/gates")).unwrap(),
-        "docs/gates",
-        "this directory is missing",
+        "no-scope-folder",
+        |repo| fs::remove_dir_all(repo.root.join("docs/scopes")).unwrap(),
+        "docs/scopes",
+        "this repository is not set up for soroe: run `soroe init --owner <login>`",
     );
+    expect_finding(
+        "no-scope-file",
+        |repo| {
+            fs::remove_dir_all(repo.root.join("docs/scopes")).unwrap();
+            repo.write("docs/scopes/.gitkeep", "");
+        },
+        "docs/scopes",
+        "is not set up for soroe",
+    );
+    expect_finding(
+        "owner-with-an-at-sign",
+        |repo| {
+            repo.edit(
+                SCOPE_BILLING,
+                "owners: [karim]",
+                "owners: [karim, \"@ana\"]",
+            )
+        },
+        SCOPE_BILLING,
+        "`@ana` is not an owner: write the login without `@`, as `ana`",
+    );
+}
+
+#[test]
+fn something_of_another_kind_in_the_place_of_a_knowledge_folder_is_a_problem() {
+    for folder in [
+        "docs/decisions",
+        "docs/gates",
+        "docs/tickets",
+        "docs/scopes",
+    ] {
+        expect_finding(
+            &format!("file-for-{}", folder.replace('/', "-")),
+            |repo| {
+                fs::remove_dir_all(repo.root.join(folder)).unwrap();
+                fs::write(repo.root.join(folder), "").unwrap();
+            },
+            folder,
+            "this is not a folder, or something on its way is not one",
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dangling_link_in_the_place_of_a_knowledge_folder_is_a_problem() {
+    for folder in [
+        "docs/decisions",
+        "docs/gates",
+        "docs/tickets",
+        "docs/scopes",
+    ] {
+        expect_finding(
+            &format!("dangling-{}", folder.replace('/', "-")),
+            |repo| {
+                fs::remove_dir_all(repo.root.join(folder)).unwrap();
+                std::os::unix::fs::symlink("nowhere", repo.root.join(folder)).unwrap();
+            },
+            folder,
+            "this is not a folder, or something on its way is not one",
+        );
+    }
+}
+
+#[test]
+fn an_absent_knowledge_folder_reads_as_an_empty_one_where_a_scope_is_written() {
+    let repo = Repo::valid("absent-folders");
+    for folder in ["docs/decisions", "docs/gates", "docs/tickets"] {
+        fs::remove_dir_all(repo.root.join(folder)).unwrap();
+    }
+    let report = repo.check();
+    assert!(report.is_clean(), "{:#?}", report.findings);
+    assert_eq!(report.knowledge.scopes().count(), 2);
+    let empty = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("soroe-{}-nothing-at-all", std::process::id()));
+    fs::create_dir_all(&empty).unwrap();
+    let report = application::check(&KnowledgeFiles::at(&empty)).unwrap();
+    let _ = fs::remove_dir_all(&empty);
+    assert_eq!(report.findings.len(), 1, "{:#?}", report.findings);
+    assert!(report.findings[0].is_not_set_up());
 }
 
 #[test]

@@ -193,7 +193,8 @@ fn scope(id: &str, title: &str, pattern: &str, inherits: Option<&str>) -> Scope 
     Scope {
         id: ScopeId::parse(id).unwrap(),
         title: title.to_string(),
-        owners: AtLeastOne::from_vec(vec!["ana".to_string()]).unwrap(),
+        owners: AtLeastOne::from_vec(vec![soroe_core::domain::Owner::parse("ana").unwrap()])
+            .unwrap(),
         paths: AtLeastOne::from_vec(vec![PathPattern::parse(pattern).unwrap()]).unwrap(),
         inherits: inherits.map(|parent| ScopeId::parse(parent).unwrap()),
     }
