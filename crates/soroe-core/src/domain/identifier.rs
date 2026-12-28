@@ -1,4 +1,5 @@
 use std::fmt;
+use std::str::FromStr;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DecisionId(String);
@@ -81,26 +82,26 @@ impl fmt::Display for IdRefusal {
     }
 }
 
-impl TryFrom<&str> for DecisionId {
-    type Error = IdRefusal;
+impl FromStr for DecisionId {
+    type Err = IdRefusal;
 
-    fn try_from(text: &str) -> Result<Self, IdRefusal> {
+    fn from_str(text: &str) -> Result<Self, IdRefusal> {
         Self::parse(text).ok_or_else(|| IdRefusal::NotADecisionId(text.to_string()))
     }
 }
 
-impl TryFrom<&str> for TicketId {
-    type Error = IdRefusal;
+impl FromStr for TicketId {
+    type Err = IdRefusal;
 
-    fn try_from(text: &str) -> Result<Self, IdRefusal> {
+    fn from_str(text: &str) -> Result<Self, IdRefusal> {
         Self::parse(text).ok_or_else(|| IdRefusal::NotATicketId(text.to_string()))
     }
 }
 
-impl TryFrom<&str> for ScopeId {
-    type Error = IdRefusal;
+impl FromStr for ScopeId {
+    type Err = IdRefusal;
 
-    fn try_from(text: &str) -> Result<Self, IdRefusal> {
+    fn from_str(text: &str) -> Result<Self, IdRefusal> {
         Self::parse(text).ok_or_else(|| IdRefusal::NotAScopeId(text.to_string()))
     }
 }
@@ -268,23 +269,23 @@ mod tests {
     #[test]
     fn an_id_that_is_not_one_says_what_to_write() {
         assert_eq!(
-            DecisionId::try_from("D-1").unwrap_err().to_string(),
+            DecisionId::from_str("D-1").unwrap_err().to_string(),
             "`D-1` is not a decision id: write `D-0000`"
         );
         assert_eq!(
-            TicketId::try_from("T1").unwrap_err().to_string(),
+            TicketId::from_str("T1").unwrap_err().to_string(),
             "`T1` is not a ticket id: write `T-0000`"
         );
         assert_eq!(
-            ScopeId::try_from("Billing").unwrap_err().to_string(),
+            ScopeId::from_str("Billing").unwrap_err().to_string(),
             "`Billing` is not a scope id: use lowercase letters, digits and hyphens"
         );
         assert_eq!(
-            DecisionId::try_from(" D-0009"),
+            DecisionId::from_str(" D-0009"),
             Err(IdRefusal::NotADecisionId(" D-0009".to_string()))
         );
-        assert_eq!(DecisionId::try_from("D-0009").unwrap().as_str(), "D-0009");
-        assert_eq!(TicketId::try_from("T-0012").unwrap().as_str(), "T-0012");
-        assert_eq!(ScopeId::try_from("billing").unwrap().as_str(), "billing");
+        assert_eq!(DecisionId::from_str("D-0009").unwrap().as_str(), "D-0009");
+        assert_eq!(TicketId::from_str("T-0012").unwrap().as_str(), "T-0012");
+        assert_eq!(ScopeId::from_str("billing").unwrap().as_str(), "billing");
     }
 }

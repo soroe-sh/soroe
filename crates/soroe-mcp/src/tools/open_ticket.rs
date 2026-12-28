@@ -1,3 +1,5 @@
+use std::str::FromStr;
+
 use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
@@ -117,7 +119,7 @@ fn draft_in(arguments: &Map<String, Value>) -> Result<TicketDraft, ToolResult> {
         &[TITLE, SCOPE, GOAL, DONE_WHEN, DECISIONS, AFTER],
     )?;
     let title = line(TITLE, arguments.text(TITLE)?)?;
-    let scope = ScopeId::try_from(arguments.text(SCOPE)?).map_err(malformed)?;
+    let scope = ScopeId::from_str(arguments.text(SCOPE)?).map_err(malformed)?;
     let goal = line(GOAL, arguments.text(GOAL)?)?;
     let done_when = arguments
         .texts(DONE_WHEN)?
@@ -125,13 +127,13 @@ fn draft_in(arguments: &Map<String, Value>) -> Result<TicketDraft, ToolResult> {
     let decisions = arguments
         .optional_texts(DECISIONS)?
         .into_iter()
-        .map(DecisionId::try_from)
+        .map(DecisionId::from_str)
         .collect::<Result<_, _>>()
         .map_err(malformed)?;
     let after = arguments
         .optional_texts(AFTER)?
         .into_iter()
-        .map(TicketId::try_from)
+        .map(TicketId::from_str)
         .collect::<Result<_, _>>()
         .map_err(malformed)?;
     Ok(TicketDraft {
