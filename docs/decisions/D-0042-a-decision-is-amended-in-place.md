@@ -19,9 +19,9 @@ Until a decision has reached the main branch, it is edited freely. Once it has, 
 
 1. The decision records the day in an `amended` key.
 2. The pull request names the decision under a "Decisions amended" heading.
-3. Every gate that enforces the decision is proven again: its `proven` date is not earlier than the amendment.
+3. Every gate that enforces the decision is proven again in the same pull request.
 
-`replaces` remains for a subject that splits or merges. `rejected` remains for a proposal that was ruled out when no other decision covers its subject.
+A decision that has reached the main branch is never deleted. `replaces` remains for a subject that splits or merges. `rejected` remains for a proposal that was ruled out when no other decision covers its subject.
 
 ## Why
 
@@ -33,4 +33,4 @@ Editing in place has three costs, and each has its guard above. A rule could cha
 
 ## Check
 
-Nothing yet. The `amended` key, the heading in the pull request and the comparison with the `proven` date of a gate are the work of T-0017. Whether two decisions cover the same subject is a matter for review.
+The gate `amended-decisions` refuses an amendment of a decision on the main branch that is not dated in its `amended` key, not named under "Decisions amended", or whose gates keep the proof they had before, and a pull request that takes away a decision of the main branch. The gate `knowledge-check` refuses an `amended` day earlier than `date`, a gate not proven again since the amendment of a decision it enforces, and a second `## Decision` heading. The gate `intent-record` requires the section "Decisions amended". Whether two decisions cover the same subject is a matter for review.

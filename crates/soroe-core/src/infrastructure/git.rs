@@ -48,7 +48,7 @@ impl Git {
         }
     }
 
-    fn run(&self, arguments: &[&str], input: &str) -> Result<String, GitUnavailable> {
+    pub(crate) fn run(&self, arguments: &[&str], input: &str) -> Result<String, GitUnavailable> {
         let deadline = Instant::now() + self.longest_run;
         let shown = format!("git {}", arguments.join(" "));
         let mut command = Command::new(&self.program);

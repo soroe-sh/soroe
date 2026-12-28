@@ -1,11 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::{FIRST_LINE, finding};
 use crate::application::{Finding, Location};
 use crate::domain::{AtLeastOne, Day, DecisionId, PathPattern, ScopeId, TicketId};
 use crate::infrastructure::frontmatter::{Document, Value};
-use crate::infrastructure::markdown_sections::sections_of;
+use crate::infrastructure::markdown_sections::{headings_of, sections_of};
 
 const LEVEL_TWO_HEADING_PREFIX: &str = "## ";
 
@@ -50,7 +50,10 @@ impl<'a> Fields<'a> {
     }
 
     pub(super) fn report_not_a_day(&mut self, key: &str, text: &str) {
-        self.report_at(key, format!("`{text}` is not a date: write YYYY-MM-DD"));
+        self.report_at(
+            key,
+            format!("`{text}` is not a date: write YYYY-MM-DD, a day that exists in the calendar"),
+        );
     }
 
     fn report_if_missing(&mut self, key: &str) {
@@ -195,6 +198,28 @@ impl<'a> Fields<'a> {
                     self.report(line, format!("the `{section}` section is empty"));
                 }
                 Some(_) => {}
+            }
+        }
+    }
+
+    pub(super) fn refuse_repeated_headings(&mut self) {
+        let mut first_lines: BTreeMap<String, usize> = BTreeMap::new();
+        for heading in headings_of(&self.document.body) {
+            let line = self.document.body_line + heading.line_index;
+            match first_lines.get(&heading.title) {
+                Some(first) => {
+                    let first = *first;
+                    self.report(
+                        line,
+                        format!(
+                            "the heading `## {}` is already on line {first}: soroe reads one section of each title and a reader cannot tell which, so keep one and merge the other into it",
+                            heading.title
+                        ),
+                    );
+                }
+                None => {
+                    first_lines.insert(heading.title, line);
+                }
             }
         }
     }

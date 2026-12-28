@@ -3,8 +3,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use soroe_core::application::{
-    Created, Finding, GitHookInstalled, GitHookNotChanged, GitHookRemoved, KeptBy, Marked,
-    NoAnswer, Report, SourceUnavailable, StatusRecorded, TicketNotWritten,
+    AmendmentReview, Created, Finding, GitHookInstalled, GitHookNotChanged, GitHookRemoved, KeptBy,
+    Marked, NoAnswer, Report, SourceUnavailable, StatusRecorded, TicketNotWritten,
 };
 use soroe_core::domain::{
     Context, HOOK_SCRIPT, HookPlan, HookRefusal, RemovalPlan, Shortfall, Ticket, TicketStatus,
@@ -269,6 +269,39 @@ pub fn intent(shortfalls: &[Shortfall]) -> Outcome {
     Outcome { text, ok: false }
 }
 
+pub fn amendments(review: Result<AmendmentReview, NoAnswer>) -> Result<Outcome, SourceUnavailable> {
+    let review = match review {
+        Ok(review) => review,
+        Err(NoAnswer::KnowledgeHasProblems(findings)) => return Ok(problems_in(&findings)),
+        Err(NoAnswer::Unavailable(error)) => return Err(error),
+    };
+    let not_compared: String = review
+        .not_compared
+        .iter()
+        .map(|file| format!("  not compared: {file}\n"))
+        .collect();
+    if !review.is_accepted() {
+        let mut outcome = problems_in(&review.refused);
+        outcome.text.push_str(&not_compared);
+        return Ok(outcome);
+    }
+    let amended: Vec<&str> = review.amended.iter().map(|id| id.as_str()).collect();
+    let text = match amended.as_slice() {
+        [] => "soroe amendments: this change amends no decision of the main branch\n".to_string(),
+        [one] => format!(
+            "soroe amendments: {one} is amended, dated and named, and its gates are proven again\n"
+        ),
+        many => format!(
+            "soroe amendments: {} are amended, dated and named, and their gates are proven again\n",
+            many.join(", ")
+        ),
+    };
+    Ok(Outcome {
+        text: text + &not_compared,
+        ok: true,
+    })
+}
+
 fn describe(shortfall: Shortfall) -> String {
     let state = match shortfall {
         Shortfall::Missing(_) => "missing",
@@ -507,6 +540,7 @@ mod tests {
             scope: ScopeId::parse("billing").unwrap(),
             origin: Origin::Inferred,
             date: Day::parse("2026-12-21").unwrap(),
+            amended: None,
             replaces: Vec::new(),
             text: DecisionText::default(),
         };

@@ -6,8 +6,9 @@ use crate::domain::{
     TicketStatus, TicketText,
 };
 
-const DECISION: &str = "## Decision";
+pub(super) const DECISION: &str = "## Decision";
 const WHY: &str = "## Why";
+pub(super) const PROOF: &str = "## Proof";
 const CHECK: &str = "## Check";
 const DECISION_SECTIONS: [&str; 3] = [DECISION, WHY, CHECK];
 const GOAL: &str = "## Goal";
@@ -110,6 +111,10 @@ impl Record for Decision {
         let date = fields
             .scalar("date")
             .and_then(|text| fields.day("date", &text));
+        let amended = match fields.optional_scalar("amended") {
+            Some(text) => fields.day("amended", &text).map(Some),
+            None => Some(None),
+        };
         let replaces = fields
             .optional_list("replaces")
             .unwrap_or_default()
@@ -130,6 +135,7 @@ impl Record for Decision {
             scope: scope?,
             origin: origin?,
             date: date?,
+            amended: amended?,
             replaces: replaces?,
             text,
         })
@@ -184,6 +190,7 @@ impl Record for Gate {
             enforces: enforces?,
             command: command?,
             proven: proven?,
+            written_proof: fields.text_under(PROOF),
         })
     }
 

@@ -84,6 +84,7 @@ pub struct Decision {
     pub scope: ScopeId,
     pub origin: Origin,
     pub date: Day,
+    pub amended: Option<Day>,
     pub replaces: Vec<DecisionId>,
     pub text: DecisionText,
 }
@@ -130,6 +131,7 @@ mod tests {
             scope: ScopeId::parse("billing").unwrap(),
             origin: Origin::Stated,
             date: Day::parse("2026-12-21").unwrap(),
+            amended: None,
             replaces: vec![DecisionId::parse(replaces).unwrap()],
             text: DecisionText::default(),
         }

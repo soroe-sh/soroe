@@ -315,6 +315,7 @@ mod tests {
             scope: ScopeId::parse(scope).unwrap(),
             origin: Origin::Inferred,
             date: Day::parse("2026-12-21").unwrap(),
+            amended: None,
             replaces: replaces
                 .iter()
                 .map(|replaced| DecisionId::parse(replaced).unwrap())

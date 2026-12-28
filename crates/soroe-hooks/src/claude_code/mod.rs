@@ -255,6 +255,7 @@ mod tests {
                     scope: ScopeId::parse("cross-cutting").unwrap(),
                     origin: Origin::Stated,
                     date: Day::parse("2026-12-21").unwrap(),
+                    amended: None,
                     replaces: Vec::new(),
                     text: DecisionText {
                         decision: "Amounts are integers.".to_string(),
@@ -271,6 +272,7 @@ mod tests {
                     scope: ScopeId::parse("cross-cutting").unwrap(),
                     origin: Origin::Inferred,
                     date: Day::parse("2026-12-21").unwrap(),
+                    amended: None,
                     replaces: vec![DecisionId::parse("D-0001").unwrap()],
                     text: DecisionText {
                         decision: "Amounts are integers of cents.".to_string(),

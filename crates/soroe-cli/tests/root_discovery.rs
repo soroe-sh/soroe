@@ -664,7 +664,7 @@ fn a_folder_with_knowledge_and_no_git_inside_a_repository_is_refused_by_every_co
         "--done-when",
         "x",
     ];
-    let commands: [&[&str]; 9] = [
+    let commands: [&[&str]; 10] = [
         &["check"],
         &["board"],
         &["gates"],
@@ -674,6 +674,7 @@ fn a_folder_with_knowledge_and_no_git_inside_a_repository_is_refused_by_every_co
         &["hook", "install", "claude-code"],
         &["hook", "install", "git"],
         &["hook", "uninstall", "git"],
+        &["amendments", "--base", "HEAD", "--main", "HEAD"],
     ];
     for directory in [inner.clone(), inner.join("src/deep")] {
         for words in commands {

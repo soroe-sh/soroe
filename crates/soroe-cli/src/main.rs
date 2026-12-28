@@ -13,8 +13,8 @@ use std::process::ExitCode;
 use soroe_core::application::{self, FoundRoot, Report, RootRequest, SourceUnavailable};
 use soroe_core::domain::{MessageSource, SESSION_VARIABLE};
 use soroe_core::infrastructure::{
-    Checkouts, CommitMessageFile, EnvironmentFile, Git, GitHookFiles, KnowledgeFiles, MemoryPlaces,
-    SessionFiles, StandardInput, SystemClock, replace_whole_file,
+    Checkouts, CommitMessageFile, EnvironmentFile, Git, GitHistory, GitHookFiles, KnowledgeFiles,
+    MemoryPlaces, SessionFiles, StandardInput, SystemClock, replace_whole_file,
 };
 use soroe_hooks::claude_code;
 
@@ -77,6 +77,15 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
             ))?
         }
         Command::Intent => presentation::intent(&application::check_intent_record(&StandardInput)?),
+        Command::Amendments { root, revisions } => {
+            let root = root_directory(root)?;
+            presentation::amendments(application::review_amendments(
+                &KnowledgeFiles::at(&root),
+                &GitHistory::at(&root),
+                &StandardInput,
+                revisions,
+            ))?
+        }
         Command::NewTicket { root, draft } => {
             let root = absolute(root_directory(root)?);
             let files = KnowledgeFiles::at(&root);

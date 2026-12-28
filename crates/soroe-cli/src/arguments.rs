@@ -3,8 +3,9 @@ use std::path::PathBuf;
 
 use clap::error::ErrorKind;
 use clap::{ArgMatches, Error};
+use soroe_core::application::Revisions;
 use soroe_core::domain::{
-    AtLeastOne, DecisionId, ScopeId, TextLine, TicketDraft, TicketId, TicketStatus,
+    AtLeastOne, DecisionId, Revision, ScopeId, TextLine, TicketDraft, TicketId, TicketStatus,
 };
 
 use crate::grammar::{self, *};
@@ -34,6 +35,10 @@ pub enum Command {
         paths: AtLeastOne<String>,
     },
     Intent,
+    Amendments {
+        root: NamedRoot,
+        revisions: Revisions,
+    },
     NewTicket {
         root: NamedRoot,
         draft: TicketDraft,
@@ -148,6 +153,7 @@ fn parse_command(words: &[String]) -> Result<Command, Error> {
         Some((UI, found)) => ui(found),
         Some((CONTEXT, found)) => context(found),
         Some((INTENT, _)) => Ok(Command::Intent),
+        Some((AMENDMENTS, found)) => amendments(found),
         Some((TICKET, found)) => ticket(found),
         Some((HOOK, found)) => hook(found),
         _ => Err(defect("a command is required and none was matched")),
@@ -174,6 +180,16 @@ fn context(found: &ArgMatches) -> Result<Command, Error> {
     Ok(Command::Context {
         root: root(found)?,
         paths,
+    })
+}
+
+fn amendments(found: &ArgMatches) -> Result<Command, Error> {
+    Ok(Command::Amendments {
+        root: root(found)?,
+        revisions: Revisions {
+            base: one::<Revision>(found, BASE)?,
+            main: one::<Revision>(found, MAIN)?,
+        },
     })
 }
 
@@ -366,6 +382,36 @@ mod tests {
             Ok(Command::Mcp(Some(PathBuf::from("/repo"))))
         );
         refused_naming(&["mcp", "--stdio"], "--stdio");
+    }
+
+    #[test]
+    fn parses_the_amendments_command() {
+        assert_eq!(
+            parse(&words(&[
+                "amendments",
+                "--main",
+                "origin/main",
+                "--base",
+                "abc123"
+            ])),
+            Ok(Command::Amendments {
+                root: None,
+                revisions: Revisions {
+                    base: Revision::parse("abc123").unwrap(),
+                    main: Revision::parse("origin/main").unwrap(),
+                },
+            })
+        );
+        refused_naming(&["amendments", "--base", "abc123"], "--main");
+        refused_naming(&["amendments", "--main", "main"], "--base");
+        refused_naming(
+            &["amendments", "--main", "main", "--base", "main branch"],
+            "`main branch` is not one",
+        );
+        refused_naming(
+            &["amendments", "--main", "main", "--main", "main"],
+            "--main",
+        );
     }
 
     #[test]

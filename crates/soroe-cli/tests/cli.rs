@@ -94,13 +94,14 @@ fn exits_with_2_on_a_usage_error() {
     );
 }
 
-const EVERY_COMMAND: [&[&str]; 16] = [
+const EVERY_COMMAND: [&[&str]; 17] = [
     &[],
     &["check"],
     &["gates"],
     &["board"],
     &["context"],
     &["intent"],
+    &["amendments"],
     &["ticket"],
     &["ticket", "new"],
     &["ticket", "status"],
@@ -199,7 +200,17 @@ fn the_top_level_help_lists_each_command_and_explains_the_root_and_the_exit_code
     let output = soroe(&["--help"]);
     let text = stdout(&output);
     for name in [
-        "check", "gates", "board", "context", "intent", "ticket", "mcp", "ui", "hook", "help",
+        "check",
+        "gates",
+        "board",
+        "context",
+        "intent",
+        "amendments",
+        "ticket",
+        "mcp",
+        "ui",
+        "hook",
+        "help",
     ] {
         assert!(
             text.lines().any(|line| line.trim_start().starts_with(name)),
@@ -312,6 +323,10 @@ Refuse a pull request with no record.
 
 D-0021
 
+## Decisions amended
+
+None.
+
 ## Options discarded
 
 None.
@@ -403,6 +418,7 @@ fn refuses_an_empty_description_for_each_section_in_order() {
         "\
 soroe intent: section `Intent` is missing
 soroe intent: section `Decisions applied` is missing
+soroe intent: section `Decisions amended` is missing
 soroe intent: section `Options discarded` is missing
 soroe intent: section `Choices made alone` is missing
 soroe intent: section `Gates` is missing
@@ -1052,7 +1068,7 @@ fn an_unknown_subcommand_shows_the_valid_ones_and_exits_with_2() {
         (&["hook", "uninstall", "bogus"], "<git>"),
         (
             &["deploy"],
-            "<check|gates|board|context|intent|ticket|mcp|ui|hook>",
+            "<check|gates|board|context|intent|amendments|ticket|mcp|ui|hook>",
         ),
     ] {
         let output = soroe(line);
