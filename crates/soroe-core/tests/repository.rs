@@ -3,8 +3,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use soroe_core::application::{self, Report};
-use soroe_core::infrastructure::KnowledgeFiles;
+use soroe_core::application::{self, Report, check_intent_record};
+use soroe_core::domain::{IntentSection, Shortfall};
+use soroe_core::infrastructure::{KnowledgeFiles, TextDescription};
 
 const WORKFLOW: &str = ".github/workflows/gates.yml";
 
@@ -49,4 +50,27 @@ fn every_gate_is_a_ci_step_with_the_same_command() {
             gate.id
         );
     }
+}
+
+const PULL_REQUEST_TEMPLATE: &str = ".github/pull_request_template.md";
+
+fn template() -> String {
+    fs::read_to_string(repository().join(PULL_REQUEST_TEMPLATE)).unwrap()
+}
+
+#[test]
+fn the_pull_request_template_has_the_five_sections_of_the_intent_record_in_order() {
+    let headings: Vec<String> = template()
+        .lines()
+        .filter_map(|line| line.strip_prefix("## "))
+        .map(str::to_string)
+        .collect();
+    let titles: Vec<&str> = IntentSection::IN_ORDER.map(IntentSection::title).to_vec();
+    assert_eq!(headings, titles);
+}
+
+#[test]
+fn the_untouched_pull_request_template_is_refused_because_every_section_is_empty() {
+    let shortfalls = check_intent_record(&TextDescription::new(template())).unwrap();
+    assert_eq!(shortfalls, IntentSection::IN_ORDER.map(Shortfall::Empty));
 }

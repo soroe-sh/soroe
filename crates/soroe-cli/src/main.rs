@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use soroe_core::application::{self, FoundRoot, Report, RootRequest, SourceUnavailable};
-use soroe_core::infrastructure::{Checkouts, KnowledgeFiles};
+use soroe_core::infrastructure::{Checkouts, KnowledgeFiles, StandardInput};
 
 use arguments::{Command, NamedRoot, Parsed};
 use presentation::Outcome;
@@ -54,6 +54,7 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
         Command::Check(root) => presentation::check(&report_on(root)?),
         Command::Gates(root) => presentation::gates(&report_on(root)?),
         Command::Board(root) => presentation::board(&report_on(root)?),
+        Command::Intent => presentation::intent(&application::check_intent_record(&StandardInput)?),
     })
 }
 

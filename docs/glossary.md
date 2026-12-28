@@ -22,7 +22,7 @@ One meaning per term, used the same way in the code and in the documents.
 | Thread | A unit of work on one subject, with its exchanges, its artefacts and its state |
 | Exploration | Several threads declared as alternatives of one question. One is kept, the others are abandoned with their reason |
 | Ticket | A piece of work to do, kept as a Markdown file that soroe reads and writes |
-| Intent record | The distillate of a piece of work: the problem targeted, the options discarded, the decisions applied |
+| Intent record | The distillate of a piece of work: the problem targeted, the options discarded, the decisions applied. A pull request carries it in five sections, and `soroe intent` checks that each has content |
 | Mirror | A one-way sync, per field, with a tool already in place |
 | Push, pull | Context arrives without being sought, or the agent has to go and get it |
 | Git ref | A named pointer in a repository. Dedicated refs live outside the code branches |
