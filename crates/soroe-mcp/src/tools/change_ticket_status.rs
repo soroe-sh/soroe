@@ -1,3 +1,5 @@
+use std::str::FromStr;
+
 use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
@@ -103,8 +105,8 @@ type Change = (TicketId, TicketStatus, Option<TextLine>);
 
 fn change_in(arguments: &Map<String, Value>) -> Result<Change, ToolResult> {
     let arguments = Arguments::accepting(arguments, &[TICKET, STATUS, REASON])?;
-    let ticket = TicketId::try_from(arguments.text(TICKET)?).map_err(malformed)?;
-    let status = TicketStatus::try_from(arguments.text(STATUS)?).map_err(malformed)?;
+    let ticket = TicketId::from_str(arguments.text(TICKET)?).map_err(malformed)?;
+    let status = TicketStatus::from_str(arguments.text(STATUS)?).map_err(malformed)?;
     let reason = arguments
         .optional_text(REASON)?
         .map(|text| line(REASON, text))
