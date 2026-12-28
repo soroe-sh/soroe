@@ -1,11 +1,11 @@
 use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::Path;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use crate::infrastructure::bounded_lock::lock_within;
 
 pub(super) const PATIENCE: Duration = Duration::from_secs(5);
-const PAUSE: Duration = Duration::from_millis(5);
 
 pub(super) struct TicketsLock {
     _held: File,
@@ -56,17 +56,8 @@ fn held(
     patience: Duration,
     busy: &str,
 ) -> io::Result<TicketsLock> {
-    let deadline = Instant::now() + patience;
-    loop {
-        match attempt(&handle) {
-            Ok(()) => return Ok(TicketsLock { _held: handle }),
-            Err(TryLockError::Error(error)) => return Err(error),
-            Err(TryLockError::WouldBlock) if Instant::now() >= deadline => {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, busy));
-            }
-            Err(TryLockError::WouldBlock) => thread::sleep(PAUSE),
-        }
-    }
+    lock_within(&handle, attempt, patience, busy)?;
+    Ok(TicketsLock { _held: handle })
 }
 
 fn busy_for_a_writer(patience: Duration) -> String {
@@ -126,6 +117,7 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::time::Instant;
 
     use super::*;
 

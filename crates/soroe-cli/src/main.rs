@@ -4,12 +4,18 @@ mod presentation;
 
 use std::env;
 use std::ffi::OsString;
-use std::io::{self, Write};
+use std::fs;
+use std::io::{self, Read, Write};
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{self, Path, PathBuf};
 use std::process::ExitCode;
 
 use soroe_core::application::{self, FoundRoot, Report, RootRequest, SourceUnavailable};
-use soroe_core::infrastructure::{Checkouts, KnowledgeFiles, StandardInput, SystemClock};
+use soroe_core::infrastructure::{
+    Checkouts, KnowledgeFiles, MemoryPlaces, SessionFiles, StandardInput, SystemClock,
+    replace_whole_file,
+};
+use soroe_hooks::claude_code;
 
 use arguments::{Command, NamedRoot, Parsed};
 use presentation::Outcome;
@@ -25,7 +31,12 @@ fn main() -> ExitCode {
         .collect::<Result<Vec<String>, ()>>()
     else {
         eprintln!("soroe: an argument is not UTF-8, and soroe reads paths and words as UTF-8");
-        return ExitCode::from(EXIT_COULD_NOT_RUN);
+        let is_a_hook = raw.first().is_some_and(|word| word == "hook");
+        return if is_a_hook {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(EXIT_COULD_NOT_RUN)
+        };
     };
     let command = match arguments::parse(&words) {
         Parsed::Run(command) => command,
@@ -85,6 +96,13 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
         }
         Command::Mcp(root) => serve_over_mcp(&root_directory(root)?)?,
         Command::Ui { root, port } => serve_the_page(&root_directory(root)?, *port)?,
+        Command::InstallClaudeCodeHook(root) => {
+            install_the_claude_code_hook(&root_directory(root)?)?
+        }
+        Command::ClaudeCodeHook { unexpected } => {
+            answer_the_claude_code_hook(unexpected);
+            presentation::served()
+        }
     })
 }
 
@@ -113,6 +131,102 @@ fn serve_the_page(root: &Path, port: u16) -> Result<Outcome, SourceUnavailable> 
         .map_err(|error| SourceUnavailable(format!("ui: cannot print the address: {error}")))?;
     drop(output);
     server.serve(&KnowledgeFiles::at(root))
+}
+
+const SESSION_MEMORY: &str = "SOROE_SESSION_MEMORY";
+const RUNTIME_DIRECTORY: &str = "XDG_RUNTIME_DIR";
+const STATE_HOME: &str = "XDG_STATE_HOME";
+const HOME: &str = "HOME";
+const LOCAL_APP_DATA: &str = "LOCALAPPDATA";
+
+fn answer_the_claude_code_hook(unexpected: &[String]) {
+    let memory = session_memory();
+    let answered = panic::catch_unwind(AssertUnwindSafe(|| {
+        let mut bytes = Vec::new();
+        if let Err(error) = io::stdin().lock().read_to_end(&mut bytes) {
+            return claude_code::HookAnswer::silent(vec![format!(
+                "cannot read standard input: {error}"
+            )]);
+        }
+        let Ok(input) = String::from_utf8(bytes) else {
+            return claude_code::HookAnswer::silent(vec![
+                "standard input is not UTF-8".to_string(),
+            ]);
+        };
+        claude_code::answer(&input, &checkouts(), &memory)
+    }));
+    let diagnostics = match answered {
+        Ok(answer) => {
+            let mut output = io::stdout().lock();
+            let printed = output
+                .write_all(answer.stdout.as_bytes())
+                .and_then(|()| output.flush());
+            drop(output);
+            panic::catch_unwind(AssertUnwindSafe(move || match printed {
+                Ok(()) => answer.written(),
+                Err(error) => answer.not_written(&error.to_string()),
+            }))
+            .unwrap_or_else(|_| vec!["the hook stopped on an internal error".to_string()])
+        }
+        Err(_) => vec!["the hook stopped on an internal error".to_string()],
+    };
+    let mut errors = io::stderr().lock();
+    for word in unexpected {
+        let _ = writeln!(errors, "soroe hook: ignored the argument `{word}`");
+    }
+    for diagnostic in &diagnostics {
+        let _ = writeln!(errors, "soroe hook: {diagnostic}");
+    }
+}
+
+fn session_memory() -> SessionFiles {
+    match env::var_os(SESSION_MEMORY).filter(|directory| !directory.is_empty()) {
+        Some(directory) => SessionFiles::at(directory),
+        None => SessionFiles::by_default(&MemoryPlaces {
+            runtime_directory: env::var_os(RUNTIME_DIRECTORY),
+            state_home: env::var_os(STATE_HOME),
+            home: env::var_os(HOME),
+            local_app_data: env::var_os(LOCAL_APP_DATA),
+        }),
+    }
+}
+
+fn install_the_claude_code_hook(root: &Path) -> Result<Outcome, SourceUnavailable> {
+    let settings = root.join(claude_code::SETTINGS_FILE);
+    let shown = settings.display().to_string();
+    let existing = match fs::read_to_string(&settings) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(SourceUnavailable(format!(
+                "cannot read {shown}: {error}. Nothing was written"
+            )));
+        }
+    };
+    let installation = claude_code::install(existing.as_deref()).map_err(|refusal| {
+        SourceUnavailable(format!(
+            "{shown} was left as it is, because {refusal}. Correct the file and run the command again"
+        ))
+    })?;
+    if installation.change != claude_code::Change::Unchanged {
+        if let Some(directory) = settings.parent() {
+            fs::create_dir_all(directory).map_err(|error| {
+                SourceUnavailable(format!("cannot create {}: {error}", directory.display()))
+            })?;
+        }
+        replace_whole_file(&settings, &installation.text).map_err(|error| {
+            SourceUnavailable(format!(
+                "cannot write {shown}: {error}. The file was left as it was"
+            ))
+        })?;
+    }
+    Ok(presentation::hook_installed(
+        claude_code::installation_report(
+            &shown,
+            &installation,
+            Checkouts::is_checkout_with_knowledge(root),
+        ),
+    ))
 }
 
 fn report_on(root: &NamedRoot) -> Result<Report, SourceUnavailable> {

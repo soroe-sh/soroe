@@ -96,6 +96,7 @@ impl Lab {
             .env("GIT_COMMITTER_EMAIL", "ana@example.com")
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
+            .env_remove("SOROE_SESSION")
             .stdin(Stdio::null());
         command
     }
@@ -256,6 +257,7 @@ fn outside_any_repository_soroe_says_so_and_reads_nothing() {
         &["gates"],
         &["context", "a.rs"],
         &["ticket", "status", "T-0001", "done"],
+        &["hook", "install", "claude-code"],
         &["mcp"],
         &["ui", "--port", "0"],
     ] {
@@ -267,6 +269,7 @@ fn outside_any_repository_soroe_says_so_and_reads_nothing() {
             "{words:?}: {refused}"
         );
     }
+    assert!(!lab.path("nowhere/deep/.claude").exists());
 }
 
 #[test]
@@ -325,18 +328,29 @@ fn a_named_directory_inside_the_repository_is_refused_with_the_root_to_name() {
     let lab = Lab::new("named-below");
     let root = lab.repository("repo");
     let below = root.join("src");
-    let refused = lab
-        .soroe(&lab.base, &["check", "--root", below.to_str().unwrap()])
-        .could_not_run();
-    assert_eq!(
-        refused,
-        format!(
-            "soroe: `--root` names {}, a directory inside the repository at {}, not its root. Name the root with `--root {}`, or leave `--root` out and soroe finds it from the current directory\n",
-            below.display(),
-            root.display(),
-            root.display()
-        )
-    );
+    for words in [
+        &["check", "--root", below.to_str().unwrap()][..],
+        &[
+            "hook",
+            "install",
+            "claude-code",
+            "--root",
+            below.to_str().unwrap(),
+        ],
+    ] {
+        let refused = lab.soroe(&lab.base, words).could_not_run();
+        assert_eq!(
+            refused,
+            format!(
+                "soroe: `--root` names {}, a directory inside the repository at {}, not its root. Name the root with `--root {}`, or leave `--root` out and soroe finds it from the current directory\n",
+                below.display(),
+                root.display(),
+                root.display()
+            ),
+            "{words:?}"
+        );
+    }
+    assert!(!below.join(".claude").exists());
 }
 
 #[test]
@@ -452,6 +466,17 @@ fn tickets_are_written_at_the_root_from_a_subdirectory() {
 }
 
 #[test]
+fn the_hooks_are_installed_at_the_root_from_a_subdirectory() {
+    let lab = Lab::new("hooks");
+    let root = lab.repository("repo");
+    let inside = root.join("src/core");
+    lab.soroe(&inside, &["hook", "install", "claude-code"])
+        .succeeded();
+    assert!(root.join(".claude/settings.json").is_file());
+    assert!(!inside.join(".claude").exists());
+}
+
+#[test]
 fn the_mcp_server_reads_the_repository_it_was_started_in() {
     let lab = Lab::new("mcp");
     let root = lab.repository("repo");
@@ -543,6 +568,40 @@ fn a_vendored_folder(lab: &Lab) -> (PathBuf, PathBuf) {
     (outer.clone(), outer.join("vendor/proj"))
 }
 
+fn hook_input(file: &Path) -> String {
+    serde_json::json!({
+        "session_id": "session-1",
+        "transcript_path": "/home/user/.claude/projects/x/t.jsonl",
+        "cwd": "/",
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Write",
+        "tool_input": { "file_path": file, "content": "text" },
+        "tool_response": { "filePath": file, "type": "create" },
+        "tool_use_id": "toolu_01",
+        "duration_ms": 3
+    })
+    .to_string()
+}
+
+fn the_claude_code_hook(lab: &Lab, memory: &str, file: &Path) -> Output {
+    let mut child = lab
+        .command(env!("CARGO_BIN_EXE_soroe"), &lab.base)
+        .args(["hook", "claude-code"])
+        .env("SOROE_SESSION_MEMORY", lab.path(memory))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(hook_input(file).as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
 #[test]
 fn a_folder_with_knowledge_and_no_git_inside_a_repository_is_refused_by_every_command() {
     let lab = Lab::new("vendored");
@@ -560,13 +619,14 @@ fn a_folder_with_knowledge_and_no_git_inside_a_repository_is_refused_by_every_co
         "--done-when",
         "x",
     ];
-    let commands: [&[&str]; 6] = [
+    let commands: [&[&str]; 7] = [
         &["check"],
         &["board"],
         &["gates"],
         &["context", "src/a.rs"],
         &new_ticket,
         &["ticket", "status", "T-0001", "in-progress"],
+        &["hook", "install", "claude-code"],
     ];
     for directory in [inner.clone(), inner.join("src/deep")] {
         for words in commands {
@@ -620,6 +680,33 @@ fn a_vendored_folder_is_read_and_written_when_it_or_the_outer_repository_is_name
 }
 
 #[test]
+fn the_claude_code_hook_delivers_nothing_for_a_file_of_a_vendored_folder() {
+    let lab = Lab::new("vendored-hook");
+    let (outer, inner) = a_vendored_folder(&lab);
+    lab.write(
+        "outer/docs/scopes/core.md",
+        &CORE_SCOPE.replace("src/core/**", "**"),
+    );
+    let delivered = the_claude_code_hook(&lab, "memory-outer", &outer.join("src/core/a.rs"));
+    assert_eq!(delivered.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&delivered.stdout).contains("D-0001"));
+    for file in [
+        inner.join("src/a.rs"),
+        inner.join("src/core/a.rs"),
+        inner.join("docs/decisions/D-0001-one-write-path.md"),
+    ] {
+        let silent = the_claude_code_hook(&lab, "memory-inner", &file);
+        assert_eq!(silent.status.code(), Some(0), "{}", file.display());
+        assert!(
+            silent.stdout.is_empty(),
+            "{}: {}",
+            file.display(),
+            String::from_utf8_lossy(&silent.stdout)
+        );
+    }
+}
+
+#[test]
 fn an_empty_path_is_refused_from_every_directory() {
     let lab = Lab::new("empty-path");
     let root = lab.repository("repo");
@@ -661,7 +748,11 @@ fn a_named_root_that_is_a_file_or_missing_is_not_called_a_directory_in_the_repos
         (&file, "which is not a directory"),
         (&missing, "which does not exist"),
     ] {
-        for words in [&["check"][..], &["context", "a.rs"][..]] {
+        for words in [
+            &["check"][..],
+            &["context", "a.rs"][..],
+            &["hook", "install", "claude-code"][..],
+        ] {
             let mut words = words.to_vec();
             words.extend(["--root", named.to_str().unwrap()]);
             let refused = lab.soroe(&root, &words).could_not_run();
@@ -675,4 +766,32 @@ fn a_named_root_that_is_a_file_or_missing_is_not_called_a_directory_in_the_repos
             );
         }
     }
+    assert!(!root.join(".claude").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_argument_that_is_not_utf8_is_refused_and_a_hook_still_exits_0() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let lab = Lab::new("argument-not-utf8");
+    let root = lab.repository("repo");
+    let odd = OsStr::from_bytes(b"\xff");
+    let refused = lab
+        .command(env!("CARGO_BIN_EXE_soroe"), &root)
+        .args(["context"])
+        .arg(odd)
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("is not UTF-8"));
+    let hook = lab
+        .command(env!("CARGO_BIN_EXE_soroe"), &root)
+        .args(["hook", "claude-code"])
+        .arg(odd)
+        .output()
+        .unwrap();
+    assert_eq!(hook.status.code(), Some(0));
+    assert!(hook.stdout.is_empty());
 }

@@ -176,6 +176,7 @@ dependencies = [
  "clap",
  "serde_json",
  "soroe-core",
+ "soroe-hooks",
  "soroe-mcp",
  "soroe-ui",
 ]
@@ -183,6 +184,14 @@ dependencies = [
 [[package]]
 name = "soroe-core"
 version = "0.0.0"
+
+[[package]]
+name = "soroe-hooks"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "soroe-core",
+]
 
 [[package]]
 name = "soroe-mcp"
