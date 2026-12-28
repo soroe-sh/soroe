@@ -28,6 +28,17 @@ What is not decided. A question that gets an answer becomes a file in [`decision
 - **Artefact rendering.** An embedded web view in the desktop app, and how to isolate HTML produced by an LLM.
 - **Web access.** The desktop interface compiled for the browser, or a classic web interface?
 
+## Hosted service
+
+Raised by [D-0050](decisions/D-0050-the-hosted-service-is-the-paid-offer-and-keeps-no-knowledge-of-its-own.md), which is proposed.
+
+- **Is the code of the service public**, and does it live in this repository or in another one?
+- **What is paid.** A seat, a repository or a team, and what stays free in the service for a person who works alone.
+- **Work that is not saved yet.** Two people who draw on one board at the same time need a state that git does not hold. Does it live in the browser until it is saved, or does the service keep it for a while, and for how long?
+- **Who may commit from the browser.** Does a save go straight to a branch when the forge allows the person to push, or always through a pull request?
+- **Forges after GitHub**, and a team that wants the service on its own machines.
+- **The order.** Where the first slice goes among the steps of the [roadmap](roadmap.md), which puts the server mode fifth.
+
 ## Project
 
 - **Tickets and threads.** A ticket is a file, a thread is a run of events in the journal. How does one point at the other once the journal exists?
