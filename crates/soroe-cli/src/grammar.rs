@@ -634,7 +634,7 @@ fn port_number(text: &str) -> Result<u16, String> {
 }
 
 fn owner(text: &str) -> Result<Owner, String> {
-    Owner::try_from(text).map_err(|refusal| refusal.to_string())
+    Owner::from_str(text).map_err(|refusal| refusal.to_string())
 }
 
 fn harness(text: &str) -> Result<Harness, String> {
