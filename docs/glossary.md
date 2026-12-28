@@ -5,6 +5,9 @@ One meaning per term, used the same way in the code and in the documents.
 | Term | Definition |
 | --- | --- |
 | Harness | A tool that runs a coding agent, such as Claude Code, Codex, OpenCode or Cursor |
+| MCP | The Model Context Protocol, through which a harness lets its agent call the tools of a server. `soroe mcp` is such a server |
+| Tool | In MCP, a named operation that an agent can call, with a description and a schema of its arguments. A tool that fails in a way the agent can correct answers with a result marked as an error |
+| Protocol revision | A dated version of MCP, such as `2026-07-28`. A stateless revision names itself on every request, an older one is agreed once by the `initialize` handshake. A dual-era server serves both |
 | Control plane | The layer that decides and verifies, without storing or executing itself |
 | Knowledge | What a team wants its people and agents to act on: preferences, facts, procedures, decisions |
 | Scope | The area where a piece of knowledge applies, with its owners and its paths in the repository |

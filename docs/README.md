@@ -184,6 +184,7 @@ cargo run --package soroe-cli -- context <path> [<path> ...]   # the scopes of e
 cargo run --package soroe-cli -- intent   # reads a pull request description on standard input
 cargo run --package soroe-cli -- ticket new --title <text> --scope <id> --goal <text> --done-when <text>
 cargo run --package soroe-cli -- ticket status <ticket id> <status> [--reason <text>]
+cargo run --package soroe-cli -- mcp   # serves the knowledge to agents, see below
 ```
 
 ### Help and usage errors
@@ -200,6 +201,23 @@ A path given to `context` is read from the current directory, as git reads one, 
 
 `check` exits with 0 when the knowledge holds together, 1 when it found problems, and 2 when it could not run, for instance because the repository cannot be read. `gates` and `board` exit with 0 when they list what they read, 1 when the knowledge has problems, which they print instead of the list, and 2 when they could not run. `context` takes paths as said above. A path does not have to exist, so an agent can ask before it creates a file. `./` and empty segments are dropped and `..` is resolved without looking at the disk. An empty path names nothing, from any directory. For each path, it prints the scopes it belongs to and, under each scope, the decisions in force with their id, status and title, or says that the path belongs to no scope. It exits with 0 when it could answer, also for a path that belongs to no scope, 1 when the knowledge has problems, which it prints instead of an answer, and 2 when it could not run: a usage error, a directory in no repository, a path that is not a path in the repository because it is absolute and outside the root, holds `\`, names nothing, leaves the repository through `..` or has a name that is not UTF-8 on its way, or a repository that cannot be read. `intent` reads a pull request description on standard input and checks that it carries the five sections of the intent record. It exits with 0 when the record is complete, 1 when a section is missing or empty, and 2 when it could not run: a usage error, or standard input that cannot be read, such as text that is not valid UTF-8. `ticket new` and `ticket status` print the absolute path of the file they wrote, so a person sees which repository it went to. They exit with 0 when the ticket is written, or already had the status asked for, 1 when a rule refused the change or the knowledge has problems, with nothing written, and 2 when they could not run: a usage error, such as an unknown status, or a repository that cannot be read or written. Every command exits with 2 on a usage error.
 
+## Serving agents over MCP
+
+`soroe mcp [--root <dir>]` is a server of the Model Context Protocol on standard input and output. A harness starts it as a child process and talks to it: there is no server to keep running, and nothing to start by hand. To register it, give the harness the command `soroe` with the arguments `mcp` and, when the harness starts it in a directory outside the repository, `--root <dir>`. Started anywhere inside the repository, it finds the root as the other commands do, once when it starts. During development, the command is `cargo` with the arguments `run --quiet --locked --package soroe-cli -- mcp --root <dir>`. Where a harness keeps this setting, and in which syntax, is in its own documentation.
+
+The server reads one JSON-RPC message per line and writes one answer per line. Nothing but protocol messages goes to standard output, and diagnostics, such as a line that is not JSON, go to standard error. A line that cannot be read gets the JSON-RPC parse error, and the server goes on. When standard input ends, the server exits with 0. It exits with 2 when it can no longer write its answers.
+
+It serves the protocol revision `2026-07-28`, which carries its version in the `_meta` of every request and needs no handshake, and the revisions `2025-11-25` and `2025-06-18`, which open with `initialize` ([D-0037](decisions/D-0037-the-mcp-server-is-dual-era-and-serves-the-read-side-as-tools.md), proposed). It offers tools and nothing else. Each tool reads the knowledge again when it is called, so an answer is never older than the files.
+
+| Tool | Arguments | Answers |
+| --- | --- | --- |
+| `context_of_paths` | `paths`: a list of paths relative to the repository root | The scopes of each path and the decisions in force there, as `soroe context` does |
+| `read_decision` | `id`: a decision id, such as `D-0009` | The decision in full: status, scope, origin, date, the decisions it replaces, and the text of its sections `Decision`, `Why` and `Check` |
+| `list_tickets` | `status`, optional: one of the statuses of a ticket | The tickets, grouped by status in the order of `soroe board` |
+| `check_knowledge` | none | What `soroe check` says: the counts and what has no gate, or every problem as `path:line: message` |
+
+Each answer is text written for an agent, with the same content as structured JSON beside it. When the knowledge has problems, when a decision does not exist, when an argument is wrong or a path leaves the repository, the tool answers with a result marked as an error and a message that says what to do, so that the agent can correct itself. A request that names no known tool, or that the server cannot read as a call, gets a JSON-RPC error.
+
 ## What is not built yet
 
-The journal, threads, candidates and their promotion queue, delivery to harnesses and the delivery canary are described in [architecture.md](architecture.md) and do not exist yet. Until they do, a pull request plays the part of the promotion queue and its description carries the intent record ([D-0021](decisions/D-0021-every-pull-request-carries-an-intent-record.md)), which the gate `intent-record` checks.
+The journal, threads, candidates and their promotion queue, delivery to harnesses beyond the read-only MCP server, and the delivery canary are described in [architecture.md](architecture.md) and do not exist yet. Until they do, a pull request plays the part of the promotion queue and its description carries the intent record ([D-0021](decisions/D-0021-every-pull-request-carries-an-intent-record.md)), which the gate `intent-record` checks.

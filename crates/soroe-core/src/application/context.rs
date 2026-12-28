@@ -1,29 +1,15 @@
-use super::{Finding, KnowledgeSource, SourceUnavailable, check};
+use super::check::sound_knowledge;
+use super::{KnowledgeSource, NoAnswer};
 use crate::domain::{Context, RepositoryPath};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NoContext {
-    KnowledgeHasProblems(Vec<Finding>),
-    Unavailable(SourceUnavailable),
-}
-
-impl From<SourceUnavailable> for NoContext {
-    fn from(error: SourceUnavailable) -> Self {
-        Self::Unavailable(error)
-    }
-}
 
 pub fn contexts_of(
     source: &impl KnowledgeSource,
     paths: &[RepositoryPath],
-) -> Result<Vec<Context>, NoContext> {
-    let report = check(source)?;
-    if !report.is_clean() {
-        return Err(NoContext::KnowledgeHasProblems(report.findings));
-    }
+) -> Result<Vec<Context>, NoAnswer> {
+    let knowledge = sound_knowledge(source)?;
     Ok(paths
         .iter()
-        .map(|path| report.knowledge.context_of(path))
+        .map(|path| knowledge.context_of(path))
         .collect())
 }
 
@@ -32,7 +18,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::application::Reading;
+    use crate::application::{Finding, Reading, SourceUnavailable};
     use crate::domain::{AtLeastOne, PathPattern, Scope, ScopeId};
 
     struct InMemory(Reading);
@@ -100,7 +86,7 @@ mod tests {
 
         assert_eq!(
             contexts_of(&InMemory(reading), &paths(&["docs/README.md"])),
-            Err(NoContext::KnowledgeHasProblems(vec![finding]))
+            Err(NoAnswer::KnowledgeHasProblems(vec![finding]))
         );
     }
 
@@ -108,7 +94,7 @@ mod tests {
     fn a_source_that_cannot_be_read_is_an_error() {
         assert_eq!(
             contexts_of(&Unplugged, &paths(&["docs/README.md"])),
-            Err(NoContext::Unavailable(SourceUnavailable(
+            Err(NoAnswer::Unavailable(SourceUnavailable(
                 "the disk is gone".to_string()
             )))
         );

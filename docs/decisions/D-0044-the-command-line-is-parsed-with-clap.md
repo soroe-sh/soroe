@@ -39,7 +39,7 @@ The owner of the cross-cutting scope asked for a command line inspired by git, p
 
 The `string` feature, which adds no crate, lets the help name the ticket statuses that the domain lists, instead of a second list written in the grammar.
 
-The builder is used and not the derive for two reasons. The derive brings procedural macros and six more crates. And the derive takes its help texts from documentation comments, which D-0023 forbids.
+The builder is used and not the derive for two reasons. The derive brings procedural macros and six more crates, as D-0036 already avoided for JSON. And the derive takes its help texts from documentation comments, which D-0023 forbids.
 
 ## Check
 

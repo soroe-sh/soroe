@@ -48,7 +48,7 @@ The scope is the central object: every piece of knowledge belongs to a scope, an
 - A context inherits from the cross-cutting scope. Departing from it takes an explicit waiver, never an overwrite.
 - A contract between two contexts belongs to both owners.
 - Knowledge with no scope goes up to the cross-cutting scope.
-- The context to push to an agent is deduced from the files it touches. `soroe context` already gives it for a list of paths. Nothing pushes it to an agent yet.
+- The context to push to an agent is deduced from the files it touches. `soroe context` already gives it for a list of paths, and the MCP tool `context_of_paths` gives it to an agent that asks. Nothing pushes it to an agent yet.
 
 ### Relations
 
@@ -163,8 +163,9 @@ The context of each reply is assembled from the decisions of the scope, the stat
 
 | Part | State |
 | --- | --- |
-| `crates/soroe-core` | Reads decisions, scopes, gates and tickets from files and checks that they hold together. Says which scopes a path belongs to and which decisions are in force there. Creates a ticket and changes its status |
-| `crates/soroe-cli` | `soroe check`, `soroe gates`, `soroe board`, `soroe context`, `soroe intent`, `soroe ticket new` and `soroe ticket status` |
+| `crates/soroe-core` | Reads decisions, scopes, gates and tickets from files, with the text of each decision, and checks that they hold together. Says which scopes a path belongs to and which decisions are in force there, gives one decision and lists the tickets by status. Creates a ticket and changes its status |
+| `crates/soroe-mcp` | The MCP server: four read-only tools that say which decisions apply to paths, give one decision in full, list the tickets and run the check. It speaks the protocol revision `2026-07-28` and the two revisions with a handshake before it, on standard input and output |
+| `crates/soroe-cli` | `soroe check`, `soroe gates`, `soroe board`, `soroe context`, `soroe intent`, `soroe ticket new`, `soroe ticket status` and `soroe mcp`, which starts the MCP server |
 | Everything else on this page | Not built |
 
 The model in the code is smaller than the one above on purpose: it has decisions, scopes, gates and tickets, and the relations `applies to`, `replaces`, `enforces`, `inherits`, `decisions` and `after`. The rest arrives with the step of the [roadmap](roadmap.md) that needs it.
@@ -176,15 +177,16 @@ The code follows domain-driven design first, then SOLID, then design patterns wh
 | Layer | Holds | Depends on |
 | --- | --- | --- |
 | `soroe-core`, `domain` | Decisions, scopes, gates and tickets, the knowledge they form together, the integrity rules, the context of a path, the rules for opening a ticket and changing its status, and the intent record | Nothing |
-| `soroe-core`, `application` | The use cases, such as the check, the context of paths, the intent record check, opening a ticket and changing its status, and the ports they need | The domain |
+| `soroe-core`, `application` | The use cases, such as the check, the context of paths, one decision, the tickets by status, the intent record check, opening a ticket and changing its status, and the ports they need | The domain |
 | `soroe-core`, `infrastructure` | The adapters behind the ports: the knowledge files and their front matter, read and written, the system clock, the pull request description read from standard input, the checkouts that say which repository holds the directory a command runs in, found by walking up to the nearest `.git` without running git | The application and the domain |
-| `soroe-cli` | Arguments, read with `clap` through its builder ([D-0044](decisions/D-0044-the-command-line-is-parsed-with-clap.md), proposed) and turned into one `Command` value, presentation, and the composition root that chooses the adapters, where it reads the current directory and `GIT_CEILING_DIRECTORIES`, to find the root of the repository when `--root` does not name it | The application, and the infrastructure in `main.rs` only |
+| `soroe-mcp` | The MCP server, in three parts kept apart: the JSON-RPC framing of lines, the protocol with its versions, methods and errors, and the tools, each of which turns arguments into a use case and its answer into content | The application and the domain, never the infrastructure: it receives its adapters. JSON through `serde_json` ([D-0036](decisions/D-0036-json-is-read-and-written-with-serde-json-in-surface-crates.md), proposed) |
+| `soroe-cli` | Arguments, read with `clap` through its builder ([D-0044](decisions/D-0044-the-command-line-is-parsed-with-clap.md), proposed) and turned into one `Command` value, presentation, and the composition root that chooses the adapters, also for `soroe mcp`, where it reads the current directory and `GIT_CEILING_DIRECTORIES`, to find the root of the repository when `--root` does not name it | The application, `soroe-mcp`, and the infrastructure in `main.rs` only |
 
 | Pattern | Where | Why |
 | --- | --- | --- |
 | Value object | `DecisionId`, `ScopeId`, `GateId`, `TicketId`, `Day`, `AtLeastOne`, `TextLine`, `StatusChange`, `PathPattern`, `RepositoryPath` | An id, a date, a list that must not be empty, a path pattern or a path in the repository is checked once, when it is built, and cannot be wrong afterwards |
 | Aggregate | `Knowledge` | It owns every decision, scope, gate and ticket, refuses two items with the same identity, decides whether a new ticket or a status change is allowed, and what a status change records, and says which scopes and decisions apply to a path |
 | Port and adapter | `KnowledgeSource` and `TicketWriter`, implemented by `KnowledgeFiles`, `Clock`, implemented by `SystemClock`, `DescriptionSource`, implemented by `StandardInput`, and `RepositoryLayout`, implemented by `Checkouts` | The use cases do not know that knowledge lives in files or where today comes from. A test reads and writes in memory, and the journal can plug in later |
-| Strategy | The list of integrity rules, and the way each kind of file is read | A new rule or a new kind is added beside the others, without editing them |
+| Strategy | The list of integrity rules, the way each kind of file is read, and the tools of the MCP server behind the `Tool` trait, gathered in a `Toolbox` | A new rule, a new kind or a new tool is added beside the others, without editing them |
 
 A broken rule leaves the domain as a violation, which names an item and one of its attributes. The application turns it into a finding with a file and a line, using the locations that the source recorded while reading.

@@ -17,7 +17,7 @@ mod ticket_writing;
 pub use at_least_one::AtLeastOne;
 pub use context::{Context, ContextScope};
 pub use day::Day;
-pub use decision::{Decision, Origin, Status};
+pub use decision::{Decision, DecisionText, Origin, Status};
 pub use gate::{Gate, Proof};
 pub use identifier::{DecisionId, GateId, Reference, ScopeId, TicketId};
 pub use intent_record::{Description, IntentSection, Shortfall, WrittenSection};

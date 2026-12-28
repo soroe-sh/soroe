@@ -1,7 +1,7 @@
 ---
 id: T-0011
 title: Serve the knowledge to agents over MCP
-status: todo
+status: done
 scope: cross-cutting
 date: 2026-12-21
 decisions: [D-0009, D-0013, D-0020, D-0022]

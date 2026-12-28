@@ -14,6 +14,7 @@ pub const INTENT: &str = "intent";
 pub const TICKET: &str = "ticket";
 pub const NEW: &str = "new";
 pub const STATUS: &str = "status";
+pub const MCP: &str = "mcp";
 
 pub const ROOT: &str = "root";
 pub const PATHS: &str = "paths";
@@ -108,6 +109,13 @@ Change the status of a ticket. `abandoned` needs a `--reason`, which is kept und
 Exit codes: 0 when the status was changed, 1 when a rule refused the change, 2 when the
 command could not run.";
 
+const MCP_ABOUT: &str = "Serve the knowledge to agents over the Model Context Protocol";
+const MCP_LONG: &str = "\
+Serve the knowledge to agents over the Model Context Protocol, on standard input and
+output, until standard input ends. A harness starts it as a child process.
+
+Exit codes: 0 when standard input ends, 2 when it cannot write its answers.";
+
 pub fn command() -> Node {
     choosing(
         Node::new(NAME)
@@ -121,7 +129,8 @@ pub fn command() -> Node {
             .subcommand(rooted(BOARD, BOARD_ABOUT, BOARD_LONG))
             .subcommand(context())
             .subcommand(intent())
-            .subcommand(ticket()),
+            .subcommand(ticket())
+            .subcommand(rooted(MCP, MCP_ABOUT, MCP_LONG)),
     )
 }
 
@@ -514,6 +523,7 @@ mod tests {
             &[CONTEXT],
             &[TICKET, NEW],
             &[TICKET, STATUS],
+            &[MCP],
         ] {
             let node = find(path);
             assert!(node.is_some_and(takes_a_root), "{path:?}");

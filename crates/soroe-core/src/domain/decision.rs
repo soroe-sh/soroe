@@ -59,6 +59,23 @@ impl Origin {
     }
 }
 
+impl fmt::Display for Origin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Stated => "stated",
+            Self::Observed => "observed",
+            Self::Inferred => "inferred",
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DecisionText {
+    pub decision: String,
+    pub why: String,
+    pub check: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Decision {
     pub id: DecisionId,
@@ -68,6 +85,7 @@ pub struct Decision {
     pub origin: Origin,
     pub date: Day,
     pub replaces: Vec<DecisionId>,
+    pub text: DecisionText,
 }
 
 impl Decision {
@@ -101,5 +119,15 @@ mod tests {
             );
         }
         assert_eq!(Status::parse("done"), None);
+    }
+
+    #[test]
+    fn an_origin_reads_back_as_it_is_written() {
+        for text in ["stated", "observed", "inferred"] {
+            assert_eq!(
+                Origin::parse(text).map(|origin| origin.to_string()),
+                Some(text.to_string())
+            );
+        }
     }
 }

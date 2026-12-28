@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/soroe-core", "crates/soroe-cli"]
+members = ["crates/soroe-core", "crates/soroe-mcp", "crates/soroe-cli"]
 
 [workspace.package]
 version = "0.0.0"

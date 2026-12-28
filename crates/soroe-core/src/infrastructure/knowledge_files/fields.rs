@@ -5,6 +5,7 @@ use super::{FIRST_LINE, finding};
 use crate::application::{Finding, Location};
 use crate::domain::{AtLeastOne, Day, DecisionId, PathPattern, ScopeId, TicketId};
 use crate::infrastructure::frontmatter::{Document, Value};
+use crate::infrastructure::markdown_sections::sections_of;
 
 const LEVEL_TWO_HEADING_PREFIX: &str = "## ";
 
@@ -196,6 +197,15 @@ impl<'a> Fields<'a> {
                 Some(_) => {}
             }
         }
+    }
+
+    pub(super) fn text_under(&self, heading: &str) -> String {
+        let title = heading.trim_start_matches(LEVEL_TWO_HEADING_PREFIX);
+        sections_of(&self.document.body)
+            .into_iter()
+            .find(|section| section.title == title)
+            .map(|section| section.content.trim().to_string())
+            .unwrap_or_default()
     }
 
     pub(super) fn lines_under(&self, heading: &str) -> Vec<&'a str> {

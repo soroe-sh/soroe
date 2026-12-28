@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -250,6 +251,7 @@ fn outside_any_repository_soroe_says_so_and_reads_nothing() {
         &["gates"],
         &["context", "a.rs"],
         &["ticket", "status", "T-0001", "done"],
+        &["mcp"],
     ] {
         let refused = lab.soroe(&lab.path("nowhere/deep"), words).could_not_run();
         assert!(
@@ -441,6 +443,35 @@ fn tickets_are_written_at_the_root_from_a_subdirectory() {
     );
     assert!(root.join("docs/tickets/T-0002-second.md").is_file());
     assert!(!inside.join("docs").exists());
+}
+
+#[test]
+fn the_mcp_server_reads_the_repository_it_was_started_in() {
+    let lab = Lab::new("mcp");
+    let root = lab.repository("repo");
+    let mut child = lab
+        .command(env!("CARGO_BIN_EXE_soroe"), &root.join("src/core"))
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let request = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_tickets","arguments":{},"#,
+        r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"}}}}"#,
+        "\n"
+    );
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(request.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    let answer = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(answer.contains("T-0001"), "{answer}");
 }
 
 fn files_under(directory: &Path) -> Vec<(PathBuf, Vec<u8>)> {
