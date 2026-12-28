@@ -23,9 +23,10 @@ pub enum HookCall {
         recipient: Result<Recipient, String>,
         file: String,
     },
-    ContextReplaced {
+    SessionStarted {
         recipient: Result<Recipient, String>,
         source: String,
+        replaces_context: bool,
     },
     Ignored(String),
 }
@@ -65,15 +66,11 @@ pub fn read(input: &str) -> HookCall {
             }
         }
         "SessionStart" => match value.get("source").and_then(Value::as_str) {
-            Some(source) if CONTEXT_REPLACING_SOURCES.contains(&source) => {
-                HookCall::ContextReplaced {
-                    recipient,
-                    source: source.to_string(),
-                }
-            }
-            Some(source) => HookCall::Ignored(format!(
-                "a session that starts from `{source}` keeps what it was given"
-            )),
+            Some(source) => HookCall::SessionStarted {
+                recipient,
+                source: source.to_string(),
+                replaces_context: CONTEXT_REPLACING_SOURCES.contains(&source),
+            },
             None => HookCall::Ignored("the `SessionStart` input names no `source`".to_string()),
         },
         other => HookCall::Ignored(format!("soroe does nothing on `{other}`")),
@@ -192,24 +189,27 @@ mod tests {
     }
 
     #[test]
-    fn compaction_and_clear_replace_the_context_and_other_starts_do_not() {
-        for source in ["compact", "clear"] {
+    fn every_start_names_the_session_and_only_compaction_and_clear_replace_the_context() {
+        for (source, replaces_context) in [
+            ("compact", true),
+            ("clear", true),
+            ("startup", false),
+            ("resume", false),
+            ("fork", false),
+            ("later", false),
+        ] {
             let input = format!(
                 r#"{{"session_id":"abc","hook_event_name":"SessionStart","source":"{source}"}}"#
             );
             assert_eq!(
                 read(&input),
-                HookCall::ContextReplaced {
+                HookCall::SessionStarted {
                     recipient: session("abc"),
-                    source: source.to_string()
-                }
+                    source: source.to_string(),
+                    replaces_context
+                },
+                "{source}"
             );
-        }
-        for source in ["startup", "resume", "fork"] {
-            let input = format!(
-                r#"{{"session_id":"abc","hook_event_name":"SessionStart","source":"{source}"}}"#
-            );
-            assert!(matches!(read(&input), HookCall::Ignored(_)), "{source}");
         }
     }
 

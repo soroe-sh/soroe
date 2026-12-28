@@ -24,7 +24,7 @@ pub const ENTRIES: [Entry; 2] = [
     },
     Entry {
         event: "SessionStart",
-        matcher: "compact|clear",
+        matcher: "*",
     },
 ];
 
@@ -323,7 +323,7 @@ mod tests {
                 "hooks": [{"type": "command", "command": "soroe", "args": ["hook", "claude-code"], "timeout": 10}]
             }],
             "SessionStart": [{
-                "matcher": "compact|clear",
+                "matcher": "*",
                 "hooks": [{"type": "command", "command": "soroe", "args": ["hook", "claude-code"], "timeout": 10}]
             }]
         })
@@ -400,6 +400,32 @@ mod tests {
             ours()["PostToolUse"][0].clone()
         ]);
         assert_eq!(parsed(&installation.text), json!({ "hooks": expected }));
+    }
+
+    #[test]
+    fn the_entry_of_the_previous_version_for_compact_and_clear_is_upgraded() {
+        let previous = json!({
+            "hooks": {
+                "PostToolUse": [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "soroe", "args": ["hook", "claude-code"], "timeout": 10}]}],
+                "SessionStart": [
+                    {"matcher": "compact|clear", "hooks": [{"type": "command", "command": "soroe", "args": ["hook", "claude-code"], "timeout": 10}]},
+                    {"matcher": "startup", "hooks": [{"type": "command", "command": "direnv export bash"}]}
+                ]
+            }
+        });
+        let installation = install(Some(&previous.to_string())).unwrap();
+        assert_eq!(installation.change, Change::Rewritten);
+        assert_eq!(installation.replaced_handlers, 2);
+        let mut expected = ours();
+        expected["SessionStart"] = json!([
+            {"matcher": "startup", "hooks": [{"type": "command", "command": "direnv export bash"}]},
+            ours()["SessionStart"][0].clone()
+        ]);
+        assert_eq!(parsed(&installation.text), json!({ "hooks": expected }));
+        assert_eq!(
+            install(Some(&installation.text)).unwrap().change,
+            Change::Unchanged
+        );
     }
 
     #[test]

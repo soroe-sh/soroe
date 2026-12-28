@@ -258,6 +258,7 @@ fn outside_any_repository_soroe_says_so_and_reads_nothing() {
         &["context", "a.rs"],
         &["ticket", "status", "T-0001", "done"],
         &["hook", "install", "claude-code"],
+        &["hook", "install", "git"],
         &["mcp"],
         &["ui", "--port", "0"],
     ] {
@@ -337,6 +338,7 @@ fn a_named_directory_inside_the_repository_is_refused_with_the_root_to_name() {
             "--root",
             below.to_str().unwrap(),
         ],
+        &["hook", "install", "git", "--root", below.to_str().unwrap()],
     ] {
         let refused = lab.soroe(&lab.base, words).could_not_run();
         assert_eq!(
@@ -474,6 +476,49 @@ fn the_hooks_are_installed_at_the_root_from_a_subdirectory() {
         .succeeded();
     assert!(root.join(".claude/settings.json").is_file());
     assert!(!inside.join(".claude").exists());
+
+    let installed = lab.soroe(&inside, &["hook", "install", "git"]).succeeded();
+    assert!(
+        root.join(".git/hooks/prepare-commit-msg").is_file(),
+        "{installed}"
+    );
+    lab.soroe(&inside, &["hook", "uninstall", "git"])
+        .succeeded();
+    assert!(!root.join(".git/hooks/prepare-commit-msg").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_commit_from_a_subdirectory_is_marked_by_the_git_hook() {
+    use std::ffi::OsString;
+
+    let lab = Lab::new("commit");
+    let root = lab.committed_repository("repo");
+    let inside = root.join("src/core");
+    lab.soroe(&inside, &["hook", "install", "git"]).succeeded();
+    lab.write("repo/src/core/lib.rs", "fn main() {}\n");
+    lab.git(&inside, &["add", "lib.rs"]);
+    let binaries = Path::new(env!("CARGO_BIN_EXE_soroe")).parent().unwrap();
+    let mut path = OsString::from(binaries);
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap_or_default());
+    let committed = lab
+        .command("git", &inside)
+        .args(["commit", "-q", "-m", "Add the core"])
+        .env("PATH", path)
+        .env("SOROE_SESSION", "claude-code:s1")
+        .output()
+        .unwrap();
+    assert!(
+        committed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&committed.stderr)
+    );
+    let message = lab.git(&inside, &["log", "-1", "--format=%B"]);
+    assert!(
+        message.contains("Soroe-Session: claude-code:s1"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -619,7 +664,7 @@ fn a_folder_with_knowledge_and_no_git_inside_a_repository_is_refused_by_every_co
         "--done-when",
         "x",
     ];
-    let commands: [&[&str]; 7] = [
+    let commands: [&[&str]; 9] = [
         &["check"],
         &["board"],
         &["gates"],
@@ -627,6 +672,8 @@ fn a_folder_with_knowledge_and_no_git_inside_a_repository_is_refused_by_every_co
         &new_ticket,
         &["ticket", "status", "T-0001", "in-progress"],
         &["hook", "install", "claude-code"],
+        &["hook", "install", "git"],
+        &["hook", "uninstall", "git"],
     ];
     for directory in [inner.clone(), inner.join("src/deep")] {
         for words in commands {
@@ -752,6 +799,7 @@ fn a_named_root_that_is_a_file_or_missing_is_not_called_a_directory_in_the_repos
             &["check"][..],
             &["context", "a.rs"][..],
             &["hook", "install", "claude-code"][..],
+            &["hook", "install", "git"][..],
         ] {
             let mut words = words.to_vec();
             words.extend(["--root", named.to_str().unwrap()]);
@@ -788,7 +836,7 @@ fn an_argument_that_is_not_utf8_is_refused_and_a_hook_still_exits_0() {
     assert!(String::from_utf8_lossy(&refused.stderr).contains("is not UTF-8"));
     let hook = lab
         .command(env!("CARGO_BIN_EXE_soroe"), &root)
-        .args(["hook", "claude-code"])
+        .args(["hook", "git"])
         .arg(odd)
         .output()
         .unwrap();

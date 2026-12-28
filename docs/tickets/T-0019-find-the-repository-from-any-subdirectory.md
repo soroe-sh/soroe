@@ -18,4 +18,4 @@ Run from a subdirectory, soroe reads the wrong directory and reports problems th
 - Every command that reads the repository finds its root from any directory inside it, without `--root`.
 - A path given to a command is understood from the directory the command is run in.
 - `--root` still names the repository, and a directory that is in no repository gives a message that says so and exit code 2.
-- The hook and the MCP server, which a harness starts from a directory of its own choosing, find the root the same way.
+- The hooks and the MCP server, which a harness or git starts from a directory of its own choosing, find the root the same way.
