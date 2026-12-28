@@ -1,0 +1,36 @@
+name: gates
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - name: rust-fmt
+        run: cargo fmt --all --check
+      - name: rust-clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: rust-tests
+        run: cargo test --workspace --locked
+      - name: knowledge-check
+        run: cargo run --quiet --locked --package soroe-cli -- check
+      - name: layering
+        run: cargo test --locked --package soroe-core --test architecture
+      - name: no-comments
+        run: cargo test --locked --package soroe-core --test comments
+      - name: latest-toolchain
+        run: rustup toolchain install stable --profile minimal --no-self-update && test "$(rustc +stable --version)" = "$(rustc --version)"
+      - name: licensed-crates
+        run: grep -qx 'license = "MIT"' Cargo.toml && test -s LICENSE && test -z "$(grep -L -x 'license.workspace = true' crates/*/Cargo.toml)"
+      - name: decided-crates
+        run: cargo test --locked --package soroe-core --test crates
+      - name: agents-only
+        run: test -z "$(git ls-files '*CLAUDE.md')"

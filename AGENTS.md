@@ -1,0 +1,56 @@
+# soroe
+
+soroe is a control plane for software development with AI agents. It makes a team's decisions reach every agent harness and checks that they are followed. It governs: it does not host code and it does not run agents.
+
+This file is the entry point for every harness, and the only one: there is no `CLAUDE.md` (D-0024). It stays short on purpose and points to the files that rule.
+
+## Before you change anything
+
+1. Read the decisions in `docs/decisions/`. An `accepted` decision binds you. A `proposed` one applies until an owner of its scope rules on it.
+2. Find who has authority over the files you touch in `docs/scopes/`.
+3. When two sources disagree, `docs/README.md` says which one rules.
+
+## Gates
+
+Run every gate before you say the work is done. They are what CI runs.
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo run --quiet --locked --package soroe-cli -- check
+cargo test --locked --package soroe-core --test architecture
+cargo test --locked --package soroe-core --test comments
+cargo test --locked --package soroe-core --test crates
+test -z "$(git ls-files '*CLAUDE.md')"
+rustup toolchain install stable --profile minimal --no-self-update && test "$(rustc +stable --version)" = "$(rustc --version)"
+grep -qx 'license = "MIT"' Cargo.toml && test -s LICENSE && test -z "$(grep -L -x 'license.workspace = true' crates/*/Cargo.toml)"
+```
+
+`docs/gates/` registers each gate with the decisions it enforces and the day it was last seen failing. A new gate is not trusted until you have injected a violation and watched it fail (D-0005).
+
+The code carries no comments (D-0023): put what a comment would say into a name, a function or a test.
+
+## Rules that no gate enforces yet
+
+- Work from a ticket in `docs/tickets`. Change its `status` in the same pull request as the work, and set `needs-human` when you cannot go further without a ruling (D-0012).
+- Design in this order: domain-driven design, then SOLID, then a design pattern when a problem calls for one (D-0026). Model the domain before you write input or output.
+- Write everything in English (D-0015).
+- Never turn something you inferred into an `accepted` decision. Propose it with `status: proposed` and `origin: inferred`, and let an owner rule (D-0008).
+- A choice made in a conversation does not exist until it is a file in `docs/decisions/`.
+- Before you pin or add a tool, a CI action or a dependency, look up its latest stable release. Do not trust the version you remember or the one already installed (D-0025).
+- Do not write again what a well-kept library does better. Before you add a crate, compare the alternatives, writing the code here being one of them, and record the choice in a decision that names the crate. The gate `decided-crates` refuses a crate that no decision names (D-0020).
+- Fill in the pull request template. Its "Choices made alone" section is where you list what you decided without an owner's word (D-0021).
+- When the rule on a subject changes, amend the decision that holds it, in place, and keep its id. Do not write a second decision on the same subject (D-0042).
+
+## Layout
+
+| Path | Holds |
+| --- | --- |
+| `crates/soroe-core/src/domain` | The model and its integrity rules. No input or output |
+| `crates/soroe-core/src/application` | The use cases and the ports they need |
+| `crates/soroe-core/src/infrastructure` | The adapters behind the ports, such as the knowledge files |
+| `crates/soroe-cli` | The `soroe` command: arguments (`clap`, D-0044), presentation, and `main.rs` where the adapters are chosen |
+| `docs/decisions`, `docs/scopes`, `docs/gates` | The knowledge files that soroe reads. Their format is in `docs/README.md` |
+| `docs/tickets` | The work to do, one file per ticket. `cargo run --package soroe-cli -- board` lists it |
+| `docs/*.md` | Thesis, architecture, roadmap, positioning, glossary, open questions |
