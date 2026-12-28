@@ -1,5 +1,7 @@
 mod fields;
 mod record;
+mod ticket_text;
+mod ticket_writing;
 
 use std::fs;
 use std::io;

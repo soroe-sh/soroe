@@ -17,8 +17,26 @@ impl DecisionId {
 pub struct TicketId(String);
 
 impl TicketId {
+    const PREFIX: &str = "T-";
+    const HIGHEST_NUMBER: u32 = 9999;
+
     pub fn parse(text: &str) -> Option<Self> {
-        is_a_number_after(text, "T-").then(|| Self(text.to_string()))
+        is_a_number_after(text, Self::PREFIX).then(|| Self(text.to_string()))
+    }
+
+    pub fn numbered(number: u32) -> Option<Self> {
+        (number <= Self::HIGHEST_NUMBER).then(|| Self(format!("{}{number:04}", Self::PREFIX)))
+    }
+
+    pub fn number(&self) -> u32 {
+        self.0
+            .strip_prefix(Self::PREFIX)
+            .and_then(|digits| digits.parse().ok())
+            .unwrap_or_default()
+    }
+
+    pub fn next(&self) -> Option<Self> {
+        Self::numbered(self.number() + 1)
     }
 
     pub fn as_str(&self) -> &str {
@@ -149,6 +167,17 @@ mod tests {
         for text in ["T-12", "D-0012", "t-0012", ""] {
             assert_eq!(TicketId::parse(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_ticket_id_counts_up_to_four_digits() {
+        assert_eq!(TicketId::numbered(7), TicketId::parse("T-0007"));
+        assert_eq!(TicketId::parse("T-0012").map(|id| id.number()), Some(12));
+        assert_eq!(
+            TicketId::parse("T-0009").and_then(|id| id.next()),
+            TicketId::parse("T-0010")
+        );
+        assert_eq!(TicketId::parse("T-9999").and_then(|id| id.next()), None);
     }
 
     #[test]

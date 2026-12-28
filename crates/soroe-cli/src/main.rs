@@ -4,11 +4,11 @@ mod presentation;
 
 use std::env;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{self, PathBuf};
 use std::process::ExitCode;
 
 use soroe_core::application::{self, FoundRoot, Report, RootRequest, SourceUnavailable};
-use soroe_core::infrastructure::{Checkouts, KnowledgeFiles, StandardInput};
+use soroe_core::infrastructure::{Checkouts, KnowledgeFiles, StandardInput, SystemClock};
 
 use arguments::{Command, NamedRoot, Parsed};
 use presentation::Outcome;
@@ -55,6 +55,24 @@ fn run(command: &Command) -> Result<Outcome, SourceUnavailable> {
         Command::Gates(root) => presentation::gates(&report_on(root)?),
         Command::Board(root) => presentation::board(&report_on(root)?),
         Command::Intent => presentation::intent(&application::check_intent_record(&StandardInput)?),
+        Command::NewTicket { root, draft } => {
+            let root = absolute(root_directory(root)?);
+            let files = KnowledgeFiles::at(&root);
+            let created = application::open_ticket(&files, &SystemClock, &files, draft.clone());
+            presentation::ticket_created(&root, created)?
+        }
+        Command::TicketStatus {
+            root,
+            ticket,
+            status,
+            reason,
+        } => {
+            let root = absolute(root_directory(root)?);
+            let files = KnowledgeFiles::at(&root);
+            let recorded =
+                application::change_ticket_status(&files, &files, ticket, *status, reason.clone());
+            presentation::ticket_status(&root, recorded)?
+        }
     })
 }
 
@@ -83,6 +101,10 @@ fn root_of(named: &NamedRoot) -> Result<FoundRoot, SourceUnavailable> {
     };
     application::find_root(&checkouts(), request)
         .map_err(|no_root| SourceUnavailable(no_root.to_string()))
+}
+
+fn absolute(directory: PathBuf) -> PathBuf {
+    path::absolute(&directory).unwrap_or(directory)
 }
 
 fn root_directory(named: &NamedRoot) -> Result<PathBuf, SourceUnavailable> {

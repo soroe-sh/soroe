@@ -1,6 +1,6 @@
 use std::fmt;
 
-use super::{Day, DecisionId, ScopeId, TicketId};
+use super::{Day, DecisionId, ScopeId, TextLine, TicketId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TicketStatus {
@@ -12,8 +12,6 @@ pub enum TicketStatus {
 }
 
 impl TicketStatus {
-    pub const CHOICES: &str = "todo, in-progress, needs-human, done or abandoned";
-
     pub const IN_BOARD_ORDER: [Self; 5] = [
         Self::Todo,
         Self::InProgress,
@@ -21,6 +19,17 @@ impl TicketStatus {
         Self::Done,
         Self::Abandoned,
     ];
+
+    pub fn choices() -> String {
+        let names: Vec<String> = Self::IN_BOARD_ORDER
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        match names.split_last() {
+            Some((last, first)) => format!("{} or {last}", first.join(", ")),
+            None => String::new(),
+        }
+    }
 
     pub fn parse(text: &str) -> Option<Self> {
         Self::IN_BOARD_ORDER
@@ -60,6 +69,7 @@ pub struct Ticket {
     pub date: Day,
     pub decisions: Vec<DecisionId>,
     pub after: Vec<TicketId>,
+    pub abandoned_for: Vec<TextLine>,
 }
 
 #[cfg(test)]
@@ -75,9 +85,10 @@ mod tests {
     }
 
     #[test]
-    fn the_choices_name_every_status() {
-        for status in TicketStatus::IN_BOARD_ORDER {
-            assert!(TicketStatus::CHOICES.contains(&status.to_string()));
-        }
+    fn the_choices_name_every_status_in_board_order() {
+        assert_eq!(
+            TicketStatus::choices(),
+            "todo, in-progress, needs-human, done or abandoned"
+        );
     }
 }
